@@ -53,12 +53,14 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   (a docstring plus `__version__`) and `md_simulations.config`, `workspace`, `preflight`, `cli` import
   none of `openmm`, `beamtime`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
   eagerly and may need their extra: `md_simulations.torch_potentials` imports torch,
-  `md_simulations.core` imports openmm (except the numpy-only `core.forces`, `core.replica_exchange`,
-  `core.logging`, which `prep/migrate_forces.py` and `prep/cgschnet_dataset.py` rely on), and only
-  `md_simulations.engines` raises `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`).
-  Import them inside the function that needs them, never at module scope in `config`, `workspace`,
-  `preflight` or `cli`. `core/__init__` is a docstring and `torch_potentials/__init__` a plain eager re-export (no
-  lazy table); import from the defining submodule (`md_simulations.core.integrators`). `tests/test_packaging.py` pins this.
+  the `md_simulations.core` submodules import openmm (except the numpy-only `core.forces`,
+  `core.replica_exchange`, `core.logging`, which `prep/migrate_forces.py` and
+  `prep/cgschnet_dataset.py` rely on), and only `md_simulations.engines` raises
+  `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`). Import them inside the function
+  that needs them, never at module scope in `config`, `workspace`, `preflight` or `cli`.
+  `core/__init__` is a docstring and `torch_potentials/__init__` a plain eager re-export (no lazy
+  table); import from the defining submodule (`md_simulations.core.integrators`).
+  `tests/test_packaging.py` pins this.
 - **Extras**: `[project.dependencies]` is `numpy`, `pydantic`, `pyyaml` and nothing else. `simulate`
   (openmm, mdtraj, beamtime, tqdm) is the MD half; `torch-potentials` (torch, ase, mdtraj) has no
   openmm and no beamtime; `openmm-potentials` is both; `prep`, `analysis`, `viz` and `mcp` carry what
@@ -107,8 +109,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
 - `src/md_simulations/torch_potentials/` — differentiable torch potentials built from
   a config (`torch-potentials` extra). `bridge`/`potential`/`batch` need torch;
   `build`/`interop`/`calculators` do not, but the package `__init__` imports its names
-  eagerly, so importing any submodule needs torch. New engines get an ASE calculator under `calculators/` — never a change
-  to `Potential` or `bridge`. The exception is an engine whose native representation
+  eagerly, so importing any submodule needs torch. New engines get an ASE calculator under
+  `calculators/` — never a change to `Potential` or `bridge`. The exception is an engine whose native representation
   is *already* a differentiable, batched torch module: `cgschnet` therefore ships a
   `PotentialLike` class in `cgschnet.py`, dispatched from `build_potential`, and still
   touches neither `Potential` nor `bridge`. It imports torch only — mlcg arrives via
