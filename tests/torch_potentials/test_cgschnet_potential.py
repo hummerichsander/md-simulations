@@ -19,8 +19,10 @@ import torch
 from torch import Tensor, nn
 
 from md_simulations.torch_potentials.cgschnet import (
+    _FRAME_COUNT,
     CGSchNetPotential,
     _check_backbone_embeddings,
+    _scatter_frames,
     bead_permutation,
     prune_empty_terms,
     unwrap_energy_models,
@@ -707,6 +709,104 @@ def test_permutation_rejects_duplicate_beads() -> None:
         topology.add_atom(name, md.element.carbon, residue)
     with pytest.raises(ValueError, match="duplicate bead"):
         bead_permutation(_topology(["ALA"], ("N", "CA", "CB")), topology)
+
+
+def test_forces_match_manual_autograd(potential: CGSchNetPotential, coords: Tensor) -> None:
+    """``forces()`` in the default mode is exactly ``-dU/dx``.
+
+    :param potential: The fixture potential.
+    :param coords: The fixture frames.
+    :return: None."""
+    assert potential.force_mode == "eager"
+    positions = coords.clone().requires_grad_(True)
+    expected = -torch.autograd.grad(potential(positions).sum(), positions)[0]
+    torch.testing.assert_close(potential.forces(coords), expected)
+
+
+def test_forces_accept_a_single_frame(potential: CGSchNetPotential, coords: Tensor) -> None:
+    """A ``(N, 3)`` input gives ``(N, 3)`` forces, like ``__call__`` gives a scalar.
+
+    :param potential: The fixture potential.
+    :param coords: The fixture frames.
+    :return: None."""
+    assert potential.forces(coords[0]).shape == coords[0].shape
+
+
+@pytest.mark.parametrize("mode", ["eagerly", "cudagraph", "", None])
+def test_unknown_force_mode_is_rejected(mode) -> None:
+    """A typo in ``force_mode`` fails at construction, not at the first force call.
+
+    :param mode: The bad mode.
+    :return: None."""
+    models, template = _system(6)
+    with pytest.raises(ValueError, match="unknown force_mode"):
+        CGSchNetPotential(
+            models, template, _topology(["ALA", "ALA"], MODEL_ORDER[:3]), force_mode=mode
+        )
+
+
+def test_cuda_graph_mode_is_refused_with_schnet() -> None:
+    """SchNet's rebuilt radius graph cannot be captured, so the mode is refused up front.
+
+    Attempting the capture and catching the failure is not an option: it leaves the CUDA
+    context in an error state that outlives the call.
+
+    :return: None."""
+    models, template = _system(6)
+    assert "SchNet" in models
+    with pytest.raises(ValueError, match="cannot be used with the SchNet term"):
+        CGSchNetPotential(
+            models, template, _topology(["ALA", "ALA"], MODEL_ORDER[:3]), force_mode="cuda-graph"
+        )
+
+
+def test_cuda_graph_mode_is_allowed_without_schnet() -> None:
+    """A priors-only checkpoint may be graphed.
+
+    :return: None."""
+    models, template = _system(6)
+    kept, neighbor_list, _ = prune_empty_terms(
+        unwrap_energy_models(_FakeSumOut({"bonds": _FakeBondPrior("bonds")})),
+        template.neighbor_list,
+    )
+    template.neighbor_list = neighbor_list
+    potential = CGSchNetPotential(
+        kept, template, _topology(["ALA", "ALA"], MODEL_ORDER[:3]), force_mode="cuda-graph"
+    )
+    assert potential.force_mode == "cuda-graph"
+
+
+def test_scatter_frame_count_is_scoped() -> None:
+    """``_scatter_frames`` restores the previous count, including on an exception.
+
+    Outside our own forward the count must be ``None``, so the patched ``scatter`` falls
+    back to stock torch-geometric behaviour for any other mlcg code in the process.
+
+    :return: None."""
+    assert _FRAME_COUNT[0] is None
+    with _scatter_frames(7):
+        assert _FRAME_COUNT[0] == 7
+        with _scatter_frames(3):
+            assert _FRAME_COUNT[0] == 3
+        assert _FRAME_COUNT[0] == 7
+    assert _FRAME_COUNT[0] is None
+
+    with pytest.raises(RuntimeError):
+        with _scatter_frames(5):
+            raise RuntimeError("boom")
+    assert _FRAME_COUNT[0] is None
+
+
+def test_to_clears_the_accelerated_caches(potential: CGSchNetPotential) -> None:
+    """A captured graph and a compiled callable pin the old device and dtype.
+
+    :param potential: The fixture potential.
+    :return: None."""
+    potential._graphs[1] = ("stale", "stale", "stale")
+    potential._compiled_forces = "stale"
+    potential.to(dtype=torch.float32)
+    assert potential._graphs == {}
+    assert potential._compiled_forces is None
 
 
 def test_module_does_not_import_mlcg() -> None:
