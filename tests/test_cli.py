@@ -10,10 +10,10 @@ import pytest
 import yaml
 
 from md_simulations.cli import main
-from md_simulations.cli._dispatch import GROUPS, dispatch
+from md_simulations.cli._dispatch import VERBS, dispatch
 from md_simulations.cli.main import run_cli
 
-ALIASED = [(group, verb) for group, verbs in GROUPS.items() for verb in verbs]
+ALIASED = [(group, verb) for verb, (group, _, _) in VERBS.items()]
 
 
 def _fake_module(monkeypatch, name: str, func) -> str:
@@ -22,7 +22,7 @@ def _fake_module(monkeypatch, name: str, func) -> str:
     :param monkeypatch: Pytest monkeypatch fixture.
     :param name: Module name to register in ``sys.modules``.
     :param func: The ``main`` function.
-    :return: The ``module:function`` string for :data:`GROUPS`."""
+    :return: The ``module:function`` string for :data:`VERBS`."""
     module = types.ModuleType(name)
     module.main = func
     monkeypatch.setitem(sys.modules, name, module)
@@ -80,7 +80,7 @@ def test_passthrough_preserves_argv(monkeypatch) -> None:
     :return: None."""
     seen: list[list[str]] = []
     target = _fake_module(monkeypatch, "fake_cli_a", lambda: seen.append(list(sys.argv)))
-    monkeypatch.setitem(GROUPS["prep"], "fake", target)
+    monkeypatch.setitem(VERBS, "fake", ("prep", target, "Fake."))
     argv = ["--json", "-x", "a b", "--help", "--", "--json"]
     before = list(sys.argv)
     assert run_cli(["prep", "fake", *argv]) == 0
@@ -100,7 +100,7 @@ def test_usage_shows_alias(monkeypatch, capsys) -> None:
         argparse.ArgumentParser(description="d").parse_args()
 
     target = _fake_module(monkeypatch, "fake_cli_b", script_main)
-    monkeypatch.setitem(GROUPS["analysis"], "fake", target)
+    monkeypatch.setitem(VERBS, "fake", ("analysis", target, "Fake."))
     assert run_cli(["analysis", "fake", "--help"]) == 0
     assert capsys.readouterr().out.startswith("usage: md-sim-fake ")
 
@@ -123,10 +123,12 @@ def test_exit_code_propagates(monkeypatch, capsys) -> None:
 
     for verb, func, code in (("three", exit_three, 3), ("msg", exit_message, 1)):
         target = _fake_module(monkeypatch, f"fake_cli_{verb}", func)
-        monkeypatch.setitem(GROUPS["prep"], verb, target)
+        monkeypatch.setitem(VERBS, verb, ("prep", target, "Fake."))
         assert run_cli(["prep", verb]) == code
     assert "boom" in capsys.readouterr().err
-    monkeypatch.setitem(GROUPS["prep"], "ok", _fake_module(monkeypatch, "fake_cli_ok", return_none))
+    monkeypatch.setitem(
+        VERBS, "ok", ("prep", _fake_module(monkeypatch, "fake_cli_ok", return_none), "Fake.")
+    )
     assert dispatch("prep", "ok", []) == 0
     with pytest.raises(SystemExit) as exc:
         monkeypatch.setattr(sys, "argv", ["md-sim", "prep", "three"])
@@ -164,9 +166,7 @@ def test_aliases_match_pyproject() -> None:
     root = Path(__file__).resolve().parent.parent
     scripts = tomllib.loads((root / "pyproject.toml").read_text())["project"]["scripts"]
     assert scripts.pop("md-sim") == "md_simulations.cli:main"
-    table = {
-        f"md-sim-{verb}": target for verbs in GROUPS.values() for verb, target in verbs.items()
-    }
+    table = {f"md-sim-{verb}": target for verb, (_, target, _) in VERBS.items()}
     assert len(table) == 15
     assert scripts == table
 
@@ -182,7 +182,7 @@ def test_alias_help_is_identical(group: str, verb: str, monkeypatch, capsys) -> 
     :return: None."""
     import importlib
 
-    module_name, _, func_name = GROUPS[group][verb].partition(":")
+    module_name, _, func_name = VERBS[verb][1].partition(":")
     try:
         func = getattr(importlib.import_module(module_name), func_name)
     except ModuleNotFoundError as exc:

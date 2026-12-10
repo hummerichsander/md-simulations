@@ -6,28 +6,83 @@ chosen, so ``md-sim --help`` and a group listing never load torch, openmm or mdt
 import importlib
 import sys
 
-GROUPS: dict[str, dict[str, str]] = {
-    "prep": {
-        "extract-frames": "md_simulations.prep.extract_frames:main",
-        "cgschnet-map": "md_simulations.prep.cgschnet_map:main",
-        "cgschnet-embeddings": "md_simulations.prep.cgschnet_embeddings:main",
-        "cgschnet-reexport": "md_simulations.prep.cgschnet_reexport:main",
-        "cgschnet-dataset": "md_simulations.prep.cgschnet_dataset:main",
-        "migrate-forces": "md_simulations.prep.migrate_forces:main",
-        "cgschnet-finetune": "md_simulations.prep.cgschnet_finetune:main",
-        "cgschnet-priors": "md_simulations.prep.cgschnet_priors:main",
-        "cgschnet-transferable-priors": "md_simulations.prep.cgschnet_priors:main_transferable",
-    },
-    "analysis": {
-        "tica": "md_simulations.analysis.tica:main",
-        "cvs": "md_simulations.analysis.cvs:main",
-        "basins": "md_simulations.analysis.basins:main",
-    },
-    "sampling": {
-        "umbrella": "md_simulations.sampling.umbrella:main",
-        "equilibrate-hbonds": "md_simulations.sampling.equilibrate_h_bonds:main",
-        "resample-hbonds": "md_simulations.sampling.resample_h_bonds:main",
-    },
+# verb -> (group, "module:function", one-line summary). One row per verb.
+VERBS: dict[str, tuple[str, str, str]] = {
+    "extract-frames": (
+        "prep",
+        "md_simulations.prep.extract_frames:main",
+        "Write the frames of a trajectory out as PDB files.",
+    ),
+    "cgschnet-map": (
+        "prep",
+        "md_simulations.prep.cgschnet_map:main",
+        "Build the CG structure and embeddings a CGSchNet run needs from a PDB.",
+    ),
+    "cgschnet-embeddings": (
+        "prep",
+        "md_simulations.prep.cgschnet_embeddings:main",
+        "Recover CGSchNet bead embeddings from a distributed artifact.",
+    ),
+    "cgschnet-reexport": (
+        "prep",
+        "md_simulations.prep.cgschnet_reexport:main",
+        "Re-export a legacy CGSchNet/mlcg checkpoint for the current stack.",
+    ),
+    "cgschnet-dataset": (
+        "prep",
+        "md_simulations.prep.cgschnet_dataset:main",
+        "Build a CGSchNet force-matching dataset from an all-atom run.",
+    ),
+    "migrate-forces": (
+        "prep",
+        "md_simulations.prep.migrate_forces:main",
+        "Convert legacy forces.txt runs to forces.npy.",
+    ),
+    "cgschnet-finetune": (
+        "prep",
+        "md_simulations.prep.cgschnet_finetune:main",
+        "Fine-tuning helpers for the CGSchNet transferable checkpoint.",
+    ),
+    "cgschnet-priors": (
+        "prep",
+        "md_simulations.prep.cgschnet_priors:main",
+        "Fit the priors of a CGSchNet trained from scratch.",
+    ),
+    "cgschnet-transferable-priors": (
+        "prep",
+        "md_simulations.prep.cgschnet_priors:main_transferable",
+        "Fit the transferable protein priors across many peptide topologies.",
+    ),
+    "tica": (
+        "analysis",
+        "md_simulations.analysis.tica:main",
+        "Time-lagged independent component analysis of a trajectory.",
+    ),
+    "cvs": (
+        "analysis",
+        "md_simulations.analysis.cvs:main",
+        "Collective-variable free-energy surfaces of a trajectory.",
+    ),
+    "basins": (
+        "analysis",
+        "md_simulations.analysis.basins:main",
+        "Two-state basin populations, kinetics and convergence.",
+    ),
+    "umbrella": (
+        "sampling",
+        "md_simulations.sampling.umbrella:main",
+        "Grid umbrella sampling of the alanine-dipeptide (phi, psi) plane.",
+    ),
+    "equilibrate-hbonds": (
+        "sampling",
+        "md_simulations.sampling.equilibrate_h_bonds:main",
+        "Per-frame equilibration of constrained bonds.",
+    ),
+    "resample-hbonds": (
+        "sampling",
+        "md_simulations.sampling.resample_h_bonds:main",
+        "Give a trajectory's constrained bond lengths their thermal width.",
+    ),
 }
 
 GROUP_SUMMARIES: dict[str, str] = {
@@ -36,23 +91,13 @@ GROUP_SUMMARIES: dict[str, str] = {
     "sampling": "Enhanced-sampling tools: umbrella grids and constrained-bond restarts.",
 }
 
-SUMMARIES: dict[str, str] = {
-    "extract-frames": "Write the frames of a trajectory out as PDB files.",
-    "cgschnet-map": "Build the CG structure and embeddings a CGSchNet run needs from a PDB.",
-    "cgschnet-embeddings": "Recover CGSchNet bead embeddings from a distributed artifact.",
-    "cgschnet-reexport": "Re-export a legacy CGSchNet/mlcg checkpoint for the current stack.",
-    "cgschnet-dataset": "Build a CGSchNet force-matching dataset from an all-atom run.",
-    "migrate-forces": "Convert legacy forces.txt runs to forces.npy.",
-    "cgschnet-finetune": "Fine-tuning helpers for the CGSchNet transferable checkpoint.",
-    "cgschnet-priors": "Fit the priors of a CGSchNet trained from scratch.",
-    "cgschnet-transferable-priors": "Fit the transferable protein priors across many peptide topologies.",
-    "tica": "Time-lagged independent component analysis of a trajectory.",
-    "cvs": "Collective-variable free-energy surfaces of a trajectory.",
-    "basins": "Two-state basin populations, kinetics and convergence.",
-    "umbrella": "Grid umbrella sampling of the alanine-dipeptide (phi, psi) plane.",
-    "equilibrate-hbonds": "Per-frame equilibration of constrained bonds.",
-    "resample-hbonds": "Give a trajectory's constrained bond lengths their thermal width.",
-}
+
+def verbs_of(group: str) -> dict[str, tuple[str, str, str]]:
+    """Return the rows of one group, in table order.
+
+    :param group: A group name, e.g. ``"prep"``.
+    :return: The :data:`VERBS` rows whose group is ``group``."""
+    return {verb: row for verb, row in VERBS.items() if row[0] == group}
 
 
 def alias(verb: str) -> str:
@@ -61,28 +106,6 @@ def alias(verb: str) -> str:
     :param verb: A verb of any group, e.g. ``"cgschnet-priors"``.
     :return: The ``md-sim-<verb>`` entry-point name, also the ``prog`` its usage line shows."""
     return f"md-sim-{verb}"
-
-
-def dispatch(group: str, verb: str, argv: list[str]) -> int:
-    """Run a verb's ``main()`` as its standalone command would.
-
-    ``sys.argv`` is set to the alias name plus ``argv`` untouched, so the script's own argparse
-    shows ``md-sim-<verb>`` in its usage and sees exactly the arguments the alias would.
-
-    :param group: A key of :data:`GROUPS`.
-    :param verb: A verb of that group.
-    :param argv: Every argument after the verb, passed through unparsed.
-    :return: The process exit code (0 when ``main()`` returns or exits with ``None``)."""
-    module_name, _, func_name = GROUPS[group][verb].partition(":")
-    saved = sys.argv
-    sys.argv = [alias(verb), *argv]
-    try:
-        result = getattr(importlib.import_module(module_name), func_name)()
-    except SystemExit as exc:
-        return exit_code(exc.code)
-    finally:
-        sys.argv = saved
-    return result if isinstance(result, int) else 0
 
 
 def exit_code(code: object) -> int:
@@ -97,3 +120,26 @@ def exit_code(code: object) -> int:
         return code
     print(code, file=sys.stderr)
     return 1
+
+
+def dispatch(group: str, verb: str, argv: list[str]) -> int:
+    """Run a verb's ``main()`` as its standalone command would.
+
+    ``sys.argv`` is set to the alias name plus ``argv`` untouched, so the script's own argparse
+    shows ``md-sim-<verb>`` in its usage and sees exactly the arguments the alias would.
+
+    :param group: The group the verb belongs to in :data:`VERBS`.
+    :param verb: A verb of that group.
+    :param argv: Every argument after the verb, passed through unparsed.
+    :return: The process exit code (0 when ``main()`` returns or exits with ``None``)."""
+    _, target, _ = VERBS[verb]
+    module_name, _, func_name = target.partition(":")
+    saved = sys.argv
+    sys.argv = [alias(verb), *argv]
+    try:
+        result = getattr(importlib.import_module(module_name), func_name)()
+    except SystemExit as exc:
+        return exit_code(exc.code)
+    finally:
+        sys.argv = saved
+    return result if isinstance(result, int) else 0

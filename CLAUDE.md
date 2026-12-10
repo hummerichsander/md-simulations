@@ -93,7 +93,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `--json` envelope (`{"ok": true, ...}` / `{"ok": false, "error": {"type", "message"}}`; exit
   0 ok, 1 failure, 2 usage). The 14 `md-sim-*` entry points in `pyproject.toml` stay as aliases of
   the same mains, and `tests/test_cli.py` pins them against the dispatch table. A new script gets
-  an alias, a `GROUPS` entry and a `SUMMARIES` line.
+  an alias and a `VERBS` row.
 - `src/md_simulations/preflight.py` — `md-sim check-job`: `parse_script` reads `#SBATCH` and
   `md-sim run` out of a shell script, `check_job` checks them against the workspace, site and configs.
   Core-only imports. An undeterminable fact is `skipped`, never a pass.

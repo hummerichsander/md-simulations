@@ -14,11 +14,10 @@ from pathlib import Path
 
 from md_simulations.cli._dispatch import (
     GROUP_SUMMARIES,
-    GROUPS,
-    SUMMARIES,
     alias,
     dispatch,
     exit_code,
+    verbs_of,
 )
 from md_simulations.cli._output import EXIT_USAGE, emit, fail
 from md_simulations.cli.config_cmds import VERBS as CONFIG_VERBS
@@ -27,7 +26,7 @@ from md_simulations.preflight import check_job, format_checks
 from md_simulations.workspace import WorkspaceError, load_workspace
 
 # ``config`` verbs are handlers in ``config_cmds`` (``verb -> (summary, handler(argv) -> int)``);
-# the other groups' verbs are lazy ``module:main`` strings in ``_dispatch.GROUPS``.
+# the other groups' verbs are lazy ``module:main`` strings in ``_dispatch.VERBS``.
 ALL_GROUP_SUMMARIES = {"config": "Inspect and author simulation configs.", **GROUP_SUMMARIES}
 
 TOP_COMMANDS: dict[str, str] = {
@@ -201,13 +200,13 @@ def _group_entries(group: str) -> list[dict]:
     :param group: ``config``, ``prep``, ``analysis`` or ``sampling``.
     :return: ``{"name", "command", "summary"}`` per verb, plus ``"alias"`` for the verbs that
         are also a standalone ``md-sim-*`` script (every one but ``config``'s)."""
-    if group in GROUPS:
-        summaries = {verb: SUMMARIES[verb] for verb in GROUPS[group]}
+    if group in GROUP_SUMMARIES:
+        summaries = {verb: row[2] for verb, row in verbs_of(group).items()}
     else:
         summaries = {verb: summary for verb, (summary, _) in CONFIG_VERBS.items()}
     return [
         {"name": v, "command": f"md-sim {group} {v}", "summary": s}
-        | ({"alias": alias(v)} if group in GROUPS else {})
+        | ({"alias": alias(v)} if group in GROUP_SUMMARIES else {})
         for v, s in summaries.items()
     ]
 
@@ -341,7 +340,7 @@ def _route_verb(group: str, verb: str, rest: list[str]) -> int:
     :param verb: The word after the group.
     :param rest: Every argument after the verb.
     :return: The exit code."""
-    if group in GROUPS and verb in GROUPS[group]:
+    if verb in verbs_of(group):
         return dispatch(group, verb, rest)
     if group == "config" and verb in CONFIG_VERBS:
         return CONFIG_VERBS[verb][1](rest)

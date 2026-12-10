@@ -370,7 +370,7 @@ instead of `md_simulations.core.integrators.X`. Half the package already bypasse
 
 ## B. Shallow wrappers
 
-### B1. One CLI verb table (haiku) — code
+### B1. One CLI verb table (haiku) — code — **done**
 
 - **Touches:** `src/md_simulations/cli/_dispatch.py` (`GROUPS` 9–32, `GROUP_SUMMARIES` 35–39,
   `SUMMARIES` 41–59, `dispatch` 69–87, `exit_code` 90–99); `src/md_simulations/cli/main.py`
