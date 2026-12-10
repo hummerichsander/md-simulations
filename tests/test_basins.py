@@ -5,19 +5,21 @@ pytest.importorskip("scipy")
 
 from md_simulations.analysis.basins import (
     basin_populations,
-    block_bootstrap,
-    block_estimates,
     core_cutoffs,
     count_transitions,
-    cutoff_scan,
     dwell_times,
-    integrated_autocorr_time,
     load_cv_segments,
     locate_basins,
-    melting_curve,
     merge_events,
-    reverse_cumulative_population,
     state_series,
+)
+from md_simulations.analysis.basins_kinetics import (
+    block_bootstrap,
+    block_estimates,
+    cutoff_scan,
+    integrated_autocorr_time,
+    melting_curve,
+    reverse_cumulative_population,
 )
 from md_simulations.analysis.fes import free_energy_1d
 

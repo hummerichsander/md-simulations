@@ -537,14 +537,16 @@ instead of hiding it in a ruff exclude line.
 
 ## E. Module splits
 
-### E1. Split `analysis/basins.py` (sonnet) — reproduced
+### E1. Split `analysis/basins.py` (sonnet) — reproduced — **done**
 
-- **Touches:** `src/md_simulations/analysis/basins.py` (1,002 → ~600: `plot_basins` 683–761,
-  `plot_melting_curve` 762–802 moved out), new
-  `src/md_simulations/analysis/basins_plots.py`; `tests/test_basins.py`.
+- **Touches:** `src/md_simulations/analysis/basins.py` (1,002 → ~635: `plot_basins`,
+  `plot_melting_curve` moved out; `block_estimates`, `block_bootstrap`, `integrated_autocorr_time`,
+  `reverse_cumulative_population`, `cutoff_scan`, `msm_diagnostics`, `melting_curve` moved out), new
+  `src/md_simulations/analysis/basins_plots.py` and `src/md_simulations/analysis/basins_kinetics.py`;
+  `tests/test_basins.py`.
 - **Check:** `.venv/bin/python -m pytest -q tests/test_basins.py`; then
   `.venv/bin/python -m pytest -q`. Note `tests/test_basins.py` has 27 tests and does run.
-- **Done:** neither file exceeds 650 lines; `md-sim analysis basins --help` works; the 27 tests pass
+- **Done:** none of the three files exceeds 650 lines; `md-sim analysis basins --help` works; the 27 tests pass
   unchanged except for imports; `matplotlib` and `scienceplots` are imported only in
   `basins_plots.py`.
 - **Risks:** `main()` imports the plotters at module scope and would pull matplotlib into a
@@ -557,8 +559,15 @@ instead of hiding it in a ruff exclude line.
 matplotlib figures and a CLI.
 
 1. Move `plot_basins` and `plot_melting_curve` verbatim into `src/md_simulations/analysis/basins_plots.py`, with the
-   `plt.style.use([... "no-latex"])` call and the matplotlib imports.
-2. `src/md_simulations/analysis/basins.py` imports them inside `main()` only. Keep `main()` and the `md-sim-basins` entry point
+   `plt.style.use([...])` calls and the matplotlib imports.
+1b. Move the numerics `block_estimates`, `block_bootstrap`, `integrated_autocorr_time`,
+   `reverse_cumulative_population`, `cutoff_scan`, `msm_diagnostics` and `melting_curve` verbatim into
+   `src/md_simulations/analysis/basins_kinetics.py`. `basins_kinetics` imports the state-assignment names from
+   `basins`, so `basins` imports it inside `analyse_run()` and `main()` (no module-level cycle).
+   *Why a 3-file split:* moving only the plotters leaves `basins.py` at ~883 lines, not the ~600 first
+   estimated, so the 650 bar needs the kinetics numerics out too (user decision, option (a)); the three
+   block/autocorrelation statistics had to go with them to get under 650 (637 lines).
+2. `src/md_simulations/analysis/basins.py` imports the plotters inside `main()` only. Keep `main()` and the `md-sim-basins` entry point
    where they are.
 3. No signature change, no logic edit, no docstring rewrite (Decision 5).
 
