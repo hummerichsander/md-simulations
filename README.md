@@ -496,7 +496,7 @@ definition.
 src/md_simulations/   the package
 tests/                the suite; needs no data root and no cluster
 examples/             runnable end-to-end examples
-docs/                 agent contract (agents.md), drafts for the lab repo, plans
+docs/                 agent contract (agents.md), upgrade notes, plans
 ```
 
 See `CLAUDE.md` for code conventions.

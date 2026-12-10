@@ -192,7 +192,7 @@ and `I` is what makes the import-order rule in CLAUDE.md real rather than aspira
 5. Leave the `line-length = 100` comment but cut it to two lines; its warning about reformatting is
    satisfied by this ticket.
 
-### F2. Delete the split leftovers (haiku) — reproduced
+### F2. Delete the split leftovers (haiku) — reproduced — **done**
 
 - **Touches:** `docs/plans/split-package-and-lab.md` (842 lines, deleted), `docs/split-runbook.md`
   (152 lines, deleted), `src/md_simulations/slurm/` (empty, untracked, deleted), `README.md`
