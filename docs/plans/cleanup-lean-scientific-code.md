@@ -775,7 +775,7 @@ docstrings are already lean is left alone.
 
 ## R. Prose
 
-### R2. Trim the pyproject commentary (haiku) — reproduced
+### R2. Trim the pyproject commentary (haiku) — reproduced — **done**
 
 - **Touches:** `pyproject.toml` (comment blocks at 10–22, 24–33, 34–40, 43–52, 54–66, 68–78,
   79–82, 84–93, 94–98, 99–107, and the `[tool.uv.sources]` block).

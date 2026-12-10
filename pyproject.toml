@@ -7,13 +7,9 @@ license = { text = "MIT" }
 authors = [
     { name = "Sander Hummerich", email = "hummerich@thphys.uni-heidelberg.de" },
 ]
-# Core + all extras except cgschnet run on 3.10-3.12. The cgschnet extra pins
-# 3.12 (mlcg is ==3.12.*) via a marker below, so it is simply unavailable on
-# 3.10/3.11 rather than forcing the whole project (and its consumers) to 3.12.
+# Python 3.10-3.12; the cgschnet extras need 3.12 (mlcg pins ==3.12.*, marker-gated).
 requires-python = ">=3.10,<3.13"
-# Just enough for configs, the workspace, the JSON Schema and `md-sim check-job`. The MD
-# stack is the `simulate` extra, the torch wrapper the `torch-potentials` one, so each of
-# the package's two uses pays only for what it imports.
+# The MD stack is the `simulate` extra, the torch wrapper `torch-potentials`.
 dependencies = [
     "numpy>=1.26",
     "pydantic>=2.6",
@@ -21,69 +17,39 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Running simulations: every engine, `md-sim run`, md_simulations.core and the sampling
-# scripts. Without it they raise a ModuleNotFoundError naming this extra.
+# Every engine, `md-sim run` and `md_simulations.core`.
 simulate = [
-    # Pinned: batched CGSchNet replicas are logged through beamtime's internal run API
-    # (core/tracking.py); kept at a floor rather than an exact pin since 0.3.0.
+# Pinned floor: batched CGSchNet replicas use beamtime's internal run API (core/tracking.py).
     "beamtime>=0.3.0",
     "openmm>=8.4.0.post2",
     "mdtraj>=1.10.3",
     "tqdm>=4.67.1",
 ]
-# Resolves openawsem from PyPI. CAVEAT: release 1.1.1 is missing the `PDBParser`
-# and `product` imports inside `read_memory` (functionTerms/templateTerms.py), so
-# any config with `use_associative_memory: true` raises NameError. Until that is
-# fixed upstream, point [tool.uv.sources] at a patched checkout *in your own
-# top-level project* (not here -- see the note in [tool.uv.sources] below).
+# openawsem 1.1.1 lacks the PDBParser/product imports in read_memory: with
+# `use_associative_memory: true` it raises NameError. Patch it in your own project (see
+# [tool.uv.sources]).
 awsem = ["openawsem"]
 martini = ["vermouth>=0.15.0", "insane>=1.2.0"]
-# gromacs: requires an external `gmx` binary on PATH (module load gromacs/...).
+# Needs an external `gmx` binary on PATH.
 gromacs = []
-# ML coarse-grained (CGSchNet / Clementi-group mlcg). Dynamics run via mlcg's own
-# Langevin integrator, so mlcg is the only requirement. mlcg pins Python ==3.12.*,
-# so the dependency is marker-gated and this extra resolves to nothing on 3.10/3.11
-# (use a 3.12 env for cgschnet).
-# Deliberately plain `mlcg`, NOT `mlcg[cu130]`: the cu130 extra pins torch==2.11.0
-# and routes torch-cluster + cuequivariance through the CUDA-13 wheel indexes, which
-# fights any consumer that pins its own torch. The CUDA line is a separate opt-in --
-# see the `cu130` extra below.
+# mlcg is plain, NOT `mlcg[cu130]`: that pins torch 2.11 and CUDA-13 indexes.
 cgschnet = [
     "mlcg; python_full_version >= '3.12'",
 ]
-# OpenMM's CUDA platform. The plain `openmm` wheel on PyPI ships only the Reference,
-# CPU and OpenCL platforms -- `Platform.getPlatformByName("CUDA")` raises there, and a
-# `platform: CUDA` config silently has no device to run on. The CUDA platform lives in
-# the separate OpenMM-CUDA-13 wheel, which `openmm[cuda13]` pins to the exact matching
-# openmm version. cuda13 (not cuda12) matches the cluster's cuda/13.0 and the `cu130`
-# torch line below; openmm only loads the CUDA build it was compiled against.
-#
-# Deliberately its own extra rather than part of `cu130`: the AMBER/AWSEM engines need
-# the CUDA platform but no torch at all, so folding it into `cu130` would drag the
-# multi-GB torch 2.11 stack into a plain MD run. On macOS the marker inside openmm's
-# own extra makes this a no-op.
+# The plain openmm wheel lacks the CUDA platform: `platform: CUDA` then silently has no device.
+# Kept out of cu130 so AMBER/AWSEM need no torch; `cuda13` matches the cluster's cuda/13.0.
 openmm-cuda = [
     "openmm[cuda13]",
 ]
-# The CUDA-13 wheel set for the cgschnet stack, matching the cluster's cuda/13.0.
-# Orthogonal to the cgschnet extras: add it when this project *is* the top-level one
-# and needs the CUDA-13 torch (`uv sync --extra cgschnet --extra cu130`; the extra
-# pins the wheel indexes, so no --torch-backend is needed). It needs the
-# [tool.uv] index setup below. A consumer that pins its own torch takes `cgschnet`
-# alone and keeps its CUDA line. Includes `openmm-cuda`, since a CUDA-13 host wants
-# the CUDA-13 OpenMM platform too.
+# CUDA-13 wheels for the cgschnet stack. Add it only in the top-level project
+# (`uv sync --extra cgschnet --extra cu130`); a consumer pinning its own torch takes `cgschnet`.
 cu130 = [
     "md-simulations[openmm-cuda]",
     "mlcg[cu130]; python_full_version >= '3.12'",
 ]
-# `md-sim mcp`: the stdio MCP server over the config surface (md_simulations.mcp_server).
-# Imported only inside `serve()`, so nothing else needs it; the lab repo installs it and
-# a torch consumer never does.
+# `md-sim mcp` server; imported only inside `serve()`.
 mcp = ["mcp>=2.0,<3"]
 viz = ["matplotlib>=3.8", "scienceplots>=2.2.0"]
-# Trajectory analysis (TICA, CVs, basins, free-energy surfaces). The modules import mdtraj,
-# matplotlib and scienceplots (inside the functions that need them), so they are declared here
-# rather than left to arrive with something else.
 analysis = [
     "deeptime>=0.4.4",
     "scipy>=1.11",
@@ -91,50 +57,26 @@ analysis = [
     "matplotlib>=3.8",
     "scienceplots>=2.2.0",
 ]
-# Trajectory/structure preparation (md_simulations.prep): mdtraj for the frame and
-# mapping tools, networkx for the vendored olives.py. None of this needs openmm. The
-# CGSchNet-side scripts here (cgschnet_dataset/_finetune/_priors/_reexport) need torch and
-# mlcg on top and are covered by `cgschnet-dataset` below.
+# Trajectory/structure prep, no openmm. The CGSchNet scripts need `cgschnet-dataset`.
 prep = ["mdtraj>=1.10.3", "networkx>=3.0"]
-# Differentiable torch potentials built from a config (see
-# md_simulations.torch_potentials). Deliberately no openmm and no beamtime: ase
-# supplies the engine-agnostic calculator contract and torch the autograd bridge, and
-# mdtraj reads trajectories for CGSchNetPotential and ResampledBondPotential. A
-# consumer calling build_potential on an OpenMM config takes
-# `openmm-potentials` instead. `torch` is deliberately not pinned to an index (see
-# [tool.uv.sources]), so it resolves from PyPI unless the top-level project says
-# otherwise -- e.g. by taking the `cu130` extra, or via UV_TORCH_BACKEND.
+# Differentiable torch potentials: no openmm, no beamtime; torch is unpinned (see cu130).
 torch-potentials = ["torch>=2.0", "ase>=3.22", "mdtraj>=1.10.3"]
-# What a consumer needs to call `build_potential` on an AMBER/AWSEM config:
-# the torch wrapper plus the MD stack that builds the OpenMM system (OpenMMCalculator).
-# A CGSchNet consumer takes `cgschnet-potentials` and gets no openmm at all.
+# AMBER/AWSEM configs through build_potential: the torch wrapper plus the MD stack.
 openmm-potentials = [
     "md-simulations[torch-potentials]",
     "md-simulations[simulate]",
 ]
-# The differentiable CG potential (md_simulations.torch_potentials.cgschnet) needs
-# both halves: mlcg to unpickle and run the model, torch/ase for the rest of the
-# package. mlcg pins Python ==3.12.*, so its half is marker-gated and this extra
-# degrades to plain torch-potentials on 3.10/3.11 -- where CGSchNetPotential simply
-# cannot be built. Plain mlcg, so a consumer keeps its own torch; add `cu130` for
-# the CUDA-13 stack.
+# CGSchNet needs plain mlcg on top of the torch wrapper, so a consumer keeps its own torch.
 cgschnet-potentials = [
     "md-simulations[torch-potentials]",
     "md-simulations[cgschnet]",
 ]
-# Building a CGSchNet force-matching dataset (md_simulations.prep.cgschnet_dataset):
-# aggforce fits the AA->CG force map, h5py writes the dataset mlcg trains from, and
-# the prior-force subtraction needs the differentiable CG potential. aggforce and
-# h5py both arrive with mlcg today, but this extra states the dependency rather than
-# relying on that.
+# CGSchNet dataset builder: aggforce and h5py are stated here, not left to mlcg.
 cgschnet-dataset = [
     "md-simulations[cgschnet-potentials]",
     "h5py>=3.10",
 ]
-# Everything at once. NOTE: `all` includes `cu130`, so it inherits the heavy CUDA-13
-# torch stack and needs the [tool.uv] cu130 index setup below (and a CUDA-13 host)
-# -- same constraint the standalone `cu130` extra
-# carries. Drop `cu130` from the list to keep a different CUDA line.
+# Includes `cu130`, so it needs a CUDA-13 host and the [tool.uv] index setup below.
 all = [
     "md-simulations[simulate,awsem,martini,gromacs,cgschnet,cu130,viz,analysis,prep,openmm-potentials,mcp]",
 ]
@@ -144,7 +86,6 @@ Homepage = "https://github.com/hummerichsander/md-simulations"
 Repository = "https://github.com/hummerichsander/md-simulations"
 
 [dependency-groups]
-# Installed by default with `uv sync` / kept by `uv run` (unlike extras).
 dev = [
     "ruff>=0.14.10",
     "pytest>=7.0.0",
@@ -178,28 +119,16 @@ build-backend = "hatchling.build"
 packages = ["src/md_simulations"]
 
 [tool.uv]
-# mace-torch 0.3.16 over-pins e3nn==0.4.4 while mlcg needs e3nn 0.5.3. mlcg's own
-# pyproject applies this same override, but uv only honors override/index config
-# from the top-level project, so it must be repeated here (mlcg is a git dep).
+# e3nn: mace-torch over-pins 0.4.4 and mlcg needs 0.5.3; only this override applies.
 override-dependencies = ["e3nn==0.5.3"]
-# Fallback: build torch-cluster from source (against the installed torch) if no
-# pre-built PyG wheel matches the platform.
+# Build torch-cluster from source against the installed torch if no PyG wheel matches.
 no-build-isolation-package = ["torch-cluster"]
-# python-hostlist 2.3.0 (mlcg -> mace-torch) is sdist-only and its setup.py calls
-# the `install_data` command, which setuptools 80 removed -- the build fails with
-# `error: invalid command 'install_data'` unless the build env is held back.
+# python-hostlist (mlcg -> mace-torch) is sdist-only; needs setuptools<80 (`install_data` is gone).
 build-constraint-dependencies = ["setuptools<80"]
-# Hold the CUDA toolkit on the 13.1 line for the `openmm-cuda` extra. OpenMM-CUDA-13
-# pulls whatever nvidia-cuda-nvrtc/nvcc is newest (13.5.x today), but nvrtc emits PTX
-# for its own toolkit version and the driver has to JIT it. The cluster's driver
-# (590.48.01) tops out at CUDA 13.1, so 13.5 PTX dies at Context creation with
-# `CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222)` -- the CUDA platform registers fine and
-# only fails once a Simulation is actually built. 13.1.115 is verified working here
-# (13.0.88 also runs, but only with nvidia/cu13/lib on LD_LIBRARY_PATH).
-#
-# Constraints, not dependencies: they bind the transitive nvidia-* wheels only when
-# `openmm-cuda`/`cu130` actually pull them in, and are inert otherwise. Raise the
-# bound when the cluster's driver is updated -- check `nvidia-smi` "CUDA Version".
+# Hold the CUDA toolkit at 13.1 for `openmm-cuda`: newer nvrtc emits PTX that the cluster
+# driver (590.48.01, CUDA 13.1) cannot JIT, and Context creation fails with
+# CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222). Constraints, not dependencies; raise the bound
+# when the driver is updated (`nvidia-smi`).
 constraint-dependencies = [
     "nvidia-cuda-nvrtc<13.2",
     "nvidia-cuda-nvcc<13.2",
@@ -208,32 +137,13 @@ constraint-dependencies = [
 index-strategy = "unsafe-best-match"
 
 [tool.uv.sources]
-# Deliberately NO openawsem entry: uv *does* apply a git/path dependency's own
-# [tool.uv.sources], so a machine-local `openawsem = { path = ... }` here gets
-# rewritten relative to this repo's checkout and then collides with the consuming
-# project's own openawsem source ("conflicting URLs for package openawsem").
-# openawsem therefore resolves from PyPI by default. See the `awsem` extra above
-# for the patch that release is missing.
-# Pinned, and the pin MUST stay byte-identical to every consumer's own entry. uv
-# applies a git dependency's own [tool.uv.sources], and two different URLs for one
-# package is a hard error, not "parent wins" ("conflicting URLs for package `mlcg`")
-# -- the same trap documented for openawsem above. An unpinned URL here collided with
-# split-flows' pinned one. The revision is also what this project's lock already
-# resolved; mlcg's default branch has since moved to 0.2.1 (torch==2.13.0), so the pin
-# is load-bearing in its own right -- the CGSchNet checkpoints are pickled against this
-# mlcg/torch-geometric pair. Bump it here and in every consumer in the same change.
+# openawsem has no entry here: a git/path source in a dependency collides with the consumer's.
+# mlcg is pinned, byte-identical in every consumer (two URLs for one package is a hard error).
+# Bump it here and in every consumer together. The pickled class surface has been stable for
+# months (docs/mlcg-0.3.0-upgrade.md); the real risk is torch.
 mlcg = { git = "https://github.com/ClementiGroup/mlcg.git", rev = "b0162fe8604e2a14972e2906957ab8444a310a43" }
-# CUDA-13 wheels for the `cu130` extra (mirrors mlcg's cu130 setup, which uv does
-# not inherit from a dependency).
-# Deliberately NO torch / torch-cluster index pins. uv applies a git dependency's
-# own [tool.uv.sources], so pinning torch to the cu130 index here forced that CUDA
-# line on every consumer -- and mixing it with PyPI-resolved nvidia-* wheels yields
-# an inconsistent stack (missing libcudnn.so.9 / libcusparseLt.so.0, i.e. `import
-# torch` fails outright). The CUDA line is the top-level project's call: here, install
-# with `uv sync --extra cgschnet --extra cu130`; a consumer that
-# pins its own torch takes `cgschnet` without `cu130` and adds its own index pins. The
-# index definitions are kept (explicit, so they are only consulted when something is
-# pinned to them).
+# CUDA-13 indexes for `cu130`. No torch pins here: a git dependency's sources apply to every
+# consumer, and a forced CUDA line mixed with PyPI nvidia-* wheels breaks `import torch`.
 
 [[tool.uv.index]]
 name = "torch-cu130"
@@ -246,8 +156,7 @@ url = "https://data.pyg.org/whl/torch-2.11.0+cu130.html"
 format = "flat"
 
 [tool.ruff]
-# 100 rather than the default 88, matching how torch_potentials/ was written; the tree
-# is format-clean at this width, so `ruff format --check` is the gate -- keep it that way.
+# 100, not 88, matching torch_potentials/; keep `ruff format --check` clean at this width.
 line-length = 100
 exclude = [
     ".venv",
@@ -259,13 +168,11 @@ exclude = [
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
-# B905 (zip without strict=): `strict=True` would turn a silent length mismatch into an
-# error and `strict=False` only restates the default, so neither is a behaviour-neutral fix.
+# B905 (zip strict=) is not a behaviour-neutral fix either way.
 ignore = ["B905"]
 
 [tool.ruff.lint.per-file-ignores]
-# Notebooks introduce an import where the narrative first needs it, which is the point
-# of a notebook; E402 ("import not at top of cell") is noise there.
+# Notebooks: E402 is noise where an import is placed at first use.
 "*.ipynb" = ["E402"]
 # Test modules that `pytest.importorskip` an optional dependency before importing the code under test.
 "tests/test_analysis.py" = ["E402"]
