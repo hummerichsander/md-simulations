@@ -823,7 +823,7 @@ reads anyway.
 3. Rewrite the `[tool.uv.sources]` checkpoint-pickling comment per the upgrade note.
 4. Cut the `line-length` comment to the two lines F1 left.
 
-### R1. A short README in the `egnn-mol` shape (sonnet) — reproduced
+### R1. A short README in the `egnn-mol` shape (sonnet) — reproduced — **done**
 
 - **Touches:** `README.md` (502 → ~75); new `docs/engines.md`, new `docs/potentials.md`,
   new `docs/cli.md`, new `docs/analysis.md`, new `docs/index.md`.

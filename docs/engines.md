@@ -1,0 +1,115 @@
+# Engines
+
+Pick one with `engine:` in the config. All of them share the same integrators, reporters
+and output files, so the table is mostly about what inputs each needs. `md-sim config schema
+--engine <name>` prints the fields of one engine, and `md-sim config describe <cfg>` shows what a
+config resolves to. Every engine needs the `simulate` extra; the last column lists what comes on
+top of it.
+
+| engine | runs | inputs | needs |
+| --- | --- | --- | --- |
+| `amber` | all-atom AMBER, explicit (PME) or implicit GB | all-atom PDB | — |
+| `pure_liquid` | NPT of a pre-built periodic box (e.g. CHARMM36) | periodic PDB | — |
+| `martini` | MARTINI3 coarse-grained under OpenMM | `.gro`, `.top`, ITP dir | `--extra martini` |
+| `gromacs_input` | OpenMM built straight from GROMACS inputs (e.g. FreeSolv) | `.gro`, `.top` | — |
+| `awsem` | OpenAWSEM 3-bead CG, optionally memory-biased | all-atom PDB | `--extra awsem` |
+| `gromacs_native` | real `gmx grompp` + `gmx mdrun` | `.gro`, `.top`, `.mdp` | `gmx` on PATH |
+| `cgschnet` | ML coarse-grained (CGSchNet / mlcg) | see below | `--extra cgschnet` (+ `--extra cu130`) |
+
+Two behave a little differently from the rest. `awsem` will convert an all-atom PDB to CG
+for you with `prepare: true`. `gromacs_native` takes its run parameters from the `.mdp`
+rather than the YAML, so `num_steps` and friends are ignored there — and it needs `gmx`,
+which usually means adding a `modules:` block so the job loads it.
+
+## The CGSchNet engine
+
+This one is worth its own section because it is genuinely different: it runs the
+Clementi-group transferable CG model (Charron et al., *Nat. Chem.* 2025), and that model is
+not TorchScriptable, so it can't go through OpenMM-Torch. Dynamics come from mlcg's own
+Langevin integrator instead, with the output converted into the usual files (the model
+works in Å and kcal/mol; you still get nm and kJ/mol).
+
+mlcg pins Python 3.12, which is why the whole project targets 3.12. The `cgschnet` extra
+is plain `mlcg` and leaves the CUDA line alone; the CUDA-13 wheel set that matches the
+cluster is the separate `cu130` extra:
+
+```bash
+uv sync --extra cgschnet --extra cu130
+```
+
+On a CUDA-12 host, drop `--extra cu130`; torch then resolves from PyPI, and
+`UV_TORCH_BACKEND=cu128` selects that wheel set if you need it pinned.
+A project that consumes md-simulations and pins its own torch takes `--extra cgschnet`
+alone. Jobs activate the same `.venv` as every other engine.
+
+The released checkpoint was pickled against a pre-2.5 torch-geometric and won't load as-is,
+so re-export it once:
+
+```bash
+md-sim-cgschnet-reexport data/models/cgschnet/transferable_model_and_prior.pt \
+    -o data/models/cgschnet/transferable_model_and_prior.reexport.pt
+md-sim run trpcage-cgschnet-300K.yaml
+```
+
+The config wants three things: `model_file` (re-exported), `configurations_file`, and
+`input_pdb`. `configurations_file` is not optional — that mlcg `List[AtomicData]` is the
+only place the bead embedding indices and prior neighbour lists come from. `input_pdb`, by
+contrast, only labels the output trajectory.
+
+**Set `n_replicas`.** One CG molecule is ~100 beads, which leaves the GPU almost idle and
+lets per-step overhead dominate. mlcg batches independent replicas into a single forward at
+nearly the same cost per step, so raising `n_replicas` multiplies your sampling per
+GPU-hour essentially for free. A good default is the number of starting structures in
+`configurations.pt`. Each replica writes its own suffixed files; starting structures are
+reused if you ask for more replicas than there are configurations, with random velocities
+to decorrelate them.
+
+
+### Fine-tuning on your own trajectory
+
+The transferable model is an average over many proteins. If you have an all-atom trajectory
+of *your* system, you can teach the model its physics instead. That means force matching,
+which needs coarse-grained coordinates paired with the forces that belong to them.
+Projecting coordinates is easy; projecting forces is where people lose an afternoon:
+
+```bash
+uv sync --extra cgschnet-dataset --extra cu130
+md-sim-cgschnet-dataset --run data/trp-cage/AMBER14_implicit_300K \
+    --bead-pdb data/pdbs/2JOF_5B-CG.pdb --out data/trp-cage/fm_300K \
+    --cgschnet-config trpcage-cgschnet-300K.yaml --name trpcage
+```
+
+Out comes an `.h5` that mlcg's training script reads directly, plus the same arrays as
+`.npy` if you want to poke at them. Forces are memory-mapped and read in blocks, so a
+multi-GB `forces.npy` never has to fit in memory.
+
+Three things to know:
+
+*Read the constraint count it prints.* It reports how many rigid bonds it found and checks
+that against what OpenMM actually applied — on trp-cage both say 136. That agreement is the
+cheapest possible confirmation the projection is sound. If you see something like 602, you
+handed it nanometres: aggforce thinks in Ångström and decides "constrained" by how little a
+distance fluctuates, so nanometre input makes every stiff bond look frozen. One silent
+factor of ten and every force in the dataset is wrong.
+
+*Don't agonise over `--force-map`.* Any map obeying the consistency condition gives the same
+answer on average, so a "wrong" pick can't bias what the model learns — only make the
+training signal noisier. The default `slice_optimize` is about a third quieter than
+`slice_aggregate` on trp-cage, which helps when frames are scarce, but both converge to the
+same force field.
+
+*The network only learns the leftovers.* Of the 52 terms in the checkpoint, only SchNet has
+parameters; the other 51 are fixed analytic priors for bonds, angles and torsions. So the
+useful target isn't the CG force but whatever the priors get wrong. With
+`--cgschnet-config` the tool evaluates the priors, subtracts them, and stores the remainder
+as `cg_delta_forces`. On trp-cage the priors already cover 82 % of the force (RMS 22.4 →
+9.5 kcal/mol/Å) — which doubles as a sanity check, since delta forces nearly as large as
+the total mean something upstream is off.
+
+For training, start from mlcg's worked example in `examples/h5_pl/single_molecule/`
+([mlcg](https://github.com/ClementiGroup/mlcg)). Conveniently it's trp-cage as well, at the
+same 97 beads, and the `.h5` here uses the same layout, so its `training.yaml` needs almost
+no editing. Upstream also maintains [mlcg-tk](https://github.com/ClementiGroup/mlcg-tk/)
+for dataset prep — worth comparing before a large campaign.
+
+

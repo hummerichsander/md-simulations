@@ -2,7 +2,8 @@
 
 How an agent works with `md-sim` in a workspace (a repo with an `md-workspace.yaml`). The
 surface is typed and discoverable, so nothing here has to be learned from source. An agent that
-follows it authors and verifies; the user runs.
+follows it authors and verifies; the user runs. The commands themselves (`config`, `check-job`,
+`mcp`) are documented in [cli.md](cli.md).
 
 ## 1. Enumerate
 
