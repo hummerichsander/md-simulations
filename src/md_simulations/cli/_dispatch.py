@@ -44,12 +44,12 @@ VERBS: dict[str, tuple[str, str, str]] = {
     ),
     "cgschnet-priors": (
         "prep",
-        "md_simulations.prep.cgschnet_priors:main",
+        "md_simulations.cli.cgschnet_priors_cli:main",
         "Fit the priors of a CGSchNet trained from scratch.",
     ),
     "cgschnet-transferable-priors": (
         "prep",
-        "md_simulations.prep.cgschnet_priors:main_transferable",
+        "md_simulations.cli.cgschnet_priors_cli:main_transferable",
         "Fit the transferable protein priors across many peptide topologies.",
     ),
     "tica": (

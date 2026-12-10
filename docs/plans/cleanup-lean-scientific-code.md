@@ -643,7 +643,7 @@ matplotlib figures and a CLI.
 2. Leave `build_force_map`, `build_dataset`, `project_run`, `frame_selection` and `main` in place.
 3. No change to the h5 layout, the file names, or any CLI flag.
 
-### E4. Split `prep/cgschnet_priors.py` (sonnet + review) — reproduced, **gated**
+### E4. Split `prep/cgschnet_priors.py` (sonnet + review) — reproduced, **gated** — **done**
 
 - **Touches:** `src/md_simulations/prep/cgschnet_priors.py` (1,348 → ~450), new
   `src/md_simulations/prep/cg_topology.py` (`bead_types` 72, `cg_bonds` 95, `cg_topology` 122,

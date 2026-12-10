@@ -8,18 +8,18 @@ md = pytest.importorskip("mdtraj")
 torch = pytest.importorskip("torch")
 pytest.importorskip("mlcg")
 
+from md_simulations.prep import cg_topology as cgt
 from md_simulations.prep import cgschnet_priors as cgp
-from md_simulations.prep.cgschnet_dataset import bead_indices
-from md_simulations.prep.cgschnet_priors import (
+from md_simulations.prep import priors_merge as pm
+from md_simulations.prep.cg_topology import (
     bead_types,
-    build_priors,
     cg_bonds,
     cg_topology,
-    fit_priors,
-    fit_protein_priors,
     prior_neighbor_lists,
     protein_neighbor_lists,
 )
+from md_simulations.prep.cgschnet_dataset import bead_indices
+from md_simulations.prep.cgschnet_priors import build_priors, fit_priors, fit_protein_priors
 
 # AL_CG_MAP on the heavy atoms of _alanine_dipeptide(): ACE C, ALA N CA CB C, NME N.
 BEADS = np.array([1, 3, 4, 5, 6, 8])
@@ -357,15 +357,15 @@ def _peptide(residues: list[str]) -> "md.Topology":
     return topology
 
 
-def _molecule(residues: list[str], n_frames: int = 60, seed: int = 0) -> "cgp.CGMolecule":
+def _molecule(residues: list[str], n_frames: int = 60, seed: int = 0) -> "cgt.CGMolecule":
     """A jittered molecule of the given sequence, ready to pool."""
     topology = _peptide(residues)
-    indices, types, masses = cgp.protein_beads(topology)
+    indices, types, masses = cgt.protein_beads(topology)
     rng = np.random.default_rng(seed)
     reference = 1.5 * np.cumsum(rng.standard_normal((len(indices), 3)), axis=0)
     coords = (reference + 0.1 * rng.standard_normal((n_frames, len(indices), 3))).astype(np.float32)
-    lists = cgp.protein_neighbor_lists(topology, indices)
-    return cgp.CGMolecule(coords, types, masses, lists, "".join(residues))
+    lists = cgt.protein_neighbor_lists(topology, indices)
+    return cgt.CGMolecule(coords, types, masses, lists, "".join(residues))
 
 
 def test_padding_makes_heterogeneous_molecules_collatable() -> None:
@@ -377,11 +377,11 @@ def test_padding_makes_heterogeneous_molecules_collatable() -> None:
         from torch_geometric.data.collate import collate
 
         frames = [
-            cgp.atomic_data(m.coords[:1], m.types, m.masses, m.neighbor_lists)[0] for m in molecules
+            cgt.atomic_data(m.coords[:1], m.types, m.masses, m.neighbor_lists)[0] for m in molecules
         ]
         collate(frames[0].__class__, data_list=frames, increment=True, add_batch=True)
 
-    data = cgp.collated_molecules(molecules)
+    data = cgt.collated_molecules(molecules)
     assert data.atom_types.shape[0] == sum(len(m.coords) * len(m.types) for m in molecules)
     # Padding adds interactions to no term: VAL_phi comes from the dipeptide alone.
     assert data.neighbor_list["VAL_phi"]["index_mapping"].shape[1] == len(molecules[0].coords)
@@ -389,13 +389,13 @@ def test_padding_makes_heterogeneous_molecules_collatable() -> None:
 
 def test_padded_entry_is_empty_and_typed() -> None:
     """A padded term carries no interaction and the order its prior class expects."""
-    padded = cgp.pad_neighbor_lists({}, ["bulk_bonds", "bulk_angles", "ALA_phi", "non_bonded"])
+    padded = cgt.pad_neighbor_lists({}, ["bulk_bonds", "bulk_angles", "ALA_phi", "non_bonded"])
     assert [padded[name]["order"] for name in padded] == [2, 3, 4, 2]
     assert all(entry["index_mapping"].shape[1] == 0 for entry in padded.values())
     assert all(entry["tag"] == name for name, entry in padded.items())
 
     with pytest.raises(ValueError, match="union"):
-        cgp.pad_neighbor_lists({"bonds": {}}, ["bulk_bonds"])
+        cgt.pad_neighbor_lists({"bonds": {}}, ["bulk_bonds"])
 
 
 def test_statistics_pool_across_lengths() -> None:
@@ -406,36 +406,36 @@ def test_statistics_pool_across_lengths() -> None:
 
     assert "bulk_bonds" in pooled and "bulk_bonds" not in alone  # the dipeptide has no bulk bond
     # CB(ALA)-CA, in both molecules' n-terminal bonds, is fit once from both their histograms.
-    key = (cgp.CB_TYPES["ALA"], cgp.BACKBONE_TYPES["CA"])
-    assert key in cgp.populated_keys(cgp.prior_modules(pooled)["n_term_bonds"])
-    pooled_x0 = cgp.prior_modules(pooled)["n_term_bonds"].x_0[key]
-    assert pooled_x0 != cgp.prior_modules(alone)["n_term_bonds"].x_0[key]
+    key = (cgt.CB_TYPES["ALA"], cgt.BACKBONE_TYPES["CA"])
+    assert key in pm.populated_keys(pm.prior_modules(pooled)["n_term_bonds"])
+    pooled_x0 = pm.prior_modules(pooled)["n_term_bonds"].x_0[key]
+    assert pooled_x0 != pm.prior_modules(alone)["n_term_bonds"].x_0[key]
     assert torch.isfinite(pooled_x0)
 
 
 def test_transferable_bead_types_and_aliases() -> None:
     """Backbone types are shared, CB carries the residue, and HIE is read as a histidine."""
-    _, types, _ = cgp.protein_beads(_peptide(["ALA", "GLY", "HIE"]))
+    _, types, _ = cgt.protein_beads(_peptide(["ALA", "GLY", "HIE"]))
     assert types.tolist() == [21, 22, 1, 23, 24, 21, 6, 23, 24, 21, 22, 7, 23, 24]
 
     with pytest.raises(ValueError, match="standard amino acid"):
-        cgp.protein_beads(_peptide(["ALA", "XYZ"]))
+        cgt.protein_beads(_peptide(["ALA", "XYZ"]))
 
 
 def test_frames_are_converted_to_angstrom(tmp_path) -> None:
     """A trajectory in nm comes back ten times larger, on the beads only."""
     topology = _peptide(["ALA", "GLY"])
-    indices, _, _ = cgp.protein_beads(topology)
+    indices, _, _ = cgt.protein_beads(topology)
     positions = np.arange(4 * (topology.n_atoms + 2) * 3, dtype=np.float32)
     positions = positions.reshape(4, topology.n_atoms + 2, 3)
     np.savez(tmp_path / "AG.npz", sequence="AG", positions=positions)
     md.Trajectory(np.zeros((1, topology.n_atoms, 3)), topology).save_pdb(str(tmp_path / "AG.pdb"))
 
-    coords = cgp.load_cg_frames(tmp_path / "AG.npz", tmp_path / "AG.pdb", indices, n_frames=2)
+    coords = cgt.load_cg_frames(tmp_path / "AG.npz", tmp_path / "AG.pdb", indices, n_frames=2)
     assert coords.shape == (2, len(indices), 3)
     np.testing.assert_allclose(coords, positions[[0, 3]][:, indices] * 10.0)
 
-    molecule = cgp.peptide_molecule(tmp_path / "AG.pdb", tmp_path / "AG.npz", n_frames=2)
+    molecule = cgt.peptide_molecule(tmp_path / "AG.pdb", tmp_path / "AG.npz", n_frames=2)
     np.testing.assert_allclose(molecule.coords, coords)
 
 
@@ -444,12 +444,12 @@ def test_coverage_reports_the_tuples_a_refit_missed() -> None:
     rich = cgp.fit_transferable_priors([_molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
     poor = cgp.fit_transferable_priors([_molecule(["ALA", "ALA", "ALA", "ALA"], seed=3)], 310.0)
 
-    assert cgp.prior_coverage(rich, rich)["n_missing"] == 0
-    coverage = cgp.prior_coverage(poor, rich)
+    assert pm.prior_coverage(rich, rich)["n_missing"] == 0
+    coverage = pm.prior_coverage(poor, rich)
     assert coverage["n_missing"] > 0
     assert coverage["n_covered"] + coverage["n_missing"] == coverage["n_reference_keys"]
     missing = {tuple(key) for keys in coverage["missing_terms"].values() for key in keys}
-    assert (cgp.CB_TYPES["THR"], cgp.BACKBONE_TYPES["CA"]) in missing
+    assert (cgt.CB_TYPES["THR"], cgt.BACKBONE_TYPES["CA"]) in missing
     assert "THR_phi" in coverage["missing_terms_absent"]
 
 
@@ -458,17 +458,17 @@ def test_merge_fills_the_gaps_and_keeps_the_refit() -> None:
     rich = cgp.fit_transferable_priors([_molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
     poor = cgp.fit_transferable_priors([_molecule(["ALA", "ALA", "ALA", "ALA"], seed=3)], 310.0)
 
-    merged = cgp.merge_priors(poor, rich)
-    assert cgp.prior_coverage(merged, rich)["n_missing"] == 0
+    merged = pm.merge_priors(poor, rich)
+    assert pm.prior_coverage(merged, rich)["n_missing"] == 0
     assert set(merged) >= set(poor)
 
-    key = (cgp.CB_TYPES["ALA"], cgp.BACKBONE_TYPES["CA"])
+    key = (cgt.CB_TYPES["ALA"], cgt.BACKBONE_TYPES["CA"])
     bonds = {
-        name: cgp.prior_modules(p)["n_term_bonds"]
+        name: pm.prior_modules(p)["n_term_bonds"]
         for name, p in (("merged", merged), ("poor", poor), ("rich", rich))
     }
     assert bonds["merged"].x_0[key] == bonds["poor"].x_0[key]
-    other = (cgp.CB_TYPES["THR"], cgp.BACKBONE_TYPES["CA"])
+    other = (cgt.CB_TYPES["THR"], cgt.BACKBONE_TYPES["CA"])
     assert bonds["merged"].x_0[other] == bonds["rich"].x_0[other]
 
 
