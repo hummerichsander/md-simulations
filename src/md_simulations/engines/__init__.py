@@ -3,25 +3,15 @@
 import logging
 from pathlib import Path
 
+from md_simulations._extras import extra_hint, reraise_missing_extra
 from md_simulations.config.base import SimulationConfig
 
-# Third-party modules that only the ``simulate`` extra installs. A ModuleNotFoundError
-# for one of these gets the install hint; any other missing module is left untouched.
-_SIMULATE_MODULES = frozenset({"openmm", "beamtime", "tqdm", "mdtraj"})
-
-# Shared with the CLI and mirrored by ``torch_potentials.build.EXTRA_HINT``, so the
-# guidance is identical whichever entry point the user came through.
-EXTRA_HINT = (
-    "md_simulations.engines needs the 'simulate' extra: install with "
-    "`pip install 'md-simulations[simulate]'` (or `uv sync --extra simulate`)."
-)
+EXTRA_HINT = extra_hint("md_simulations.engines")
 
 try:
     from md_simulations.engines.base import BuiltSystem, Engine, OpenMMEngine
 except ModuleNotFoundError as exc:
-    if (exc.name or "").split(".")[0] in _SIMULATE_MODULES:
-        raise ModuleNotFoundError(EXTRA_HINT, name=exc.name) from exc
-    raise
+    reraise_missing_extra(exc, EXTRA_HINT)
 
 __all__ = ["EXTRA_HINT", "BuiltSystem", "Engine", "OpenMMEngine", "build_engine"]
 

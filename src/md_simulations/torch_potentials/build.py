@@ -36,6 +36,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from md_simulations._extras import CGSCHNET_HINT, TORCH_POTENTIALS_HINT
 from md_simulations.config import load_config, resolve_data_root
 from md_simulations.config.base import SimulationConfig
 from md_simulations.torch_potentials.protocol import PotentialLike
@@ -46,21 +47,11 @@ if TYPE_CHECKING:
     from md_simulations.engines import BuiltSystem
     from md_simulations.torch_potentials.potential import Potential
 
-# Shared by every deferred import in the package (here and in __init__.__getattr__)
-# so the guidance a user hits is identical whichever entry point they came through.
-EXTRA_HINT = (
-    "needs the 'torch-potentials' extra: install with "
-    "`uv sync --extra torch-potentials` "
-    "(or `pip install md-simulations[torch-potentials]`)."
-)
-# cgschnet cannot reuse EXTRA_HINT: it needs the mlcg stack on top of torch, and mlcg
-# pins Python ==3.12.*, so a 3.10/3.11 user following the generic hint would retry the
-# install forever without ever being told why it resolves to nothing.
-CGSCHNET_EXTRA_HINT = (
-    "needs the 'cgschnet-potentials' extra on Python 3.12: install with "
-    "`uv sync --extra cgschnet-potentials` "
-    "(mlcg pins Python ==3.12.*, so it is unavailable on 3.10/3.11)."
-)
+EXTRA_HINT = TORCH_POTENTIALS_HINT
+# cgschnet keeps its own wording: it needs the mlcg stack on top of torch, and mlcg pins
+# Python ==3.12.*, so the generic hint would send a 3.10/3.11 user into an install that
+# resolves to nothing.
+CGSCHNET_EXTRA_HINT = CGSCHNET_HINT
 
 
 @contextlib.contextmanager

@@ -7,6 +7,7 @@ a clean interpreter rather than this session's polluted ``sys.modules``."""
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -208,3 +209,30 @@ def test_extra_hint_is_shared() -> None:
     from md_simulations import core, engines
 
     assert "[simulate]" in engines.EXTRA_HINT and "[simulate]" in core.EXTRA_HINT
+    assert engines.EXTRA_HINT.startswith("md_simulations.engines ")
+    assert core.EXTRA_HINT.startswith("md_simulations.core ")
+
+
+def test_extras_module_is_stdlib_only() -> None:
+    """``_extras`` imports only the stdlib and re-raises foreign errors untouched."""
+    import ast
+
+    from md_simulations import _extras
+
+    tree = ast.parse(Path(_extras.__file__).read_text())
+    imported = {
+        (node.module if isinstance(node, ast.ImportFrom) else alias.name).split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in getattr(node, "names", [None])
+    }
+    assert imported <= set(sys.stdlib_module_names), imported
+
+    with pytest.raises(ModuleNotFoundError) as hinted:
+        _extras.reraise_missing_extra(ModuleNotFoundError("x", name="openmm.app"), "HINT")
+    assert hinted.value.args[0] == "HINT" and hinted.value.name == "openmm.app"
+
+    other = ModuleNotFoundError("y", name="scipy")
+    with pytest.raises(ModuleNotFoundError) as foreign:
+        _extras.reraise_missing_extra(other, "HINT")
+    assert foreign.value is other

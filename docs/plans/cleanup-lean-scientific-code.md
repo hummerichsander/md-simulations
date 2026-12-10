@@ -216,7 +216,7 @@ lines of finished instructions as current.
 
 ## A. Import surface
 
-### A3. One home for the extras guidance (sonnet) — code
+### A3. One home for the extras guidance (sonnet) — code — **done**
 
 - **Touches:** new `src/md_simulations/_extras.py`; `src/md_simulations/core/__init__.py`
   (`_SIMULATE_MODULES` 15, `EXTRA_HINT` 18–21, `__getattr__` 96–110);

@@ -10,15 +10,9 @@ naming the ``simulate`` extra when accessed without it."""
 from importlib import import_module
 from typing import Any
 
-# Third-party modules that only the ``simulate`` extra installs. A ModuleNotFoundError
-# for one of these gets the install hint; any other missing module is left untouched.
-_SIMULATE_MODULES = frozenset({"openmm", "beamtime", "tqdm", "mdtraj"})
+from md_simulations._extras import extra_hint, reraise_missing_extra
 
-# Same wording as ``md_simulations.engines.EXTRA_HINT``.
-EXTRA_HINT = (
-    "md_simulations.core needs the 'simulate' extra: install with "
-    "`pip install 'md-simulations[simulate]'` (or `uv sync --extra simulate`)."
-)
+EXTRA_HINT = extra_hint("md_simulations.core")
 
 __all__ = [
     "EXTRA_HINT",
@@ -95,9 +89,7 @@ def __getattr__(name: str) -> Any:
     try:
         resolved = getattr(import_module(module), attr)
     except ModuleNotFoundError as exc:
-        if (exc.name or "").split(".")[0] in _SIMULATE_MODULES:
-            raise ModuleNotFoundError(EXTRA_HINT, name=exc.name) from exc
-        raise
+        reraise_missing_extra(exc, EXTRA_HINT)
 
     globals()[name] = resolved  # cache so __getattr__ runs once per name
     return resolved
