@@ -864,7 +864,7 @@ snippets, a Documentation pointer, Development. 67 lines.
 
 ## M. The mlcg upgrade and what it supersedes
 
-### U1. Upgrade mlcg to 0.3.0 (sonnet + review) — real data, **gated**
+### U1. Upgrade mlcg to 0.3.0 (sonnet + review) — real data, **gated** — **done**
 
 - **Touches:** `pyproject.toml` (mlcg comment 35 "pins torch 2.11"; `no-build-isolation-package`
   125 and its comment 124; `[tool.uv.sources]` comment 141–143 and the `mlcg` rev 144; the

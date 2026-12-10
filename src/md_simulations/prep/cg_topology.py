@@ -312,6 +312,7 @@ def empty_neighbor_list(name: str, order: int | None = None) -> dict:
         "rcut": None,
         "self_interaction": None,
         "mapping_batch": torch.zeros((0,), dtype=torch.long),
+        "excluded_order": None,
     }
 
 
