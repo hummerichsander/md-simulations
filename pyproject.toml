@@ -42,7 +42,8 @@ openmm-cuda = [
     "openmm[cuda13]",
 ]
 # CUDA-13 wheels for the cgschnet stack. Add it only in the top-level project
-# (`uv sync --extra cgschnet --extra cu130`); a consumer pinning its own torch takes `cgschnet`.
+# (`uv sync --extra cgschnet --extra cu130`); a consumer pinning its own torch takes `cgschnet`
+# and declares `pyg_lib>=0.7.0` from its own torch's PyG index (mlcg imports it unconditionally).
 cu130 = [
     "md-simulations[openmm-cuda]",
     "mlcg[cu130]; python_full_version >= '3.12'",

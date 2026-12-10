@@ -19,7 +19,9 @@ overrides for this project:
   separate, orthogonal `cu130` extra. Locally that means
   `uv sync --extra cgschnet --extra cu130` (the extra pins the CUDA-13 wheel indexes,
   so no `--torch-backend` flag is needed -- and `uv sync` does not accept one); a consumer pinning
-  its own torch (e.g. split-flows at torch 2.9.1/cu128) takes `cgschnet` alone. Never
+  its own torch (e.g. split-flows at torch 2.9.1/cu128) takes `cgschnet` alone, but must declare
+  `pyg_lib>=0.7.0` itself from the PyG index of *its* torch build: mlcg 0.3.0 imports
+  `pyg_lib.ops` at module level, and plain `mlcg` does not pull it in. Never
   put `mlcg[cu130]` back into a `cgschnet*` extra — that coupling is what forced
   split-flows into a second venv.
 - **`platform: CUDA` needs the `openmm-cuda` extra.** The plain `openmm` wheel on PyPI
