@@ -395,9 +395,7 @@ def test_bad_shapes_are_rejected(potential: CGSchNetPotential, shape: tuple[int,
         potential(torch.zeros(shape, dtype=torch.float64))
 
 
-def test_to_moves_dtype_and_clears_the_cache(
-    potential: CGSchNetPotential, coords: Tensor
-) -> None:
+def test_to_moves_dtype_and_clears_the_cache(potential: CGSchNetPotential, coords: Tensor) -> None:
     """``to()`` re-casts the model and drops cached batches pinned to the old dtype.
 
     :param potential: The fixture potential.
@@ -464,7 +462,8 @@ def test_batch_index_fields(potential: CGSchNetPotential, coords: Tensor) -> Non
     assert torch.equal(bonds["mapping_batch"], torch.arange(4).repeat_interleave(5))
     # frame-major blocks, each offset by frame * n_atoms
     assert torch.equal(
-        bonds["index_mapping"][:, 5:10], potential._template.neighbor_list["bonds"]["index_mapping"] + 6
+        bonds["index_mapping"][:, 5:10],
+        potential._template.neighbor_list["bonds"]["index_mapping"] + 6,
     )
 
 

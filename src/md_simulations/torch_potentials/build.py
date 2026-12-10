@@ -94,7 +94,7 @@ def _build_openmm_system(
     config: SimulationConfig,
     data_root: str | Path | None,
     quiet: bool,
-) -> "BuiltSystem":
+) -> BuiltSystem:
     """Build the engine's ``BuiltSystem``, rejecting engines with no OpenMM bridge.
 
     :param config: A validated engine-specific config model.
@@ -130,7 +130,7 @@ def build_calculator(
     platform: str | None = None,
     groups: int | set[int] = -1,
     quiet: bool = True,
-) -> "Calculator":
+) -> Calculator:
     """Build an ASE calculator from a simulation config.
 
     :param config: A validated engine-specific config model.
@@ -176,7 +176,7 @@ def build_calculator_from_file(
     platform: str | None = None,
     groups: int | set[int] = -1,
     quiet: bool = True,
-) -> "Calculator":
+) -> Calculator:
     """Load a YAML config and build its ASE calculator.
 
     Mirrors the ``md-sim run <config>`` ergonomics for the calculator path.
@@ -193,7 +193,7 @@ def build_calculator_from_file(
 
 
 def build_potential(
-    topology: "mdtraj.Topology",  # noqa: F821
+    topology: mdtraj.Topology,  # noqa: F821
     config: SimulationConfig,
     data_root: str | Path | None = None,
     *,
@@ -234,7 +234,7 @@ def build_potential(
 
 
 def _build_cgschnet_potential(
-    topology: "mdtraj.Topology",  # noqa: F821
+    topology: mdtraj.Topology,  # noqa: F821
     config: SimulationConfig,
     data_root: str | Path | None,
     platform: str | None,
@@ -286,13 +286,13 @@ def _build_cgschnet_potential(
 
 
 def build_potential_terms(
-    topology: "mdtraj.Topology",  # noqa: F821
+    topology: mdtraj.Topology,  # noqa: F821
     config: SimulationConfig,
     data_root: str | Path | None = None,
     *,
     platform: str | None = None,
     quiet: bool = True,
-) -> dict[str, "Potential"]:
+) -> dict[str, Potential]:
     """Build one potential per OpenMM force, so an energy can be read term by term.
 
     ``build_potential`` returns the total; this returns the summands. Every force is
@@ -357,13 +357,13 @@ def build_potential_terms(
 
 
 def build_potential_terms_from_file(
-    topology: "mdtraj.Topology",  # noqa: F821
+    topology: mdtraj.Topology,  # noqa: F821
     path: str | Path,
     data_root: str | Path | None = None,
     *,
     platform: str | None = None,
     quiet: bool = True,
-) -> dict[str, "Potential"]:
+) -> dict[str, Potential]:
     """Load a YAML config and build one potential per OpenMM force.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
@@ -382,7 +382,7 @@ def build_potential_terms_from_file(
 
 
 def build_potential_from_file(
-    topology: "mdtraj.Topology",  # noqa: F821
+    topology: mdtraj.Topology,  # noqa: F821
     path: str | Path,
     data_root: str | Path | None = None,
     *,

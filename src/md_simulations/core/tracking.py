@@ -1,8 +1,8 @@
 """Beamtime logging: a simulation is a run, a replica set is a group of runs."""
 
+import time
 from pathlib import Path
 from typing import Any
-import time
 
 import beamtime
 import openmm

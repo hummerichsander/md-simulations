@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig
 from md_simulations.sampling.resample_h_bonds import (
@@ -12,8 +13,6 @@ from md_simulations.sampling.resample_h_bonds import (
     resample_bond_lengths,
     resample_trajectory,
 )
-
-from test_engines import _ALA3_PDB
 
 _LOG = logging.getLogger("test")
 
@@ -47,9 +46,7 @@ class TestResampleBondLengths:
         r0 = np.array([0.109, 0.101])
         sigma = np.array([0.0029, 0.0024])
 
-        out = resample_bond_lengths(
-            positions, movers, anchors, r0, sigma, np.random.default_rng(1)
-        )
+        out = resample_bond_lengths(positions, movers, anchors, r0, sigma, np.random.default_rng(1))
         d = np.linalg.norm(out[:, movers] - out[:, anchors], axis=-1)
 
         assert np.allclose(d.mean(axis=0), r0, atol=2e-4)
@@ -72,7 +69,11 @@ class TestResampleBondLengths:
             return np.arccos(np.clip((u * v).sum(-1), -1.0, 1.0))
 
         out = resample_bond_lengths(
-            positions, movers, anchors, np.array([0.15, 0.05]), np.array([0.003, 0.003]),
+            positions,
+            movers,
+            anchors,
+            np.array([0.15, 0.05]),
+            np.array([0.003, 0.003]),
             np.random.default_rng(2),
         )
 
@@ -85,7 +86,11 @@ class TestResampleBondLengths:
         positions, movers, anchors = _two_bond_system(n_frames=32)
 
         out = resample_bond_lengths(
-            positions, movers, anchors, np.array([0.109, 0.101]), np.array([0.003, 0.003]),
+            positions,
+            movers,
+            anchors,
+            np.array([0.109, 0.101]),
+            np.array([0.003, 0.003]),
             np.random.default_rng(3),
         )
 
@@ -115,7 +120,11 @@ class TestResampleBondLengths:
         before = positions.copy()
 
         resample_bond_lengths(
-            positions, movers, anchors, np.array([0.109, 0.101]), np.array([0.003, 0.003]),
+            positions,
+            movers,
+            anchors,
+            np.array([0.109, 0.101]),
+            np.array([0.003, 0.003]),
             np.random.default_rng(4),
         )
 
@@ -162,9 +171,7 @@ class TestConstrainedBondParameters:
 
         :param tmp_path: Pytest temporary directory.
         :return: None."""
-        config = AmberConfig(
-            system="t", output_subdir="t", input_pdb="a.pdb", constraints="hbonds"
-        )
+        config = AmberConfig(system="t", output_subdir="t", input_pdb="a.pdb", constraints="hbonds")
 
         with pytest.raises(ValueError, match="constraints"):
             constrained_bond_parameters(config, tmp_path, "hbonds")
@@ -192,9 +199,18 @@ class TestResampleTrajectory:
         r0, sigma = np.array([0.109, 0.101]), np.array([0.003, 0.003])
 
         n, _, after = resample_trajectory(
-            str(tmp_path / "in.dcd"), str(tmp_path / "top.pdb"), tmp_path / f"out.{ext}",
-            movers, anchors, r0, sigma, np.random.default_rng(5),
-            start=3, stop=41, stride=2, chunk=4,
+            str(tmp_path / "in.dcd"),
+            str(tmp_path / "top.pdb"),
+            tmp_path / f"out.{ext}",
+            movers,
+            anchors,
+            r0,
+            sigma,
+            np.random.default_rng(5),
+            start=3,
+            stop=41,
+            stride=2,
+            chunk=4,
         )
 
         selected = md.load(str(tmp_path / "in.dcd"), top=str(tmp_path / "top.pdb")).xyz[3:41:2]

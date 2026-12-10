@@ -115,9 +115,7 @@ def test_constraints_none_restores_the_hydrogen_bond_terms(tmp_path: Path) -> No
         pytest.skip(f"amber14 force field unavailable: {exc}")
 
     def bond_count(system) -> int:
-        force = next(
-            f for f in system.getForces() if isinstance(f, openmm.HarmonicBondForce)
-        )
+        force = next(f for f in system.getForces() if isinstance(f, openmm.HarmonicBondForce))
         return force.getNumBonds()
 
     n_constraints = constrained.system.getNumConstraints()
@@ -133,11 +131,17 @@ def test_gromacs_input_velocity_flag_from_config() -> None:
 
     :return: None."""
     on = GromacsInputConfig(
-        system="t", output_subdir="t", input_gro="a.gro", input_top="a.top",
+        system="t",
+        output_subdir="t",
+        input_gro="a.gro",
+        input_top="a.top",
         initialize_velocities=True,
     )
     off = GromacsInputConfig(
-        system="t", output_subdir="t", input_gro="a.gro", input_top="a.top",
+        system="t",
+        output_subdir="t",
+        input_gro="a.gro",
+        input_top="a.top",
         initialize_velocities=False,
     )
     assert build_engine(on, _ROOT, _LOG).initialize_velocities is True

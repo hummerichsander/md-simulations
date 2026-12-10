@@ -1,6 +1,6 @@
-from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Union
 import math
+from pathlib import Path
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -339,14 +339,12 @@ class GromacsNativeConfig(_Common):
 
 
 SimulationConfig = Annotated[
-    Union[
-        AmberConfig,
-        PureLiquidConfig,
-        MartiniConfig,
-        GromacsInputConfig,
-        AwsemConfig,
-        CGSchNetConfig,
-        GromacsNativeConfig,
-    ],
+    AmberConfig
+    | PureLiquidConfig
+    | MartiniConfig
+    | GromacsInputConfig
+    | AwsemConfig
+    | CGSchNetConfig
+    | GromacsNativeConfig,
     Field(discriminator="engine"),
 ]

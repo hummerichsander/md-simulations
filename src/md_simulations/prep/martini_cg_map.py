@@ -154,7 +154,7 @@ def build_mapping_matrix(
     bead_labels: list[str] = []
     skipped_resnames: set[str] = set()
 
-    for (chain, resid, resname), res_atoms in residues.items():
+    for (_chain, resid, resname), res_atoms in residues.items():
         map_filename = f"{resname.lower()}.{from_ff}.map"
         map_file = mapping_dir / map_filename
         if extra_dir is not None:

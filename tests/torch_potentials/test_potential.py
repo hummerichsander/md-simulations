@@ -9,11 +9,10 @@ import numpy as np
 import torch
 from ase.build import bulk
 from ase.calculators.emt import EMT
+from traj_util import make_traj
 
 from md_simulations.torch_potentials import Potential
 from md_simulations.torch_potentials.bridge import EV_TO_KJMOL, FORCE_EV_ANG_TO_KJMOL_NM
-
-from traj_util import make_traj
 
 
 def test_gradcheck_single_frame(cu_traj: md.Trajectory) -> None:
@@ -47,7 +46,10 @@ def test_batched_matches_per_frame(cu_traj: md.Trajectory) -> None:
 
     assert E.shape == (cu_traj.n_frames,)
     per_frame = np.array(
-        [pot(torch.tensor(cu_traj.xyz[f], dtype=torch.float64)).item() for f in range(cu_traj.n_frames)]
+        [
+            pot(torch.tensor(cu_traj.xyz[f], dtype=torch.float64)).item()
+            for f in range(cu_traj.n_frames)
+        ]
     )
     np.testing.assert_allclose(E.detach().numpy(), per_frame, atol=1e-8)
 

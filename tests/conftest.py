@@ -1,7 +1,7 @@
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pytest
 import yaml
@@ -58,6 +58,7 @@ SAMPLE_CONFIGS: dict[str, dict] = {
         "mdp": "m.mdp",
     },
 }
+
 
 @pytest.fixture(autouse=True)
 def beamtime_logdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

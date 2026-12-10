@@ -85,8 +85,7 @@ def reference(data_root: Path) -> dict:
     return {
         "coords": np.load(raw / "sim_coords_0000.npy")[0, :N_FRAMES] / NM_TO_ANG,
         "energy": np.load(raw / "sim_potential_0000.npy")[0, :N_FRAMES] * KCALMOL_TO_KJMOL,
-        "forces": np.load(raw / "sim_forces_0000.npy")[0, :N_FRAMES]
-        * FORCE_KCAL_ANG_TO_KJMOL_NM,
+        "forces": np.load(raw / "sim_forces_0000.npy")[0, :N_FRAMES] * FORCE_KCAL_ANG_TO_KJMOL_NM,
     }
 
 
@@ -113,9 +112,7 @@ def float64_potential(data_root: Path):
     :return: A ``CGSchNetPotential`` in double precision."""
     _require_data(data_root)
     topology = md.load_topology(str(BEAD_PDB))
-    return build_potential_from_file(
-        topology, CONFIG, data_root=data_root
-    ).to(dtype=torch.float64)
+    return build_potential_from_file(topology, CONFIG, data_root=data_root).to(dtype=torch.float64)
 
 
 @pytest.fixture(scope="module")
@@ -144,9 +141,7 @@ def test_energies_match_mlcg(model_potential, reference: dict) -> None:
     assert energy.shape == (N_FRAMES,)
     deviation = np.abs(energy - reference["energy"]).max()
     print(f"\nmax energy deviation: {deviation:.2e} kJ/mol")
-    np.testing.assert_allclose(
-        energy, reference["energy"], rtol=ENERGY_RTOL, atol=ENERGY_ATOL
-    )
+    np.testing.assert_allclose(energy, reference["energy"], rtol=ENERGY_RTOL, atol=ENERGY_ATOL)
 
 
 def test_forces_match_mlcg(model_potential, reference: dict) -> None:
@@ -166,8 +161,7 @@ def test_forces_match_mlcg(model_potential, reference: dict) -> None:
     assert deviation <= FORCE_RTOL * scale
 
     cosine = float(
-        (forces.ravel() @ expected.ravel())
-        / (np.linalg.norm(forces) * np.linalg.norm(expected))
+        (forces.ravel() @ expected.ravel()) / (np.linalg.norm(forces) * np.linalg.norm(expected))
     )
     assert cosine > 1 - 1e-6
 

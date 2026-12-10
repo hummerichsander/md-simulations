@@ -35,11 +35,12 @@ trains on that residual and the prior is added back at simulation time.
 import argparse
 import json
 import logging
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Literal
 
-import numpy as np
 import mdtraj as md
+import numpy as np
 
 from md_simulations.core.forces import FORCES_FILE, count_frames, read_forces
 

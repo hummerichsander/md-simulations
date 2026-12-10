@@ -162,7 +162,7 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 M1 Z1
 
 ## F. Foundation
 
-### F1. Lint and format the whole tree (sonnet) — reproduced
+### F1. Lint and format the whole tree (sonnet) — reproduced — **done**
 
 - **Touches:** `pyproject.toml` (`[tool.ruff]` 253–266, `[tool.ruff.lint]` new), plus whatever
   `ruff` rewrites under `tests/` (35 files) and `src/`.

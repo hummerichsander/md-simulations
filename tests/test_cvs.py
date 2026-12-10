@@ -100,9 +100,7 @@ def test_native_contacts_requires_contacts():
 def test_compute_cvs_returns_named_arrays():
     """compute_cvs returns one array per requested CV, in order."""
     traj = _compact_ca_trajectory()
-    cvs = compute_cvs(
-        traj, traj[0], ["rg", "end_to_end", "rmsd"], q_native_cutoff=0.6
-    )
+    cvs = compute_cvs(traj, traj[0], ["rg", "end_to_end", "rmsd"], q_native_cutoff=0.6)
     assert list(cvs) == ["rg", "end_to_end", "rmsd"]
     for arr in cvs.values():
         assert arr.shape == (traj.n_frames,)
@@ -129,9 +127,7 @@ def test_pairwise_plot_writes_pdf(tmp_path):
     from md_simulations.analysis.cvs import plot_cv_free_energy
 
     traj = _compact_ca_trajectory(n_frames=200)
-    cvs = compute_cvs(
-        traj, traj[0], ["rg", "end_to_end", "rmsd"], q_native_cutoff=0.6
-    )
+    cvs = compute_cvs(traj, traj[0], ["rg", "end_to_end", "rmsd"], q_native_cutoff=0.6)
     out = tmp_path / "cv_fes.pdf"
     plot_cv_free_energy(cvs, out)
     assert out.exists() and out.stat().st_size > 0

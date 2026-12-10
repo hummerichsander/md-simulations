@@ -284,7 +284,6 @@ class CGSchNetEngine(Engine):
         :param runs: One Beamtime run per replica."""
         _preload_nvrtc_libraries()
         import torch
-
         from mlcg.simulation import LangevinSimulation
 
         cfg = self.config

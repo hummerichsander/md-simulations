@@ -100,7 +100,7 @@ def test_openmm_engine_logs_one_run(tmp_path: Path, beamtime_logdir: Path) -> No
     assert run_dir.parent == beamtime_logdir / "argon"
     info = read_run_info(run_dir)
     assert (info.name, info.status, info.tags) == ("pair_300K", "finished", ["amber"])
-    assert read_config(run_dir)["output_dir"] == str((tmp_path / "data/argon/pair_300K"))
+    assert read_config(run_dir)["output_dir"] == str(tmp_path / "data/argon/pair_300K")
 
     rows = read_effective_metrics(run_dir)
     assert [r["_step"] for r in rows if "energy/potential" in r] == [2, 4, 6, 8, 10]

@@ -559,7 +559,9 @@ def test_new_writes_a_valid_config(sample_configs, write_yaml, tmp_path: Path, c
     :param capsys: Pytest capture fixture.
     :return: None."""
     out = tmp_path / "sub" / "new.yaml"
-    assert _new(write_yaml(sample_configs["amber"]), out, "temperature=350", "output_subdir=x/y") == 0
+    assert (
+        _new(write_yaml(sample_configs["amber"]), out, "temperature=350", "output_subdir=x/y") == 0
+    )
     assert _json(capsys)["set"] == ["temperature", "output_subdir"]
     assert run_cli(["config", "validate", str(out), "--json"]) == 0
     written = yaml.safe_load(out.read_text())
@@ -595,7 +597,10 @@ def test_set_nested_key(sample_configs, write_yaml, tmp_path: Path, capsys) -> N
     out = tmp_path / "new.yaml"
     assert _new(write_yaml(cfg), out, "replica_exchange.n_replicas=8") == 0
     written = yaml.safe_load(out.read_text())
-    assert written["replica_exchange"]["n_replicas"] == 8 and "replica_exchange.n_replicas" not in written
+    assert (
+        written["replica_exchange"]["n_replicas"] == 8
+        and "replica_exchange.n_replicas" not in written
+    )
     capsys.readouterr()
     # A scalar in the middle of the path is rejected, not overwritten.
     assert _new(write_yaml(cfg, "b.yaml"), tmp_path / "b.yaml", "system.x=1") == 2

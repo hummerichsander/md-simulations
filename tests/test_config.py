@@ -1,14 +1,13 @@
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pytest
+from conftest import SAMPLE_CONFIGS
 from pydantic import ValidationError
 
 from md_simulations.config import load_config, resolve_data_root
 from md_simulations.config.base import AmberConfig
 from md_simulations.workspace import Workspace
-
-from conftest import SAMPLE_CONFIGS
 
 
 @pytest.mark.parametrize("engine", sorted(SAMPLE_CONFIGS))

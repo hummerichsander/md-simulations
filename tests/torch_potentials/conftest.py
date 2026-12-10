@@ -16,7 +16,6 @@ pytest.importorskip("torch", reason="requires the 'torch-potentials' extra")
 import torch  # noqa: E402
 from ase import Atoms  # noqa: E402
 from ase.calculators.emt import EMT  # noqa: E402
-
 from traj_util import make_traj  # noqa: E402
 
 

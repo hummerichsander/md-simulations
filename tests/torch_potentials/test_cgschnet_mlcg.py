@@ -40,9 +40,7 @@ def potential(data_root: Path):
     for path in (CONFIG, data_root / CONFIGURATIONS_SUBDIR, BEAD_PDB):
         if not path.exists():
             pytest.skip(f"{path} not present (the data root is not part of the repo)")
-    return build_potential_from_file(
-        md.load_topology(str(BEAD_PDB)), CONFIG, data_root=data_root
-    )
+    return build_potential_from_file(md.load_topology(str(BEAD_PDB)), CONFIG, data_root=data_root)
 
 
 def test_hand_built_batch_matches_torch_geometric_collate(potential) -> None:
@@ -86,7 +84,9 @@ def test_atom_types_agree_with_the_embeddings_helper(potential, data_root: Path)
     :param potential: The fixture potential.
     :param data_root: The data root.
     :return: None."""
-    configurations = torch.load(str(data_root / CONFIGURATIONS_SUBDIR), map_location="cpu", weights_only=False)
+    configurations = torch.load(
+        str(data_root / CONFIGURATIONS_SUBDIR), map_location="cpu", weights_only=False
+    )
     expected = extract_atom_types(configurations)
 
     np.testing.assert_array_equal(potential._template.atom_types.cpu().numpy(), expected)

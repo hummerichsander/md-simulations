@@ -25,9 +25,9 @@ from md_simulations.analysis.fes import free_energy_1d
 def _bimodal(n_unfolded: int = 3000, n_folded: int = 7000, seed: int = 0) -> np.ndarray:
     """A two-state CV with minima planted at 0.20 and 0.85."""
     rng = np.random.default_rng(seed)
-    return np.r_[
-        rng.normal(0.20, 0.04, n_unfolded), rng.normal(0.85, 0.04, n_folded)
-    ].clip(0.0, 1.0)
+    return np.r_[rng.normal(0.20, 0.04, n_unfolded), rng.normal(0.85, 0.04, n_folded)].clip(
+        0.0, 1.0
+    )
 
 
 def _two_state_chain(n: int, k_uf: float, k_fu: float, seed: int = 0) -> np.ndarray:
@@ -56,9 +56,7 @@ def _ar1(n: int, phi: float, seed: int = 0) -> np.ndarray:
 
 def test_free_energy_1d_recovers_planted_minima():
     centres, F = free_energy_1d(_bimodal(), bins=90, sigma=2.0, f_max=np.inf)
-    minima = centres[
-        np.r_[False, (F[1:-1] < F[:-2]) & (F[1:-1] < F[2:]), False]
-    ]
+    minima = centres[np.r_[False, (F[1:-1] < F[:-2]) & (F[1:-1] < F[2:]), False]]
     assert any(abs(m - 0.20) < 0.05 for m in minima)
     assert any(abs(m - 0.85) < 0.05 for m in minima)
 
@@ -138,9 +136,7 @@ def test_merge_events_is_identity_below_two_frames():
 
 
 def test_dwell_times_drop_censored_first_and_last_visits():
-    states = np.r_[
-        np.ones(7), np.zeros(20), np.ones(30), np.zeros(20), np.ones(5)
-    ].astype(np.int8)
+    states = np.r_[np.ones(7), np.zeros(20), np.ones(30), np.zeros(20), np.ones(5)].astype(np.int8)
     folded, unfolded = dwell_times(states, dt_ps=1000.0)
     assert np.allclose(folded, [30.0])
     assert np.allclose(unfolded, [20.0, 20.0])
@@ -208,9 +204,7 @@ def test_segments_are_independent_no_seam_transition():
     )
     spliced = sum(
         count_transitions(
-            merge_events(
-                state_series(np.r_[ends_unfolded, starts_folded], 0.25, 0.6), 5
-            )
+            merge_events(state_series(np.r_[ends_unfolded, starts_folded], 0.25, 0.6), 5)
         )
     )
     assert per_segment == 1  # only the genuine unfolding in the first segment

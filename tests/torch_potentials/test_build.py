@@ -66,10 +66,13 @@ def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
     :return: None."""
     import mdtraj as md
     import torch
+
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger),
     )
 
     config = AmberConfig(system="t", output_subdir="t", input_pdb="a.pdb")
@@ -85,9 +88,7 @@ def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
     ref.setPositions(_POS_NM * unit.nanometer)
     state = ref.getState(getEnergy=True, getForces=True)
     e_ref = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
-    f_ref = state.getForces(asNumpy=True).value_in_unit(
-        unit.kilojoule_per_mole / unit.nanometer
-    )
+    f_ref = state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole / unit.nanometer)
 
     assert np.isfinite(energy.item())
     assert np.isclose(energy.item(), e_ref, atol=1e-4)
@@ -101,7 +102,9 @@ def test_build_calculator_unsupported_engine(monkeypatch, tmp_path: Path) -> Non
     :param tmp_path: Pytest temporary directory (used as the data root).
     :return: None."""
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubEngine(config, data_root, logger),
     )
     config = GromacsNativeConfig(
         system="t", output_subdir="t", input_gro="a.gro", top="a.top", mdp="m.mdp"
@@ -122,7 +125,9 @@ def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path)
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger),
     )
 
     topology, _ = _diatomic_system()
@@ -154,7 +159,9 @@ def test_build_potential_from_file(monkeypatch, tmp_path: Path, write_yaml) -> N
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger),
     )
 
     path = write_yaml(
@@ -184,7 +191,7 @@ def test_lazy_names_are_public_and_unknown_ones_raise() -> None:
     assert set(tp.__all__) == set(dir(tp))
 
     with pytest.raises(AttributeError, match="no attribute 'nope'"):
-        tp.nope
+        _ = tp.nope
 
 
 def _two_force_system() -> tuple[app.Topology, openmm.System]:
@@ -225,7 +232,9 @@ def test_build_potential_terms_sum_to_the_total(monkeypatch, tmp_path: Path) -> 
     import torch
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger),
     )
 
     topology, _ = _two_force_system()
@@ -260,7 +269,9 @@ def test_build_potential_terms_are_not_stale_between_calls(monkeypatch, tmp_path
     import torch
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger),
     )
 
     topology, _ = _two_force_system()
@@ -288,7 +299,9 @@ def test_build_potential_terms_from_file(monkeypatch, tmp_path: Path, write_yaml
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger),
     )
 
     path = write_yaml(
@@ -312,7 +325,9 @@ def test_build_potential_terms_unsupported_engine(monkeypatch, tmp_path: Path) -
     import mdtraj as md
 
     monkeypatch.setattr(
-        build, "build_engine", lambda config, data_root, logger: _StubEngine(config, data_root, logger)
+        build,
+        "build_engine",
+        lambda config, data_root, logger: _StubEngine(config, data_root, logger),
     )
     topology, _ = _diatomic_system()
     config = GromacsNativeConfig(

@@ -10,11 +10,14 @@ import openmm.unit as unit
 import pytest
 from beamtime.format.run import read_effective_metrics, read_run_info
 from beamtime.format.tree import iter_runs
+from conftest import SAMPLE_CONFIGS
 from openmm import Vec3
 from pydantic import TypeAdapter, ValidationError
 
 from md_simulations.config.base import AmberConfig, ReplicaExchangeConfig, SimulationConfig
 from md_simulations.core import remd
+from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
+from md_simulations.core.remd import ReplicaExchange, rescale_velocities
 from md_simulations.core.replica_exchange import (
     ExchangeStats,
     attempt_swaps,
@@ -22,11 +25,7 @@ from md_simulations.core.replica_exchange import (
     geometric_ladder,
     swap_probability,
 )
-from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
-from md_simulations.core.remd import ReplicaExchange, rescale_velocities
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
-
-from conftest import SAMPLE_CONFIGS
 
 TEMPERATURES = [300.0, 400.0, 550.0]
 HEADER = '#"Step","Potential Energy (kJ/mole)"'
@@ -295,8 +294,7 @@ def test_remd_smoke(tmp_path: Path, beamtime_logdir: Path, other_output: str) ->
 
     exchanges = _rows(root / "exchanges.csv")
     assert exchanges[0] == (
-        "step,parity,replica_at_T00,replica_at_T01,replica_at_T02,"
-        "accepted_T00_T01,accepted_T01_T02"
+        "step,parity,replica_at_T00,replica_at_T01,replica_at_T02,accepted_T00_T01,accepted_T01_T02"
     )
     assert len(exchanges) == 1 + 5
     for i, row in enumerate(exchanges[1:]):

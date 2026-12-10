@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import openmm.unit as unit
 import pytest
+from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig
 from md_simulations.sampling.equilibrate_h_bonds import (
@@ -18,8 +19,6 @@ from md_simulations.sampling.equilibrate_h_bonds import (
     shard_bounds,
 )
 from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
-
-from test_engines import _ALA3_PDB
 
 _LOG = logging.getLogger("test")
 

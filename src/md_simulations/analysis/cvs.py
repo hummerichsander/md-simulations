@@ -13,10 +13,10 @@ histogram additionally needs ``scipy`` and plotting needs ``matplotlib`` (the
 """
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 

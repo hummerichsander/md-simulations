@@ -5,8 +5,8 @@ mdtraj = pytest.importorskip("mdtraj")
 
 from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
 from md_simulations.prep.cgschnet_dataset import (
-    NM_TO_ANGSTROM,
     KJNM_TO_KCALA,
+    NM_TO_ANGSTROM,
     _summary_constraints,
     _summary_temperature,
     bead_indices,

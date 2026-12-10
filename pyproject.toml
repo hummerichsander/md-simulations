@@ -246,14 +246,10 @@ url = "https://data.pyg.org/whl/torch-2.11.0+cu130.html"
 format = "flat"
 
 [tool.ruff]
-# 100 rather than the default 88, matching how torch_potentials/ was written. The
-# enforced gate is `ruff check`, whose default rule set has no line-length rule, so
-# this only affects `ruff format`. The tree is format-clean at this width as of the
-# reformat commit, so `ruff format --check` is now meaningful -- keep it that way,
-# and do not change the width without reformatting in the same commit.
+# 100 rather than the default 88, matching how torch_potentials/ was written; the tree
+# is format-clean at this width, so `ruff format --check` is the gate -- keep it that way.
 line-length = 100
 exclude = [
-    "tests",
     ".venv",
     "__pycache__",
     "*.egg-info",
@@ -261,10 +257,22 @@ exclude = [
     "src/md_simulations/prep/olives.py",
 ]
 
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+# B905 (zip without strict=): `strict=True` would turn a silent length mismatch into an
+# error and `strict=False` only restates the default, so neither is a behaviour-neutral fix.
+ignore = ["B905"]
+
 [tool.ruff.lint.per-file-ignores]
 # Notebooks introduce an import where the narrative first needs it, which is the point
 # of a notebook; E402 ("import not at top of cell") is noise there.
 "*.ipynb" = ["E402"]
+# Test modules that `pytest.importorskip` an optional dependency before importing the code under test.
+"tests/test_analysis.py" = ["E402"]
+"tests/test_cgschnet_dataset.py" = ["E402"]
+"tests/test_cgschnet_finetune.py" = ["E402"]
+"tests/test_cgschnet_priors.py" = ["E402"]
+"tests/test_cvs.py" = ["E402"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

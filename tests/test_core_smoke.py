@@ -37,9 +37,7 @@ def _tiny_simulation() -> app.Simulation:
 
     integrator = create_integrator(300.0, 1.0, 0.002)
     simulation = app.Simulation(topology, system, integrator)
-    simulation.context.setPositions(
-        [Vec3(0, 0, 0), Vec3(0.2, 0, 0)] * unit.nanometer
-    )
+    simulation.context.setPositions([Vec3(0, 0, 0), Vec3(0.2, 0, 0)] * unit.nanometer)
     return simulation
 
 
@@ -51,9 +49,7 @@ def test_core_reporters_and_loop(tmp_path: Path) -> None:
     simulation = _tiny_simulation()
     simulation.minimizeEnergy()
 
-    add_standard_reporters(
-        simulation, tmp_path, report_interval=2, output_freq=2, num_steps=10
-    )
+    add_standard_reporters(simulation, tmp_path, report_interval=2, output_freq=2, num_steps=10)
     run_simulation_loop(simulation, num_steps=10, output_freq=2)
     save_final_structure(simulation, tmp_path, logging.getLogger("test"))
 

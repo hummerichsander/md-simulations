@@ -48,15 +48,15 @@ version the run started on. The integrators' random streams are restored by the 
 supports that, so a resumed run is a valid continuation, not bitwise identical.
 """
 
-from collections.abc import Callable
-from pathlib import Path
-from typing import Any
 import json
 import logging
 import math
 import os
 import struct
 import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import openmm
@@ -65,6 +65,7 @@ import openmm.unit as unit
 from beamtime.sdk.run import Run
 from tqdm import tqdm
 
+from md_simulations.core.forces import FORCES_FILE, ForceWriter
 from md_simulations.core.integrators import create_integrator
 from md_simulations.core.replica_exchange import (
     ExchangeStats,
@@ -72,7 +73,6 @@ from md_simulations.core.replica_exchange import (
     attempted_pairs,
     geometric_ladder,
 )
-from md_simulations.core.forces import FORCES_FILE, ForceWriter
 from md_simulations.core.runner import save_final_structure, save_initial_structure
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.tracking import degrees_of_freedom, kinetic_temperature

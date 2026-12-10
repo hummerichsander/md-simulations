@@ -9,8 +9,8 @@ then swapped in; the original is removed only after that check passes. A run who
 
 import argparse
 import logging
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 import numpy as np
 

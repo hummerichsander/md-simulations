@@ -16,9 +16,9 @@ Exchanges alternate between the even pairs ``(0, 1), (2, 3), ...`` and the odd p
 once.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Literal
-import math
 
 import numpy as np
 

@@ -3,11 +3,10 @@
 import numpy as np
 import torch
 from ase.calculators.emt import EMT
+from traj_util import make_traj
 
 from md_simulations.torch_potentials import Potential, batched_potential_energy
 from md_simulations.torch_potentials.bridge import FORCE_EV_ANG_TO_KJMOL_NM
-
-from traj_util import make_traj
 
 
 def _make_item(sep: float, n: int = 2) -> tuple[Potential, torch.Tensor]:

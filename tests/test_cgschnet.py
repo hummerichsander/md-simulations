@@ -22,6 +22,7 @@ def _config() -> CGSchNetConfig:
         configurations_file="configs.pt",
     )
 
+
 _TINY_PDB = """\
 ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N
 ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00  0.00           C
@@ -106,9 +107,7 @@ def test_residue_type_table() -> None:
     """The residue→type table is built and per-residue conflicts are reported.
 
     :return: None."""
-    table, conflicts = residue_type_table(
-        ["ALA", "GLY", "ALA", "GLY"], np.array([1, 8, 1, 9])
-    )
+    table, conflicts = residue_type_table(["ALA", "GLY", "ALA", "GLY"], np.array([1, 8, 1, 9]))
     assert table == {"ALA": 1, "GLY": 8}  # first-seen wins
     assert conflicts == {"GLY": [8, 9]}  # terminal/special variant flagged
 
