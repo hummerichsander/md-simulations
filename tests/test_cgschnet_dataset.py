@@ -5,8 +5,6 @@ mdtraj = pytest.importorskip("mdtraj")
 
 from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
 from md_simulations.prep.cgschnet_dataset import (
-    KJNM_TO_KCALA,
-    NM_TO_ANGSTROM,
     _summary_constraints,
     _summary_temperature,
     bead_indices,
@@ -16,6 +14,7 @@ from md_simulations.prep.cgschnet_dataset import (
     project_run,
     read_all_atom,
 )
+from md_simulations.prep.cgschnet_dataset_io import KJNM_TO_KCALA, NM_TO_ANGSTROM
 
 BEAD_NAMES = ["N", "CA", "CB", "C", "O"]
 

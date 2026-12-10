@@ -223,9 +223,9 @@ Steps 1 and 2 are done (see the status note at the top), and step 3 is covered a
 - **Answered:** does `optimize="auto"` belong in the `cgschnet` engine config, or is it always-on?
   It becomes a `Literal` field on `CGSchNetConfig`, passed through to mlcg's
   `optimize_for_inference`, defaulting to eager so every existing config and recorded run keeps its
-  numbers, and recorded in Beamtime with the rest of the config (cleanup plan, Decision 11, which is
-  a proposal, not yet confirmed). Always-on was rejected because it silently changes MD throughput and float32 rounding of runs already
-  recorded. The field lands in a follow-up outside the cleanup plan, only after the
+  numbers, and recorded in Beamtime with the rest of the config (cleanup plan, Decision 11, accepted
+  2026-12-10). Always-on was rejected because it silently changes MD throughput and float32
+  rounding of runs already recorded. The field lands in a follow-up outside the cleanup plan, only after the
   `optimize="auto"` benchmark (staging step 4) and a twice-differentiability check of the flash
   path (step 5); it is not in the tree yet.
 - **Answered:** does `CGSchNetPotential` adopt the flash path, and does `force_mode` become a thinner

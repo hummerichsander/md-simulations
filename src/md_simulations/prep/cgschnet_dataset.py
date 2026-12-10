@@ -20,14 +20,18 @@ import mdtraj as md
 import numpy as np
 
 from md_simulations.core.forces import FORCES_FILE, count_frames, read_forces
+from md_simulations.prep.cgschnet_dataset_io import (
+    KJNM_TO_KCALA,
+    NM_TO_ANGSTROM,
+    cg_embeddings,
+    prior_forces_from_config,
+    write_h5,
+)
 
 logger = logging.getLogger("md_simulations.prep.cgschnet_dataset")
 
 ForceMap = Literal["slice_optimize", "slice_aggregate"]
 
-# OpenMM nm / kJ mol^-1 nm^-1  ->  aggforce Angstrom / kcal mol^-1 A^-1
-NM_TO_ANGSTROM = 10.0
-KJNM_TO_KCALA = 1.0 / 4.184 / 10.0
 CONSTRAINT_THRESHOLD = 5e-3
 
 
@@ -357,12 +361,6 @@ def build_dataset(
     delta_written = False
     embeds = None
     if cgschnet_config is not None:
-        from md_simulations.prep.cgschnet_dataset_io import (
-            cg_embeddings,
-            prior_forces_from_config,
-            write_h5,
-        )
-
         priors = prior_forces_from_config(
             coords_out,
             cgschnet_config,

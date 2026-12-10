@@ -24,8 +24,10 @@ def _fake_module(monkeypatch, name: str, func) -> str:
     return f"{name}:main"
 
 
-def test_help_lists_commands_and_groups(capsys) -> None:
+def test_help_lists_commands_and_groups(capsys, monkeypatch) -> None:
     """``md-sim --help`` names every command and noun group."""
+    # argparse wraps and re-indents the help to the terminal width.
+    monkeypatch.setenv("COLUMNS", "120")
     assert run_cli(["--help"]) == 0
     out = capsys.readouterr().out
     for name in ("run", "config", "prep", "analysis", "sampling", "check-job", "mcp"):

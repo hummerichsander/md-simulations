@@ -188,8 +188,8 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 U1 M1 Z1
     **Update 2026-12-10:** upstream has no `v0.3.0` tag yet; the user chose to pin `main` at
     `31fc4e0` (untagged). U1 pins that commit and its comment says to swap in the `v0.3.0` tag's
     commit once upstream tags it.
-11. **`optimize` becomes a `CGSchNetConfig` field, in a follow-up outside this plan** (proposed,
-    from the M1 review; M1 step 5): a `Literal` field passed through to mlcg's
+11. **`optimize` becomes a `CGSchNetConfig` field, in a follow-up outside this plan** (accepted by
+    the user on 2026-12-10; from the M1 review, M1 step 5): a `Literal` field passed through to mlcg's
     `optimize_for_inference`, defaulting to eager so every existing config and recorded run keeps
     its numbers, and opting in per config, which records the choice in Beamtime with the rest of
     the config. It lands only after the `optimize="auto"` benchmark (upgrade note, staging step 4)
@@ -262,7 +262,9 @@ lines of finished instructions as current.
   59–64); `tests/test_packaging.py` (`test_extra_hint_is_shared` 205–211).
 - **Check:** `.venv/bin/python -m ruff check .`;
   `.venv/bin/python -m pytest -q tests/test_packaging.py tests/test_cli.py`.
-- **Done:** `rg -c 'EXTRA_HINT = ' src` → 1 file; the three comments saying the wording must match
+- **Done:** `rg -l "needs the '\{extra\}' extra|--extra torch-potentials|--extra cgschnet-potentials" src`
+  → `_extras.py` only (the wording lives in one file; `EXTRA_HINT` itself stays a module-level
+  name in `engines` and `build.py`, which the test and `cli/main.py` read); the three comments saying the wording must match
   are gone; `md_simulations._extras` imports nothing third-party;
   `test_extra_hint_is_shared` passes unchanged in meaning.
 - **Risks:** the hint text differs per package (`core` vs `engines` name the module) → `extra_hint`
@@ -426,7 +428,7 @@ Three dicts keyed by the same 15 verbs, with a CLAUDE.md rule to keep them in st
 4. Fold `exit_code` into `dispatch` — it has one caller and its three branches are four lines.
 5. Update the CLAUDE.md bullet: "A new script gets an alias and a `VERBS` row."
 
-### B2. One structure writer (haiku) — code
+### B2. One structure writer (haiku) — code — **done**
 
 - **Touches:** `src/md_simulations/core/runner.py` (`save_initial_structure` 58–75,
   `save_final_structure` 78–90 both removed; `save_structure` 38–56 keeps its docstring);
@@ -1007,7 +1009,7 @@ and the patch become dead weight — about 200 lines plus 7 tests.
 | `core` re-exports | `from md_simulations.core import create_integrator` | removed | `from md_simulations.core.integrators import create_integrator` (full map in A1 step 2) |
 | Config from a path | `build_potential_from_file(top, path)` | `build_potential(top, path)` | drop the suffix; same for `build_calculator`, `build_potential_terms` |
 | Resampled potential | `build_resampled_bond_potential_from_file` | `build_resampled_bond_potential` | drop the suffix. **Call sites:** `split-flows-public/scripts/prepare_target_scores.py:114`, `descriptor-fields/scripts/prepare_alanine_bg.py:26`, `descriptor-fields/descriptor_fields/models/boltzmann_generator.py:501`, `descriptor-fields/.../tests/test_models/test_boltzmann_generator.py:347` |
-| `build_potential_from_file` | imported in 2 repos | removed | `split-flows-public/scripts/backmap_with_weights.py:76`, `split-flows-public/scripts/prepare_target_scores.py:26` |
+| `build_potential_from_file` | imported in 2 repos | removed | `split-flows-public/scripts/backmap_with_weights.py:76`, `split-flows-public/scripts/prepare_target_scores.py:26`, `split-flows-public/split_flows/models/split_flow_base.py:14,15,202,207,210,216,222` (also `build_potential_terms_from_file` and `build_resampled_bond_potential_from_file`), and the monkeypatch target in `split-flows-public/split_flows/tests/test_models/test_split_flow_egnn.py:545` |
 | CG topology helpers | `from md_simulations.prep.cgschnet_priors import CGMolecule, collated_molecules, protein_beads, protein_neighbor_lists, pad_neighbor_lists` | moved to `prep.cg_topology` | `simulations/scripts/plot_many_peptides_force_correlation.py:114`, `assemble_cgschnet_h5.py:177,252,264`, `map_cg_forces.py:105` |
 | `load_prior_modules` | `prep.cgschnet_priors` | stays there | no change (`assemble_cgschnet_h5.py:197`) |
 | `prior_forces` (dataset) | `prep.cgschnet_dataset.prior_forces` | `prep.cgschnet_dataset_io.prior_forces_from_config` | no known external caller |
@@ -1020,25 +1022,30 @@ and the patch become dead weight — about 200 lines plus 7 tests.
 
 ## Not verified
 
-- **The venv cannot run a third of the suite.** No `torch`, `h5py`, `matplotlib` or `deeptime`, so
-  `tests/test_cgschnet_priors.py` (22), `tests/torch_potentials/` (~90) and 4 dataset tests skip.
-  E3, E4 and M1 are gated on `uv sync --extra torch-potentials --extra cgschnet-dataset` having run
-  outside Claude Code; B3 lands partly unverified until then and must say so.
-- **The 7 `force_mode` tests have never run under pytest** (`docs/mlcg-0.3.0-upgrade.md` § Not
-  verified). M1 deletes them, so this stays unverified unless the venv is synced first.
+Status at the close (2026-12-10, on au002a with the synced `simulate`/`cgschnet-dataset`/`cu130`
+venv and `MD_DATA_ROOT` set): the full suite runs 460 passed, 2 skipped (`deeptime` missing; the
+trp-cage `fm_330K` dataset absent). The venv gap that once skipped a third of the suite is closed,
+and the `force_mode` tests (5 functions, 8 cases) were deleted by M1 without ever being measured.
+
+- **Cluster GPUs on torch 2.13.** U1's CUDA MD check (200 `cgschnet` steps) ran on au002a's RTX
+  4060 (sm_89), not on `gshort` (sm_75) or `a30` (sm_80). One short `--gres=gpu:1` job settles it.
+- **The flash path** (`optimize_for_inference`) was never launched; its benchmark and
+  twice-differentiability check belong to Decision 11's follow-up.
+- **The raw `transferable_model_and_prior.pt`** does not unpickle under torch-geometric 2.8.0 (it
+  needs the removed `torch_geometric.nn.conv.utils.inspector`); its `.reexport.pt`, which every
+  config uses, loads. U1 counted 17 of 18 checkpoints plus the reexport.
 - **`import md_simulations` purity after A2** is asserted by `tests/test_packaging.py`, which runs —
   but the narrower invariant of Decision 1 has not been tested against a genuinely core-only
   install, only against this venv with modules blocked in a subprocess.
 - **Byte-identical summary files (C4)** are claimed from reading `summary.py`, not from diffing two
   generated files. C4's first step should be to generate one from a smoke run and keep it for
   comparison.
-- **The README Quickstart snippets (R1)** cannot be executed in this venv (no torch).
-- **mlcg 0.3.0 wheel availability** is unconfirmed (`download.pytorch.org` and `data.pyg.org` are
-  outside the network allowlist). U1, and M1 behind it, rest on an upgrade that may not resolve;
-  the user's `uv lock` in U1 settles it.
+- **The README Quickstart snippets (R1)** were written without torch and have not been executed
+  since the venv was synced.
 - **No `v0.3.0` tag** was on `github.com/ClementiGroup/mlcg` on 2026-12-10 (`git ls-remote`:
   latest `v0.2.2` `48b108a`, `main` at `31fc4e0`); the upgrade note read `main`, not a tag.
-- **0.3.0 was never installed or measured**, and the 18-checkpoint check on *both* stacks that the
-  upgrade note's staging step 3 proposes is not in U1: the trp-cage regression tests stand in for
-  it, comparing 0.3.0 against output mlcg v0.2.0 produced. Triton under the CUDA 13.1 driver cap
-  rests on U1's user-run cluster smoke.
+- **The two-stack checkpoint comparison** the upgrade note's staging step 3 proposes was not run:
+  U1 checked the 18 checkpoints on 0.3.0 only, and the trp-cage regression tests stand in for the
+  comparison against output mlcg v0.2.0 produced.
+- **The consumer repos** (`simulations`, `split-flows-public`) carry the `31fc4e0` rev line but
+  not yet the `pyg_lib`/torch-2.13 index changes, and neither lock was re-made (Breaking changes).
