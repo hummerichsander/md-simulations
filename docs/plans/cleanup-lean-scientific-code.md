@@ -503,7 +503,7 @@ renamed field silently prints nothing instead of failing.
 
 ## V. Vendored code
 
-### V1. Put `olives.py` behind a visible boundary (haiku) — reproduced
+### V1. Put `olives.py` behind a visible boundary (haiku) — reproduced — **done**
 
 - **Touches:** `src/md_simulations/prep/olives.py` (1,181 lines, moved verbatim to
   new `src/md_simulations/prep/_vendor/olives.py`); new `src/md_simulations/prep/_vendor/__init__.py`;

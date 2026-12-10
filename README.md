@@ -485,9 +485,9 @@ definition.
 - **Prep helpers** in `md_simulations.prep`: `extract_frames` (frames of a trajectory out as
   PDBs, i.e. starting structures for new runs: `md-sim-extract-frames --trajectory t.trr
   --topology top.pdb --frames 0 1 2 -o data/pdbs/start`), `martini_cg_map` (CG mapping matrix,
-  needs the `martini` extra), `itp_bonds_to_pdb` (CONECT records from an ITP), and the vendored
-  `olives` script. They need the `prep` extra (mdtraj, networkx), not the MD stack. The
-  CGSchNet ones — `cgschnet_map`, `cgschnet_embeddings`, `cgschnet_reexport`,
+  needs the `martini` extra), `itp_bonds_to_pdb` (CONECT records from an ITP), and the `olives`
+  script (vendored under `prep/_vendor/`, no CLI entry point). They need the `prep` extra
+  (mdtraj, networkx), not the MD stack. The CGSchNet ones — `cgschnet_map`, `cgschnet_embeddings`, `cgschnet_reexport`,
   `cgschnet_dataset` — are covered above.
 
 ## Layout

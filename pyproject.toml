@@ -254,7 +254,7 @@ exclude = [
     "__pycache__",
     "*.egg-info",
     # Vendored third-party script kept verbatim (see its header/citation).
-    "src/md_simulations/prep/olives.py",
+    "src/md_simulations/prep/_vendor/",
 ]
 
 [tool.ruff.lint]
