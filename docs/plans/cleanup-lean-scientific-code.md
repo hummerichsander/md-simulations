@@ -1027,8 +1027,10 @@ venv and `MD_DATA_ROOT` set): the full suite runs 460 passed, 2 skipped (`deepti
 trp-cage `fm_330K` dataset absent). The venv gap that once skipped a third of the suite is closed,
 and the `force_mode` tests (5 functions, 8 cases) were deleted by M1 without ever being measured.
 
-- **Cluster GPUs on torch 2.13.** U1's CUDA MD check (200 `cgschnet` steps) ran on au002a's RTX
-  4060 (sm_89), not on `gshort` (sm_75) or `a30` (sm_80). One short `--gres=gpu:1` job settles it.
+- **`a30` (sm_80) on torch 2.13.** U1's CUDA MD check (200 `cgschnet` steps, ala2) passed on
+  au002a's RTX 4060 (sm_89) and, on 2026-12-10, on a `gshort` RTX 2080 Ti (sm_75, driver
+  595.104.02, job 93529: finite energies -65.4 to -69.7 kJ/mol, ~51 steps/s). The `a30` run was
+  cancelled before it started.
 - **The flash path** (`optimize_for_inference`) was never launched; its benchmark and
   twice-differentiability check belong to Decision 11's follow-up.
 - **The raw `transferable_model_and_prior.pt`** does not unpickle under torch-geometric 2.8.0 (it
