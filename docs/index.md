@@ -5,4 +5,4 @@
 - [potentials.md](potentials.md): differentiable torch potentials and the CGSchNet potential
 - [analysis.md](analysis.md): analysis, conditional sampling, repairing constrained bonds, replica exchange, workspaces
 - [agents.md](agents.md): the contract an agent follows when working with `md-sim`
-- [mlcg-0.3.0-upgrade.md](mlcg-0.3.0-upgrade.md): notes on the planned mlcg 0.3.0 upgrade
+- [mlcg-0.3.0-upgrade.md](mlcg-0.3.0-upgrade.md): the mlcg 0.3.0 upgrade: what it bought, what it cost, what was removed and what is still open

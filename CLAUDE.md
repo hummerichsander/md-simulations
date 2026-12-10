@@ -6,7 +6,14 @@ overrides for this project:
 - **Python**: 3.10–3.12 for the core package and all extras except the `cgschnet`
   family; `cgschnet`, `cgschnet-potentials` and `cgschnet-dataset` all pull `mlcg`,
   which needs 3.12 (marker-gated, so it is unavailable on 3.10/3.11). The dev env
-  (`.python-version`) is 3.12 so all three are available.
+  (`.python-version`) is 3.12 so all three are available. `uv.lock` therefore resolves torch
+  2.13.0+cu130 for Python >=3.12 but keeps 2.11.0+cu130 for 3.10/3.11.
+- **mlcg** is pinned in `[tool.uv.sources]` to commit `31fc4e0`, an untagged commit on mlcg `main`
+  (upstream had no `v0.3.0` tag when it was chosen); the pin comment says to swap in the tag's
+  commit once it exists. mlcg 0.3.0 replaces `torch-cluster` with `pyg_lib`, so
+  `no-build-isolation-package` and the `pyg-cu130` index (`torch-2.13.0+cu130`) follow it. The pin
+  is byte-identical in `simulations` and `split-flows-public` (two URLs for one package is a hard
+  uv error). `docs/mlcg-0.3.0-upgrade.md` has the evaluation and what the upgrade changed.
 - The `cgschnet` extras depend on **plain `mlcg`** and leave the CUDA line to the
   top-level project; `mlcg[cu130]` (torch 2.13 + the CUDA-13 wheel indexes) is the
   separate, orthogonal `cu130` extra. Locally that means
@@ -39,6 +46,15 @@ overrides for this project:
   ```
 
 - Keep smoke tests tiny (a handful of MD steps) so the suite stays fast.
+- **Lint and size**: `ruff check . && ruff format --check .` covers the whole tree including
+  `tests/` (rules `E4`, `E7`, `E9`, `F`, `I`, `UP`, `B`); only `prep/_vendor/` is excluded. No
+  module of ours exceeds 700 lines (the largest, `core/remd.py`, is near 600); a module that outgrows the bar is split by moving code, not by editing it.
+- **Docstrings** follow `../claude-instructions/python-style.md`: a one-line summary on every public
+  class, method and function; `:param`/`:return:` only where the name and annotation do not already
+  say it; never `:return: None`.
+- `src/md_simulations/prep/_vendor/` holds third-party code kept verbatim (`olives.py`, with its
+  own README and citation header). It is exempt from ruff, docstring and size rules, nothing
+  imports it and it has no entry point; do not edit it.
 
 ### Torch potentials
 
@@ -60,7 +76,9 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   that needs them, never at module scope in `config`, `workspace`, `preflight` or `cli`.
   `core/__init__` is a docstring and `torch_potentials/__init__` a plain eager re-export (no lazy
   table); import from the defining submodule (`md_simulations.core.integrators`).
-  `tests/test_packaging.py` pins this.
+  `md_simulations/_extras.py` (stdlib only) is the one home for the install hints:
+  `extra_hint`, `TORCH_POTENTIALS_HINT`, `CGSCHNET_HINT`, `SIMULATE_MODULES` and
+  `reraise_missing_extra`. `tests/test_packaging.py` pins the invariant.
 - **Extras**: `[project.dependencies]` is `numpy`, `pydantic`, `pyyaml` and nothing else. `simulate`
   (openmm, mdtraj, beamtime, tqdm) is the MD half; `torch-potentials` (torch, ase, mdtraj) has no
   openmm and no beamtime; `openmm-potentials` is both; `prep`, `analysis`, `viz` and `mcp` carry what
@@ -78,7 +96,9 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   one live run per process; that is why `beamtime` is pinned exactly.
 - `src/md_simulations/engines/` — one module per force field / engine, each an `Engine`
   subclass building `(topology, system, positions)`.
-- `src/md_simulations/config/` — typed pydantic config models loaded from YAML.
+- `src/md_simulations/config/` — typed pydantic config models loaded from YAML. Each config class
+  has a `summary_sections()` that `core/summary.py` renders into `simulation_summary.txt`, so
+  the summary reads fields by name and a new config field is added to its class's sections.
 - `src/md_simulations/workspace.py` — `md-workspace.yaml` (`Workspace`) and its site profile
   `sites/<site>.yaml` (`Site`): where configs, data and the run store live and which cluster this is.
   Nothing else in `src/` may name a partition, a venv path or a data directory. Exported from
@@ -87,11 +107,12 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   itself and routes the `config` group to `config_cmds.py` (`schema|validate|describe|ls|new`, a
   `verb -> (summary, handler)` table, core-only, no alias); `config describe` lists input paths by
   the field names in its `_INPUT_FIELDS`, so a new path-valued config field is added there; `prep`, `analysis` and `sampling` pass everything after the verb to
-  the standalone script via `_dispatch.py`, whose table holds `module:function` *strings* (a verb's
-  module is imported only when chosen, so help and listings load no torch/openmm) and sets
-  `sys.argv[0]` to `md-sim-<verb>` so usage lines match the alias. `_output.py` is the shared
+  the standalone script via `_dispatch.py`, whose one `VERBS` table maps each verb to
+  `(group, "module:function", summary)` (the target is a *string*, so a verb's module is imported
+  only when chosen and help and listings load no torch/openmm) and sets `sys.argv[0]` to
+  `md-sim-<verb>` so usage lines match the alias. `_output.py` is the shared
   `--json` envelope (`{"ok": true, ...}` / `{"ok": false, "error": {"type", "message"}}`; exit
-  0 ok, 1 failure, 2 usage). The 14 `md-sim-*` entry points in `pyproject.toml` stay as aliases of
+  0 ok, 1 failure, 2 usage). The 15 `md-sim-*` entry points in `pyproject.toml` stay as aliases of
   the same mains, and `tests/test_cli.py` pins them against the dispatch table. A new script gets
   an alias and a `VERBS` row.
 - `src/md_simulations/preflight.py` — `md-sim check-job`: `parse_script` reads `#SBATCH` and
@@ -110,11 +131,21 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   a config (`torch-potentials` extra). `bridge`/`potential`/`batch` need torch;
   `build`/`interop`/`calculators` do not, but the package `__init__` imports its names
   eagerly, so importing any submodule needs torch. New engines get an ASE calculator under
-  `calculators/` — never a change to `Potential` or `bridge`. The exception is an engine whose native representation
+  `calculators/` — never a change to `Potential` or `bridge`. `protocol.py` holds `PotentialLike`,
+  the contract both potentials satisfy. The exception is an engine whose native representation
   is *already* a differentiable, batched torch module: `cgschnet` therefore ships a
-  `PotentialLike` class in `cgschnet.py`, dispatched from `build_potential`, and still
+  `CGSchNetPotential` in `cgschnet.py`, dispatched from `build_potential`, and still
   touches neither `Potential` nor `bridge`. It imports torch only — mlcg arrives via
-  `torch.load` at build time, so the module stays importable without the extra.
+  `torch.load` at build time, so the module stays importable without the extra. It always runs
+  mlcg eagerly: the cuda-graph and compile paths and the `dim_size` scatter patch were removed
+  once mlcg 0.3.0 made them redundant, and `prune_empty_terms` stays because mlcg's
+  `QuarticBonds` still scatters without `dim_size`.
+- `src/md_simulations/prep/` — dataset and prior builders. `cgschnet_dataset.py` keeps `write_h5`,
+  `cg_embeddings` and `prior_forces_from_config` in `cgschnet_dataset_io.py`; `cgschnet_priors.py`
+  (the fitting) imports `cg_topology.py` (CG molecules, beads, neighbour lists) and
+  `priors_merge.py` (merging and coverage of fitted priors), and the `cgschnet-priors` mains live in
+  `cli/cgschnet_priors_cli.py`. `analysis/basins*.py` and `sampling/*h_bond*.py` are likewise split
+  by concern, each keeping its CLI `main()` where its entry point already pointed.
 - This repo is the package only: `src/`, `tests/`, `examples/`, `docs/`. The per-system configs,
   the orchestration slurm scripts, the Beamtime store, `md-workspace.yaml` and `sites/<site>.yaml`
   live in the sibling `simulations` repo (`../simulations`), which installs this package and keeps the

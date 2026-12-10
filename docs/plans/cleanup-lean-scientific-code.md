@@ -979,7 +979,7 @@ and the patch become dead weight — about 200 lines plus 7 tests.
 
 ## Z. Close
 
-### Z1. Bring the documents to the tree (sonnet) — code
+### Z1. Bring the documents to the tree (sonnet) — code — **done**
 
 - **Touches:** `CLAUDE.md`, `README.md`, `docs/index.md`, `docs/mlcg-0.3.0-upgrade.md`, this plan.
 - **Check:** `.venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .`;
@@ -1011,10 +1011,12 @@ and the patch become dead weight — about 200 lines plus 7 tests.
 | CG topology helpers | `from md_simulations.prep.cgschnet_priors import CGMolecule, collated_molecules, protein_beads, protein_neighbor_lists, pad_neighbor_lists` | moved to `prep.cg_topology` | `simulations/scripts/plot_many_peptides_force_correlation.py:114`, `assemble_cgschnet_h5.py:177,252,264`, `map_cg_forces.py:105` |
 | `load_prior_modules` | `prep.cgschnet_priors` | stays there | no change (`assemble_cgschnet_h5.py:197`) |
 | `prior_forces` (dataset) | `prep.cgschnet_dataset.prior_forces` | `prep.cgschnet_dataset_io.prior_forces_from_config` | no known external caller |
-| `count_frames` (trajectory) | `sampling.equilibrate_h_bonds.count_frames` | `sampling.h_bond_shards.count_trajectory_frames` | internal only |
+| `count_frames` (trajectory) | `sampling.equilibrate_h_bonds.count_frames` | `sampling.h_bond_system.count_trajectory_frames` | internal only |
 | `olives.py` | `md_simulations.prep.olives` | `md_simulations.prep._vendor.olives` | no caller exists |
 | Import invariant | `md_simulations.torch_potentials` imports no torch | it may | code relying on the old behaviour must import `md_simulations.config` instead |
-| mlcg pin (U1) | `rev = "b0162fe…"` (v0.2.0), torch 2.11, `torch-cluster`, pyg index `torch-2.11.0+cu130` | the `v0.3.0` commit, torch 2.13.0, `pyg_lib`, `torch-2.13.0+cu130` | **yours, same day as U1:** copy the `[tool.uv.sources]` mlcg entry byte-identically, plus the `no-build-isolation-package` and pyg index changes, into `simulations/pyproject.toml` and `split-flows-public/pyproject.toml`, then `uv lock` each; `descriptor-fields` is unaffected. Results re-run after the bump are not bit-comparable to what Beamtime holds |
+| mlcg pin (U1) | `rev = "b0162fe…"` (v0.2.0), torch 2.11, `torch-cluster`, pyg index `torch-2.11.0+cu130` | untagged `main` commit `31fc4e0` (no `v0.3.0` tag yet; swap it in once upstream tags), torch 2.13.0 for Python >=3.12 (3.10/3.11 keep 2.11.0), `pyg_lib`, `torch-2.13.0+cu130` | **yours, same day as U1:** copy the `[tool.uv.sources]` mlcg entry byte-identically, plus the `no-build-isolation-package` and pyg index changes, into `simulations/pyproject.toml` and `split-flows-public/pyproject.toml`, then `uv lock` each; `descriptor-fields` is unaffected. Results re-run after the bump are not bit-comparable to what Beamtime holds. At Z1 both consumers carry the `31fc4e0` rev line; their `no-build-isolation-package` and pyg index lines still say `torch-cluster` and `torch-2.11.0+cu130` (`simulations`) or `torch-cluster` and `torch-2.9.1+cu128` (`split-flows-public`), and neither lock was checked |
+| `CGSchNetPotential` `force_mode` (M1) | `CGSchNetPotential(..., force_mode=...)` and `CGSchNetPotential.from_config(..., force_mode=...)`, modes `eager`/`cuda-graph`/`compile` | keyword removed; always eager | no downstream call site passes it (`simulations/scripts/distill_eam.py` constructs the potential without it); the flash path returns only as the `optimize` follow-up of Decision 11 |
+| Moved modules (E1–E4) | `analysis.basins` held the kinetics and plot functions; `sampling.equilibrate_h_bonds` held the system builders; `prep.cgschnet_dataset` held `write_h5`/`cg_embeddings`; `prep.cgschnet_priors` held the `main`s and prior merging | `analysis.basins_kinetics`/`basins_plots`; `sampling.h_bond_system`; `prep.cgschnet_dataset_io`; `cli.cgschnet_priors_cli`, `prep.priors_merge` | no external caller found in `simulations`, `split-flows-public` or `descriptor-fields` beyond the rows above |
 
 ## Not verified
 

@@ -1,8 +1,12 @@
 # Upgrading mlcg from the pinned commit to 0.3.0
 
-> **Evaluation only (2026-12-10). Nothing has been changed in any repo.** This is a handover for a
-> larger refactor plan: what the upgrade buys, what it costs, what was verified against real source
-> and what was not. The decision, the pin bump and the lock are open.
+> **Status (2026-12-10).** Written as an evaluation before any change; the text below is that
+> evaluation, kept as the record. In this repo the upgrade has since landed: `pyproject.toml` pins
+> mlcg to commit `31fc4e0`, an untagged commit on upstream `main` (there is no `v0.3.0` tag yet; swap
+> in its commit once it exists), `uv.lock` resolves torch 2.13.0+cu130 for Python >=3.12 (it keeps
+> 2.11.0+cu130 for 3.10/3.11, since mlcg is 3.12-only) with `pyg_lib`, and the CGSchNet regression
+> tests pass on it. The superseded `force_mode` acceleration is removed (see "What happens to the
+> `force_mode` work"). The matching pin in `simulations` and `split-flows-public` is the user's.
 
 The three consumers pin mlcg to commit `b0162fe8604e2a14972e2906957ab8444a310a43` (the `v0.2.0` tag,
 15 July 2026; the installed `dist-info` reports `0.1.4`, which disagrees with the tag — unresolved
@@ -134,7 +138,14 @@ upgrade, but the prior-fitting path is on a clock and belongs in the refactor pl
 
 ## What happens to the `force_mode` work
 
-It degrades gracefully by construction, and then should mostly be deleted.
+**Done.** `force_mode` (including the `cuda-graph` and `compile` modes), `_patch_scatter_dim_size`
+and its module state are removed from `torch_potentials/cgschnet.py`, along with the seven
+`force_mode` tests; `CGSchNetPotential` always runs mlcg eagerly. `prune_empty_terms` stays, because
+mlcg's `QuarticBonds` still scatters without `dim_size` (see "Still to report upstream"). Whether
+the flash path returns as an opt-in is settled by the `optimize` answer under "Open questions".
+
+What was predicted before the removal, kept for the record: it degrades gracefully by construction,
+and then should mostly be deleted.
 
 - `_patch_scatter_dim_size` goes inert: 0.3.0 passes `dim_size=get_num_graphs(data)` as a keyword and
   the wrapper only fills a `dim_size` left `None`. Its `hasattr(module, "scatter")` guard correctly
@@ -164,24 +175,33 @@ and the tag was not.
 
 ## Not verified
 
-- **Wheel availability.** `download.pytorch.org` and `data.pyg.org` are both outside the managed
-  network allowlist, so the existence of `torch-2.13.0+cu130` cp312 wheels and a matching `pyg_lib`
-  could not be confirmed. A `uv lock` outside Claude Code settles it in one command. This is the
-  first thing to check; if it fails, nothing else matters.
-- **Any measurement on 0.3.0.** `uv sync` runs outside Claude Code, so the version was never
-  installed and no speedup was measured.
+Status after the upgrade (U1) and the removal (M1) is marked per item.
+
+- **Wheel availability.** *Resolved:* `uv lock` produced torch 2.13.0+cu130 and `pyg-lib` for
+  Python >=3.12 (3.10/3.11 keep torch 2.11.0+cu130, since mlcg is 3.12-only).
+- **Any measurement on 0.3.0.** 0.3.0 is installed and the CGSchNet regression tests pass on it, but
+  no speedup was measured: the `optimize="auto"` benchmark (staging step 4) has not been run.
 - **Triton against the CUDA 13.1 driver cap.** The flash kernels are Triton, which compiles to cubin
   for the detected architecture rather than relying on driver PTX JIT, so the
   `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` trap documented in `claude-instructions/cluster.md` should not
-  apply. That is reasoning, not a test, and it is the most likely thing to fail on first run.
-- **`main` vs the `v0.3.0` tag.** All source claims here are against `main` as of 2026-12-10.
-- **The seven `force_mode` tests.** Neither venv can run them (the simulations venv has torch but no
-  pytest; the md-simulations venv has pytest but not the `torch-potentials` extra). All seven
-  assertions were checked with a standalone driver against the real ala2 model and passed, but a real
-  `pytest tests/torch_potentials/` has never run. Needs `uv sync --extra torch-potentials` outside
-  Claude Code.
+  apply. A 200-step `cgschnet` engine run on the local RTX 4060 (torch 2.13.0+cu130) ended with
+  finite energies, but it ran the eager path; the flash kernels have not been launched, and nothing
+  ran on a cluster node.
+- **`main` vs the `v0.3.0` tag.** The pin is an untagged `main` commit (`31fc4e0`); the source claims
+  here were read from `main` as of 2026-12-10.
+- **The 18 checkpoints.** The symbol check (31 of 31) predicted all 18 load. Under the pinned stack 17
+  load, unwrap and give a finite energy on one frame; `transferable_model_and_prior.pt` does not
+  unpickle under torch-geometric 2.8.0 (`No module named 'torch_geometric.nn.conv.utils.inspector'`)
+  — the lock pinned 2.8.0 before and after the upgrade — while its `.reexport.pt`, which every
+  config uses, loads. The two-stack energy comparison of staging step 3 was not run; the trp-cage
+  regression tests, which compare against output mlcg v0.2.0 produced, stand in for it.
+- **The seven `force_mode` tests.** Never ran under pytest; they were deleted with `force_mode`, so
+  this stays unverified.
 
 ## Suggested staging
+
+Steps 1 and 2 are done (see the status note at the top), and step 3 is covered as described under
+"Not verified". Steps 4 and 5 are open, and are the gate for the `optimize` field.
 
 1. On a branch, bump the pin to the `0.3.0` tag in all three pyprojects at once, swap
    `torch-cluster` -> `pyg_lib`, and move the pyg index URL to the 2.13 line. Rewrite the pin comment
@@ -200,11 +220,17 @@ and the tag was not.
 
 ## Open questions for the refactor plan
 
-- Does `optimize="auto"` belong in the `cgschnet` engine config (a new field on the config model), or
-  is it always-on? It changes MD throughput, so it is a physical-run-affecting knob and may want
-  recording in Beamtime.
-- Does `CGSchNetPotential` adopt the flash path, and if so does `force_mode` become a thinner wrapper
-  over `optimize_for_inference` rather than its own implementation?
+- **Answered:** does `optimize="auto"` belong in the `cgschnet` engine config, or is it always-on?
+  It becomes a `Literal` field on `CGSchNetConfig`, passed through to mlcg's
+  `optimize_for_inference`, defaulting to eager so every existing config and recorded run keeps its
+  numbers, and recorded in Beamtime with the rest of the config (cleanup plan, Decision 11, which is
+  a proposal, not yet confirmed). Always-on was rejected because it silently changes MD throughput and float32 rounding of runs already
+  recorded. The field lands in a follow-up outside the cleanup plan, only after the
+  `optimize="auto"` benchmark (staging step 4) and a twice-differentiability check of the flash
+  path (step 5); it is not in the tree yet.
+- **Answered:** does `CGSchNetPotential` adopt the flash path, and does `force_mode` become a thinner
+  wrapper over `optimize_for_inference`? `force_mode` is gone rather than wrapped; adopting the flash
+  path is the `optimize` follow-up above.
 - Is the `mlcg-tk` migration for `compute_statistics` / `fit_baseline_models` in scope for the same
   change, or a separate one? It touches `cgschnet_priors.py`, which is a larger surface than the
   upgrade itself.
