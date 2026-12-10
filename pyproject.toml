@@ -32,7 +32,7 @@ awsem = ["openawsem"]
 martini = ["vermouth>=0.15.0", "insane>=1.2.0"]
 # Needs an external `gmx` binary on PATH.
 gromacs = []
-# mlcg is plain, NOT `mlcg[cu130]`: that pins torch 2.11 and CUDA-13 indexes.
+# mlcg is plain, NOT `mlcg[cu130]`: that pins torch 2.13 and CUDA-13 indexes.
 cgschnet = [
     "mlcg; python_full_version >= '3.12'",
 ]
@@ -121,8 +121,8 @@ packages = ["src/md_simulations"]
 [tool.uv]
 # e3nn: mace-torch over-pins 0.4.4 and mlcg needs 0.5.3; only this override applies.
 override-dependencies = ["e3nn==0.5.3"]
-# Build torch-cluster from source against the installed torch if no PyG wheel matches.
-no-build-isolation-package = ["torch-cluster"]
+# Build pyg_lib from source against the installed torch if no PyG wheel matches.
+no-build-isolation-package = ["pyg_lib"]
 # python-hostlist (mlcg -> mace-torch) is sdist-only; needs setuptools<80 (`install_data` is gone).
 build-constraint-dependencies = ["setuptools<80"]
 # Hold the CUDA toolkit at 13.1 for `openmm-cuda`: newer nvrtc emits PTX that the cluster
@@ -139,9 +139,11 @@ index-strategy = "unsafe-best-match"
 [tool.uv.sources]
 # openawsem has no entry here: a git/path source in a dependency collides with the consumer's.
 # mlcg is pinned, byte-identical in every consumer (two URLs for one package is a hard error).
-# Bump it here and in every consumer together. The pickled class surface has been stable for
-# months (docs/mlcg-0.3.0-upgrade.md); the real risk is torch.
-mlcg = { git = "https://github.com/ClementiGroup/mlcg.git", rev = "b0162fe8604e2a14972e2906957ab8444a310a43" }
+# Bump it here and in every consumer together. The pickled class surface checked clean against
+# 0.3.0 (31 of 31 symbols, docs/mlcg-0.3.0-upgrade.md), so the checkpoints' risk is torch.
+# This rev is an UNTAGGED commit on mlcg `main` (upstream has no v0.3.0 tag yet); replace it
+# with the v0.3.0 tag's commit once upstream tags it.
+mlcg = { git = "https://github.com/ClementiGroup/mlcg.git", rev = "31fc4e02193798faee187d27474839df07b75935" }
 # CUDA-13 indexes for `cu130`. No torch pins here: a git dependency's sources apply to every
 # consumer, and a forced CUDA line mixed with PyPI nvidia-* wheels breaks `import torch`.
 
@@ -152,7 +154,7 @@ explicit = true
 
 [[tool.uv.index]]
 name = "pyg-cu130"
-url = "https://data.pyg.org/whl/torch-2.11.0+cu130.html"
+url = "https://data.pyg.org/whl/torch-2.13.0+cu130.html"
 format = "flat"
 
 [tool.ruff]

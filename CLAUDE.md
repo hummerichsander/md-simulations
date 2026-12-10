@@ -8,7 +8,7 @@ overrides for this project:
   which needs 3.12 (marker-gated, so it is unavailable on 3.10/3.11). The dev env
   (`.python-version`) is 3.12 so all three are available.
 - The `cgschnet` extras depend on **plain `mlcg`** and leave the CUDA line to the
-  top-level project; `mlcg[cu130]` (torch 2.11 + the CUDA-13 wheel indexes) is the
+  top-level project; `mlcg[cu130]` (torch 2.13 + the CUDA-13 wheel indexes) is the
   separate, orthogonal `cu130` extra. Locally that means
   `uv sync --extra cgschnet --extra cu130` (the extra pins the CUDA-13 wheel indexes,
   so no `--torch-backend` flag is needed -- and `uv sync` does not accept one); a consumer pinning

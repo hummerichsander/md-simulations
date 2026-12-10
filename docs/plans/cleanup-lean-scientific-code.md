@@ -185,6 +185,9 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 U1 M1 Z1
     tag on the `cu130` line (torch 2.13.0), and leave `force_mode` to M1, an `optimize` config
     field and the benchmark to later, and `mlcg-tk` alone (Decision 7). Rejected: keeping it a
     separate effort, which left M1 gated on nothing this plan could reach.
+    **Update 2026-12-10:** upstream has no `v0.3.0` tag yet; the user chose to pin `main` at
+    `31fc4e0` (untagged). U1 pins that commit and its comment says to swap in the `v0.3.0` tag's
+    commit once upstream tags it.
 
 ## F. Foundation
 
@@ -877,8 +880,10 @@ snippets, a Documentation pointer, Development. 67 lines.
   `MD_DATA_ROOT=… .venv/bin/python -m pytest -q -rs tests/torch_potentials/`; then
   `.venv/bin/python -m pytest -q` and the ruff pair.
 - **Done:**
-  1. `pyproject.toml`'s mlcg rev is the `v0.3.0` tag's commit (`git ls-remote --tags
-     https://github.com/ClementiGroup/mlcg.git v0.3.0`); `no-build-isolation-package =
+  1. `pyproject.toml`'s mlcg rev is `31fc4e02193798faee187d27474839df07b75935`, the untagged tip
+     of mlcg `main` (user's choice 2026-12-10; no `v0.3.0` tag yet, and the pin comment says to
+     replace it with that tag's commit once upstream tags it; check
+     `git ls-remote https://github.com/ClementiGroup/mlcg.git refs/heads/main`); `no-build-isolation-package =
      ["pyg_lib"]`; the pyg index is `torch-2.13.0+cu130.html`; `rg -n 'torch-cluster|2\.11'
      pyproject.toml CLAUDE.md` → nothing; the pin comment says the checkpoints' risk is torch.
   2. `uv.lock` holds that mlcg rev, torch 2.13.0 and `pyg-lib`, and was produced by the user's
