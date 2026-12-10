@@ -16,6 +16,7 @@ GROUPS: dict[str, dict[str, str]] = {
         "migrate-forces": "md_simulations.prep.migrate_forces:main",
         "cgschnet-finetune": "md_simulations.prep.cgschnet_finetune:main",
         "cgschnet-priors": "md_simulations.prep.cgschnet_priors:main",
+        "cgschnet-transferable-priors": "md_simulations.prep.cgschnet_priors:main_transferable",
     },
     "analysis": {
         "tica": "md_simulations.analysis.tica:main",
@@ -44,6 +45,7 @@ SUMMARIES: dict[str, str] = {
     "migrate-forces": "Convert legacy forces.txt runs to forces.npy.",
     "cgschnet-finetune": "Fine-tuning helpers for the CGSchNet transferable checkpoint.",
     "cgschnet-priors": "Fit the priors of a CGSchNet trained from scratch.",
+    "cgschnet-transferable-priors": "Fit the transferable protein priors across many peptide topologies.",
     "tica": "Time-lagged independent component analysis of a trajectory.",
     "cvs": "Collective-variable free-energy surfaces of a trajectory.",
     "basins": "Two-state basin populations, kinetics and convergence.",

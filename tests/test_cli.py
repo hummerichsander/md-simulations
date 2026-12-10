@@ -51,7 +51,7 @@ def test_json_listing_enumerates_the_surface(capsys) -> None:
     assert {c["name"] for c in surface["commands"]} == {"run", "check-job", "mcp"}
     groups = {g["name"]: g for g in surface["groups"]}
     assert set(groups) == {"config", "prep", "analysis", "sampling"}
-    assert len(groups["prep"]["verbs"]) == 8
+    assert len(groups["prep"]["verbs"]) == 9
 
     assert run_cli(["analysis", "--json"]) == 0
     listing = json.loads(capsys.readouterr().out)
@@ -157,7 +157,7 @@ def test_no_torch_import_on_help() -> None:
 
 
 def test_aliases_match_pyproject() -> None:
-    """All 15 entry points exist: ``md-sim`` plus the 14 ``md-sim-*`` aliases of the table.
+    """All 16 entry points exist: ``md-sim`` plus the 15 ``md-sim-*`` aliases of the table.
 
     :return: None."""
     tomllib = pytest.importorskip("tomllib")
@@ -167,7 +167,7 @@ def test_aliases_match_pyproject() -> None:
     table = {
         f"md-sim-{verb}": target for verbs in GROUPS.values() for verb, target in verbs.items()
     }
-    assert len(table) == 14
+    assert len(table) == 15
     assert scripts == table
 
 

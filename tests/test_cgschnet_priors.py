@@ -8,6 +8,7 @@ md = pytest.importorskip("mdtraj")
 torch = pytest.importorskip("torch")
 pytest.importorskip("mlcg")
 
+from md_simulations.prep import cgschnet_priors as cgp
 from md_simulations.prep.cgschnet_dataset import bead_indices
 from md_simulations.prep.cgschnet_priors import (
     bead_types,
@@ -379,3 +380,212 @@ def test_protein_terms_match_the_transferable_model() -> None:
     assert set(ours) == set(theirs)
     for name in theirs:
         assert canonical(ours[name]) == canonical(theirs[name]), name
+
+
+def _peptide(residues: list[str]) -> "md.Topology":
+    """An all-atom-shaped topology of one chain on N CA CB C O beads only.
+
+    The prior terms and the bead vocabulary are read off names and residues, so a topology
+    carrying just the bead atoms stands in for an all-atom one here.
+
+    :param residues: Residue names, N- to C-terminal.
+    :return: An mdtraj ``Topology``."""
+    topology = md.Topology()
+    chain = topology.add_chain()
+    for resname in residues:
+        residue = topology.add_residue(resname, chain)
+        names = ["N", "CA", "C", "O"] if resname == "GLY" else ["N", "CA", "CB", "C", "O"]
+        for name in names:
+            element = md.element.nitrogen if name == "N" else md.element.carbon
+            topology.add_atom(name, element, residue)
+    return topology
+
+
+def _molecule(residues: list[str], n_frames: int = 60, seed: int = 0) -> "cgp.CGMolecule":
+    """A jittered molecule of the given sequence, ready to pool.
+
+    :param residues: Residue names, N- to C-terminal.
+    :param n_frames: Frames of noise around one random reference structure.
+    :param seed: Seed of the jitter.
+    :return: The ``CGMolecule``."""
+    topology = _peptide(residues)
+    indices, types, masses = cgp.protein_beads(topology)
+    rng = np.random.default_rng(seed)
+    reference = 1.5 * np.cumsum(rng.standard_normal((len(indices), 3)), axis=0)
+    coords = (reference + 0.1 * rng.standard_normal((n_frames, len(indices), 3))).astype(np.float32)
+    lists = cgp.protein_neighbor_lists(topology, indices)
+    return cgp.CGMolecule(coords, types, masses, lists, "".join(residues))
+
+
+def test_padding_makes_heterogeneous_molecules_collatable() -> None:
+    """Molecules whose term sets differ collate once every one is padded to their union.
+
+    :return: None."""
+    molecules = [_molecule(["GLY", "VAL"]), _molecule(["MET", "TYR", "THR", "SER", "GLU"], seed=1)]
+    assert set(molecules[0].neighbor_lists) != set(molecules[1].neighbor_lists)
+
+    with pytest.raises(KeyError):
+        from torch_geometric.data.collate import collate
+
+        frames = [
+            cgp.atomic_data(m.coords[:1], m.types, m.masses, m.neighbor_lists)[0] for m in molecules
+        ]
+        collate(frames[0].__class__, data_list=frames, increment=True, add_batch=True)
+
+    data = cgp.collated_molecules(molecules)
+    assert data.atom_types.shape[0] == sum(len(m.coords) * len(m.types) for m in molecules)
+    # Padding adds interactions to no term: VAL_phi comes from the dipeptide alone.
+    assert data.neighbor_list["VAL_phi"]["index_mapping"].shape[1] == len(molecules[0].coords)
+
+
+def test_padded_entry_is_empty_and_typed() -> None:
+    """A padded term carries no interaction and the order its prior class expects.
+
+    :return: None."""
+    padded = cgp.pad_neighbor_lists({}, ["bulk_bonds", "bulk_angles", "ALA_phi", "non_bonded"])
+    assert [padded[name]["order"] for name in padded] == [2, 3, 4, 2]
+    assert all(entry["index_mapping"].shape[1] == 0 for entry in padded.values())
+    assert all(entry["tag"] == name for name, entry in padded.items())
+
+    with pytest.raises(ValueError, match="union"):
+        cgp.pad_neighbor_lists({"bonds": {}}, ["bulk_bonds"])
+
+
+def test_statistics_pool_across_lengths() -> None:
+    """A type tuple seen in two different-length peptides gets one shared, pooled parameter.
+
+    :return: None."""
+    short, long = _molecule(["ALA", "VAL"]), _molecule(["ALA", "ALA", "VAL", "GLY", "ALA"], seed=2)
+    pooled = cgp.fit_transferable_priors([short, long], 310.0)
+    alone = cgp.fit_transferable_priors([short], 310.0)
+
+    assert "bulk_bonds" in pooled and "bulk_bonds" not in alone  # the dipeptide has no bulk bond
+    # CB(ALA)-CA, in both molecules' n-terminal bonds, is fit once from both their histograms.
+    key = (cgp.CB_TYPES["ALA"], cgp.BACKBONE_TYPES["CA"])
+    assert key in cgp.populated_keys(cgp.prior_modules(pooled)["n_term_bonds"])
+    pooled_x0 = cgp.prior_modules(pooled)["n_term_bonds"].x_0[key]
+    assert pooled_x0 != cgp.prior_modules(alone)["n_term_bonds"].x_0[key]
+    assert torch.isfinite(pooled_x0)
+
+
+def test_transferable_bead_types_and_aliases() -> None:
+    """Backbone types are shared, CB carries the residue, and HIE is read as a histidine.
+
+    :return: None."""
+    _, types, _ = cgp.protein_beads(_peptide(["ALA", "GLY", "HIE"]))
+    assert types.tolist() == [21, 22, 1, 23, 24, 21, 6, 23, 24, 21, 22, 7, 23, 24]
+
+    with pytest.raises(ValueError, match="standard amino acid"):
+        cgp.protein_beads(_peptide(["ALA", "XYZ"]))
+
+
+def test_frames_are_converted_to_angstrom(tmp_path) -> None:
+    """A trajectory in nm comes back ten times larger, on the beads only.
+
+    :return: None."""
+    topology = _peptide(["ALA", "GLY"])
+    indices, _, _ = cgp.protein_beads(topology)
+    positions = np.arange(4 * (topology.n_atoms + 2) * 3, dtype=np.float32)
+    positions = positions.reshape(4, topology.n_atoms + 2, 3)
+    np.savez(tmp_path / "AG.npz", sequence="AG", positions=positions)
+    md.Trajectory(np.zeros((1, topology.n_atoms, 3)), topology).save_pdb(str(tmp_path / "AG.pdb"))
+
+    coords = cgp.load_cg_frames(tmp_path / "AG.npz", tmp_path / "AG.pdb", indices, n_frames=2)
+    assert coords.shape == (2, len(indices), 3)
+    np.testing.assert_allclose(coords, positions[[0, 3]][:, indices] * 10.0)
+
+    molecule = cgp.peptide_molecule(tmp_path / "AG.pdb", tmp_path / "AG.npz", n_frames=2)
+    np.testing.assert_allclose(molecule.coords, coords)
+
+
+def test_coverage_reports_the_tuples_a_refit_missed() -> None:
+    """A fit on one sequence covers its own tuples and reports the richer set's as missing.
+
+    :return: None."""
+    rich = cgp.fit_transferable_priors([_molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
+    poor = cgp.fit_transferable_priors([_molecule(["ALA", "ALA", "ALA", "ALA"], seed=3)], 310.0)
+
+    assert cgp.prior_coverage(rich, rich)["n_missing"] == 0
+    coverage = cgp.prior_coverage(poor, rich)
+    assert coverage["n_missing"] > 0
+    assert coverage["n_covered"] + coverage["n_missing"] == coverage["n_reference_keys"]
+    missing = {tuple(key) for keys in coverage["missing_terms"].values() for key in keys}
+    assert (cgp.CB_TYPES["THR"], cgp.BACKBONE_TYPES["CA"]) in missing
+    assert "THR_phi" in coverage["missing_terms_absent"]
+
+
+def test_merge_fills_the_gaps_and_keeps_the_refit() -> None:
+    """The union merge takes the refit's value where it has one and the reference's elsewhere.
+
+    :return: None."""
+    rich = cgp.fit_transferable_priors([_molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
+    poor = cgp.fit_transferable_priors([_molecule(["ALA", "ALA", "ALA", "ALA"], seed=3)], 310.0)
+
+    merged = cgp.merge_priors(poor, rich)
+    assert cgp.prior_coverage(merged, rich)["n_missing"] == 0
+    assert set(merged) >= set(poor)
+
+    key = (cgp.CB_TYPES["ALA"], cgp.BACKBONE_TYPES["CA"])
+    bonds = {
+        name: cgp.prior_modules(p)["n_term_bonds"]
+        for name, p in (("merged", merged), ("poor", poor), ("rich", rich))
+    }
+    assert bonds["merged"].x_0[key] == bonds["poor"].x_0[key]
+    other = (cgp.CB_TYPES["THR"], cgp.BACKBONE_TYPES["CA"])
+    assert bonds["merged"].x_0[other] == bonds["rich"].x_0[other]
+
+
+def test_build_transferable_priors_writes_artifacts(tmp_path) -> None:
+    """The driver pools several sequences and writes priors, configurations and a summary.
+
+    :param tmp_path: pytest's temporary directory.
+    :return: None."""
+    pdbs, trajectories = tmp_path / "pdbs", tmp_path / "trajectories"
+    pdbs.mkdir()
+    trajectories.mkdir()
+    rng = np.random.default_rng(0)
+    for name, residues in (("AV", ["ALA", "VAL"]), ("AVTS", ["ALA", "VAL", "THR", "SER"])):
+        topology = _peptide(residues)
+        reference = 0.15 * np.cumsum(rng.standard_normal((topology.n_atoms, 3)), axis=0)
+        frames = reference + 0.01 * rng.standard_normal((30, topology.n_atoms, 3))
+        md.Trajectory(np.zeros((1, topology.n_atoms, 3)), topology).save_pdb(
+            str(pdbs / f"{name}.pdb")
+        )
+        np.savez(trajectories / f"{name}.npz", sequence=name, positions=frames.astype(np.float32))
+
+    reference_priors = cgp.fit_transferable_priors(
+        [_molecule(["ALA", "VAL", "THR", "SER"], seed=4)], 310.0
+    )
+    torch.save(reference_priors, tmp_path / "reference.pt")
+
+    summary = cgp.build_transferable_priors(
+        [str(trajectories / "*.npz")],
+        pdbs,
+        tmp_path / "out",
+        temperature=310.0,
+        n_frames=20,
+        n_configurations=2,
+        reference=tmp_path / "reference.pt",
+        merge=True,
+        only_terms=["n_term_*", "*_phi"],
+    )
+
+    assert summary["n_molecules"] == 2
+    assert all(name.startswith("n_term_") or name.endswith("_phi") for name in summary["fit_terms"])
+    assert summary["coverage_merged"]["n_missing"] == 0
+    assert set(summary["priors"]) >= set(reference_priors)
+
+    priors = torch.load(tmp_path / "out" / "priors.pt", weights_only=False)
+    configurations = torch.load(tmp_path / "out" / "configurations.pt", weights_only=False)
+    assert len(configurations) == 2
+    assert set(configurations[0].neighbor_list) == set(priors)
+    assert json.loads((tmp_path / "out" / "priors.json").read_text())["molecules"] == ["AV", "AVTS"]
+
+
+def test_build_transferable_priors_needs_a_reference_to_merge(tmp_path) -> None:
+    """Merging or restricting the terms without a reference is a usage error, not a silent gap.
+
+    :param tmp_path: pytest's temporary directory.
+    :return: None."""
+    with pytest.raises(ValueError, match="--reference"):
+        cgp.build_transferable_priors(["*.npz"], tmp_path, tmp_path / "out", merge=True)
