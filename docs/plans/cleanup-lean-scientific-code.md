@@ -318,7 +318,7 @@ instead of `md_simulations.core.integrators.X`. Half the package already bypasse
    `from md_simulations.core import setup_logger` line in favour of
    `from md_simulations.core.logging import setup_logger`.
 
-### A2. Flatten the two remaining `__init__` files (sonnet + review) — code
+### A2. Flatten the two remaining `__init__` files (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/__init__.py` (17 lines → ~4); `src/md_simulations/torch_potentials/__init__.py`
   (109 → ~30: module docstring 1–35 cut, `_LAZY` 67–85, `__getattr__` 88–103, `__dir__` 106–109 all

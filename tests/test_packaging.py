@@ -4,6 +4,7 @@
 mdtraj) nor the ``torch-potentials`` one (torch, ase). Each check runs in a subprocess,
 a clean interpreter rather than this session's polluted ``sys.modules``."""
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -19,11 +20,15 @@ FORBIDDEN = ("openmm", "beamtime", "tqdm", "mdtraj", "torch", "ase")
 # the CLI are what ``md-sim check-job`` and ``md-sim config`` run on a core install.
 CORE_MODULES = (
     "md_simulations",
-    "md_simulations.torch_potentials",
     "md_simulations.config",
     "md_simulations.workspace",
     "md_simulations.preflight",
     "md_simulations.cli",
+)
+
+# ``md_simulations.torch_potentials`` imports torch eagerly now, so its tests need the extra.
+needs_torch = pytest.mark.skipif(
+    importlib.util.find_spec("torch") is None, reason="requires the 'torch-potentials' extra"
 )
 
 
@@ -58,13 +63,14 @@ def test_eager_imports() -> None:
 
 @pytest.mark.parametrize("module", CORE_MODULES[1:])
 def test_core_layer_imports_are_clean(module: str) -> None:
-    """The torch_potentials package, config, workspace, preflight and cli import cleanly.
+    """The config, workspace, preflight and cli entry points import cleanly.
 
     :param module: Module to import (parametrised).
     :return: None."""
     assert _loaded_forbidden(module) == []
 
 
+@needs_torch
 def test_annotations_do_not_import_engines() -> None:
     """``build`` keeps the engine names under TYPE_CHECKING, so nothing evaluates them.
 
@@ -78,6 +84,7 @@ def test_annotations_do_not_import_engines() -> None:
     assert "BuiltSystem" in proc.stdout
 
 
+@needs_torch
 @pytest.mark.parametrize("first", ["md_simulations.engines", "md_simulations.torch_potentials"])
 def test_import_order_both_ways(first: str) -> None:
     """Engines and torch_potentials import in either order without a circular import.
@@ -93,6 +100,7 @@ def test_import_order_both_ways(first: str) -> None:
     assert proc.returncode == 0, proc.stderr
 
 
+@needs_torch
 def test_openmm_engine_dispatch_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
     """The deferred import keeps the ``OpenMMEngine`` check and the engine factory live.
 

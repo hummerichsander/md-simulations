@@ -26,7 +26,7 @@ overrides for this project:
   driver's CUDA 13.1; without that the newest toolkit emits PTX the driver cannot JIT
   and `Context` creation dies with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222)`.
 - Typical third-party imports are `numpy`, `openmm`, `mdtraj`; internal ones are
-  `from md_simulations.core import ...`, `from md_simulations.config import ...`:
+  `from md_simulations.core.integrators import ...`, `from md_simulations.config import ...`:
 
   ```python
   from pathlib import Path
@@ -49,18 +49,16 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   inside `bridge.EnergyFn`; native-torch engines apply the factors as autograd ops at
   their own module boundary, so their force conversion is derived rather than
   hand-written
-- Torch imports stay out of the eager import path (see `torch_potentials/__init__.py`)
-- So do openmm and beamtime: `import md_simulations` (and `md_simulations.torch_potentials`,
-  `config`, `workspace`, `preflight`, `cli`) imports none of `openmm`, `beamtime`, `tqdm`, `mdtraj`,
-  `torch`, `ase`. `md_simulations.engines` and the openmm/beamtime-backed names of
-  `md_simulations.core` are the `simulate`-extra half and raise `ModuleNotFoundError` naming that
-  extra (`EXTRA_HINT`); import them inside the function that needs them, never at module scope in
-  the core layer. `core/__init__` resolves its names lazily (`_LAZY` + `__getattr__`, like
-  `torch_potentials`), so the numpy-only submodules (`core.forces`, `core.replica_exchange`,
-  `core.logging`) import without openmm: `prep/migrate_forces.py` and `prep/cgschnet_dataset.py`
-  depend on that. A new `core` name goes into both `__all__` and `_LAZY`. `core.freezing`,
-  `integrators`, `equilibration`, `reporters`, `runner`, `summary`, `remd` and `tracking` need openmm
-  (or beamtime/tqdm). `tests/test_packaging.py` pins this.
+- Third-party imports stay out of the entry points that run on a core install: `import md_simulations`
+  (a docstring plus `__version__`) and `md_simulations.config`, `workspace`, `preflight`, `cli` import
+  none of `openmm`, `beamtime`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
+  eagerly and may need their extra: `md_simulations.torch_potentials` imports torch,
+  `md_simulations.core` imports openmm (except the numpy-only `core.forces`, `core.replica_exchange`,
+  `core.logging`, which `prep/migrate_forces.py` and `prep/cgschnet_dataset.py` rely on), and only
+  `md_simulations.engines` raises `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`).
+  Import them inside the function that needs them, never at module scope in `config`, `workspace`,
+  `preflight` or `cli`. `core/__init__` is a docstring and `torch_potentials/__init__` a plain eager re-export (no
+  lazy table); import from the defining submodule (`md_simulations.core.integrators`). `tests/test_packaging.py` pins this.
 - **Extras**: `[project.dependencies]` is `numpy`, `pydantic`, `pyyaml` and nothing else. `simulate`
   (openmm, mdtraj, beamtime, tqdm) is the MD half; `torch-potentials` (torch, ase, mdtraj) has no
   openmm and no beamtime; `openmm-potentials` is both; `prep`, `analysis`, `viz` and `mcp` carry what
@@ -108,9 +106,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `.mcp.json` that starts this server beside the beamtime one.
 - `src/md_simulations/torch_potentials/` — differentiable torch potentials built from
   a config (`torch-potentials` extra). `bridge`/`potential`/`batch` need torch;
-  `build`/`interop`/`calculators` do not, and the package `__init__` resolves the
-  torch-backed names lazily so `import md_simulations` still works on a core
-  install. New engines get an ASE calculator under `calculators/` — never a change
+  `build`/`interop`/`calculators` do not, but the package `__init__` imports its names
+  eagerly, so importing any submodule needs torch. New engines get an ASE calculator under `calculators/` — never a change
   to `Potential` or `bridge`. The exception is an engine whose native representation
   is *already* a differentiable, batched torch module: `cgschnet` therefore ships a
   `PotentialLike` class in `cgschnet.py`, dispatched from `build_potential`, and still
