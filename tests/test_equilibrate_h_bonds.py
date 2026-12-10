@@ -24,11 +24,7 @@ _LOG = logging.getLogger("test")
 
 
 def _config(tmp_path: Path, constraints: str = "none") -> AmberConfig:
-    """Write the test tripeptide and return a config for it.
-
-    :param tmp_path: Directory used as the data root; the input PDB is written into it.
-    :param constraints: The ``constraints`` scheme the config asks for.
-    :return: The configuration."""
+    """Write the test tripeptide and return a config for it."""
     (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
     return AmberConfig(
         system="ala3",
@@ -49,7 +45,6 @@ def built(tmp_path: Path):
     The engine adds hydrogens at build time, so the coordinates come from the *build*, not from
     the input PDB -- which has 16 atoms where the built system has 42.
 
-    :param tmp_path: Pytest temporary directory, used as the data root.
     :return: ``(config, system, topology, movers, anchors, r0, positions)``."""
     config = _config(tmp_path)
     try:
@@ -88,12 +83,7 @@ class TestEquilibrateFrames:
     """Tests for the per-frame equilibration."""
 
     def _run(self, built, seed: int = 11, n_frames: int = 2):
-        """Equilibrate a couple of jittered copies of the input structure.
-
-        :param built: The fixture's build.
-        :param seed: Seed for the velocity draws.
-        :param n_frames: Number of frames to equilibrate.
-        :return: The input and output coordinate stacks."""
+        """Equilibrate a couple of jittered copies of the input structure."""
         config, system, topology, movers, _anchors, _r0, x = built
         positions = np.repeat(x[None], n_frames, axis=0)
         simulation = build_simulation(

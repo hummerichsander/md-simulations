@@ -39,20 +39,14 @@ md-sim run configs/x.yaml
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch) -> None:
-    """Keep the ambient workspace and data root out of every test.
-
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Keep the ambient workspace and data root out of every test."""
     monkeypatch.delenv("MD_WORKSPACE", raising=False)
     monkeypatch.delenv("MD_DATA_ROOT", raising=False)
 
 
 @pytest.fixture
 def lab(tmp_path: Path, monkeypatch) -> Path:
-    """A workspace with one config and one script, pinned as the server would pin it.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: The workspace root."""
+    """A workspace with one config and one script, pinned as the server would pin it."""
     root = tmp_path / "lab"
     (root / "configs").mkdir(parents=True)
     (root / "slurm").mkdir()
@@ -66,48 +60,31 @@ def lab(tmp_path: Path, monkeypatch) -> Path:
 
 @pytest.fixture
 def tools(lab: Path) -> dict:
-    """The tool handlers bound to the ``lab`` workspace.
-
-    :param lab: The workspace root.
-    :return: Tool name to handler."""
+    """The tool handlers bound to the ``lab`` workspace."""
     return make_tools(load_workspace())
 
 
 def _cli(capsys, *argv: str) -> dict:
-    """Run ``md-sim <argv> --json`` and parse what it printed.
-
-    :param capsys: Pytest capture fixture.
-    :param argv: Arguments after ``md-sim``.
-    :return: The envelope."""
+    """Run ``md-sim <argv> --json`` and parse what it printed."""
     capsys.readouterr()
     run_cli([*argv, "--json"])
     return json.loads(capsys.readouterr().out)
 
 
 def _same_as_cli(result: dict, envelope: dict, lab: Path) -> None:
-    """Assert a tool result is the CLI envelope plus the workspace.
-
-    :param result: The tool result.
-    :param envelope: The envelope the CLI printed.
-    :param lab: The workspace root."""
+    """Assert a tool result is the CLI envelope plus the workspace."""
     assert result["workspace"] == str(lab)
     assert {k: v for k, v in result.items() if k != "workspace"} == envelope
 
 
 def test_tool_set_is_exact(tools: dict) -> None:
-    """Exactly the six documented tools exist, each with a description.
-
-    :param tools: Tool handlers."""
+    """Exactly the six documented tools exist, each with a description."""
     assert set(tools) == TOOLS == set(TOOL_DESCRIPTIONS)
     assert all(TOOL_DESCRIPTIONS[name].strip() for name in TOOLS)
 
 
 def test_results_match_the_cli(tools: dict, lab: Path, capsys) -> None:
-    """Each tool returns the payload the matching ``--json`` command prints.
-
-    :param tools: Tool handlers.
-    :param lab: The workspace root.
-    :param capsys: Pytest capture fixture."""
+    """Each tool returns the payload the matching ``--json`` command prints."""
     cfg = str(lab / "configs" / "x.yaml")
     _same_as_cli(tools["list_configs"](), _cli(capsys, "config", "ls"), lab)
     _same_as_cli(tools["validate_config"]("x.yaml"), _cli(capsys, "config", "validate", cfg), lab)
@@ -126,9 +103,7 @@ def test_results_match_the_cli(tools: dict, lab: Path, capsys) -> None:
 
 
 def test_check_job_require_gpu(tools: dict) -> None:
-    """``require_gpu`` turns a missing GPU request into a failed ``gres`` check.
-
-    :param tools: Tool handlers."""
+    """``require_gpu`` turns a missing GPU request into a failed ``gres`` check."""
     plain = tools["check_job"]("slurm/job.sh")
     gated = tools["check_job"]("slurm/job.sh", require_gpu=True)
     status = lambda r: {c["name"]: c["status"] for c in r["checks"]}["gres"]  # noqa: E731
@@ -138,10 +113,7 @@ def test_check_job_require_gpu(tools: dict) -> None:
 
 
 def test_new_config_writes_inside_the_config_dir(tools: dict, lab: Path) -> None:
-    """``new_config`` writes a validated copy with overrides, relative to ``config_dir``.
-
-    :param tools: Tool handlers.
-    :param lab: The workspace root."""
+    """``new_config`` writes a validated copy with overrides, relative to ``config_dir``."""
     res = tools["new_config"]("x.yaml", "y/hot.yaml", ["temperature=350"])
     assert res["ok"] is True and res["set"] == ["temperature"]
     written = yaml.safe_load((lab / "configs" / "y" / "hot.yaml").read_text())
@@ -152,11 +124,7 @@ def test_new_config_writes_inside_the_config_dir(tools: dict, lab: Path) -> None
 
 
 def test_new_config_path_escape(tools: dict, lab: Path, tmp_path: Path) -> None:
-    """``new_config`` refuses every path that leaves ``config_dir`` or hits a protected file.
-
-    :param tools: Tool handlers.
-    :param lab: The workspace root.
-    :param tmp_path: Pytest temporary directory."""
+    """``new_config`` refuses every path that leaves ``config_dir`` or hits a protected file."""
     (lab / "link").symlink_to(tmp_path, target_is_directory=True)
     outside = tmp_path / "evil.yaml"
     for output in (
@@ -178,10 +146,7 @@ def test_new_config_path_escape(tools: dict, lab: Path, tmp_path: Path) -> None:
 
 
 def test_tool_error_is_a_result(tools: dict, lab: Path) -> None:
-    """A bad input comes back as ``{"ok": false, "error"}``, never as an exception.
-
-    :param tools: Tool handlers.
-    :param lab: The workspace root."""
+    """A bad input comes back as ``{"ok": false, "error"}``, never as an exception."""
     (lab / "configs" / "bad.yaml").write_text("engine: nope\n")
     (lab / "configs" / "broken.yaml").write_text("a: [unclosed\n")
     calls = [
@@ -204,10 +169,7 @@ def test_tool_error_is_a_result(tools: dict, lab: Path) -> None:
 
 
 def test_results_are_json_serialisable(tools: dict, lab: Path) -> None:
-    """Every result, success or failure, survives ``json.dumps``.
-
-    :param tools: Tool handlers.
-    :param lab: The workspace root."""
+    """Every result, success or failure, survives ``json.dumps``."""
     results = [
         tools["list_configs"](),
         tools["describe_config"]("x.yaml"),
@@ -222,10 +184,7 @@ def test_results_are_json_serialisable(tools: dict, lab: Path) -> None:
 
 
 def test_stdout_is_not_leaked(tools: dict, capsys) -> None:
-    """A tool prints nothing itself: on a stdio server stdout is the protocol.
-
-    :param tools: Tool handlers.
-    :param capsys: Pytest capture fixture."""
+    """A tool prints nothing itself: on a stdio server stdout is the protocol."""
     tools["list_configs"]()
     tools["validate_config"]("missing.yaml")
     captured = capsys.readouterr()
@@ -233,10 +192,7 @@ def test_stdout_is_not_leaked(tools: dict, capsys) -> None:
 
 
 def test_concurrent_tool_calls_do_not_mix_results(tools: dict, lab: Path) -> None:
-    """Tools called at once keep their own output: a client may have several calls in flight.
-
-    :param tools: Tool handlers.
-    :param lab: The workspace root."""
+    """Tools called at once keep their own output: a client may have several calls in flight."""
     calls = [
         (lambda: tools["validate_config"]("x.yaml"), True),
         (lambda: tools["validate_config"]("missing.yaml"), False),
@@ -263,11 +219,7 @@ def test_concurrent_tool_calls_do_not_mix_results(tools: dict, lab: Path) -> Non
 
 
 def test_workspace_is_pinned(lab: Path, tmp_path: Path, monkeypatch) -> None:
-    """``resolve_workspace`` honours ``--workspace`` and pins the result for later calls.
-
-    :param lab: The workspace root.
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """``resolve_workspace`` honours ``--workspace`` and pins the result for later calls."""
     monkeypatch.delenv("MD_WORKSPACE")
     monkeypatch.chdir(tmp_path)
     with pytest.raises(WorkspaceNotFound):
@@ -279,11 +231,7 @@ def test_workspace_is_pinned(lab: Path, tmp_path: Path, monkeypatch) -> None:
 
 
 def _run_python(code: str, **kwargs) -> subprocess.CompletedProcess:
-    """Run ``code`` in a clean interpreter.
-
-    :param code: Python source.
-    :param kwargs: Extra ``subprocess.run`` arguments.
-    :return: The completed process."""
+    """Run ``code`` in a clean interpreter."""
     return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, **kwargs)
 
 
@@ -301,11 +249,7 @@ def test_server_import_is_slim() -> None:
 
 
 def test_missing_extra_is_a_clean_error(lab: Path, monkeypatch, capsys) -> None:
-    """Without the ``mcp`` SDK, ``md-sim mcp`` exits 1 and names the extra.
-
-    :param lab: The workspace root.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """Without the ``mcp`` SDK, ``md-sim mcp`` exits 1 and names the extra."""
     monkeypatch.setitem(sys.modules, "mcp", None)
     monkeypatch.setitem(sys.modules, "mcp.server", None)
     monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", None)
@@ -319,11 +263,7 @@ def test_missing_extra_is_a_clean_error(lab: Path, monkeypatch, capsys) -> None:
 
 
 def test_no_workspace_is_a_usage_error(tmp_path: Path, monkeypatch, capsys) -> None:
-    """``md-sim mcp`` outside a workspace exits 2 with the workspace error.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """``md-sim mcp`` outside a workspace exits 2 with the workspace error."""
     pytest.importorskip("mcp")
     monkeypatch.chdir(tmp_path)
     assert run_cli(["mcp"]) == 2
@@ -337,9 +277,6 @@ def _rpc(*messages: dict, cwd: Path, extra: list[str] | None = None) -> list[dic
     drop calls still in flight.
 
     :param messages: Requests (with an ``id``) and notifications, in order.
-    :param cwd: Working directory of the server.
-    :param extra: Extra ``md-sim mcp`` arguments.
-    :return: The responses, in order.
     :raises AssertionError: If the server wrote anything to stdout that is not JSON-RPC."""
     proc = subprocess.Popen(
         [sys.executable, "-m", "md_simulations.cli", "mcp", *(extra or [])],
@@ -367,9 +304,7 @@ def _rpc(*messages: dict, cwd: Path, extra: list[str] | None = None) -> list[dic
 
 
 def test_stdio_tools_list_and_call(lab: Path) -> None:
-    """A real server answers ``tools/list`` with the six tools and runs one.
-
-    :param lab: The workspace root."""
+    """A real server answers ``tools/list`` with the six tools and runs one."""
     pytest.importorskip("mcp")
     init = {
         "jsonrpc": "2.0",

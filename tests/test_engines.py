@@ -31,10 +31,7 @@ _CASES = [
 
 @pytest.mark.parametrize("config,cls", _CASES, ids=[c[0].engine for c in _CASES])
 def test_build_engine_dispatch(config, cls: type) -> None:
-    """The factory instantiates the engine class matching each config's engine.
-
-    :param config: A config instance (parametrised).
-    :param cls: Expected engine class (parametrised)."""
+    """The factory instantiates the engine class matching each config's engine."""
     assert isinstance(build_engine(config, _ROOT, _LOG), cls)
 
 
@@ -74,11 +71,7 @@ END
 
 
 def _built_system(tmp_path: Path, constraints: str):
-    """Build an implicit-solvent AMBER system for the test peptide.
-
-    :param tmp_path: Directory to write the input PDB into, used as the data root.
-    :param constraints: The ``constraints`` scheme to build with.
-    :return: The engine's :class:`BuiltSystem`."""
+    """Build an implicit-solvent AMBER system for the test peptide."""
     config = AmberConfig(
         system="ala3",
         output_subdir="ala3",
@@ -92,13 +85,7 @@ def _built_system(tmp_path: Path, constraints: str):
 
 
 def test_constraints_none_restores_the_hydrogen_bond_terms(tmp_path: Path) -> None:
-    """``constraints: none`` drops the constraints and puts the X-H bond springs back.
-
-    This is the whole point of the option: under ``hbonds`` OpenMM *deletes* the harmonic bond
-    term of every constrained bond, so the energy barely depends on those bond lengths and a
-    reweighting target built from it scores them not at all.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """constraints: none restores the X-H bond springs, which hbonds deletes and a reweighting target needs."""
     import openmm
 
     # written outside the guard below, so a filesystem failure cannot pass for a missing XML

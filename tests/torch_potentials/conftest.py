@@ -34,9 +34,7 @@ def _float64_default():
 def emt_cluster() -> Atoms:
     """A small non-periodic Cu cluster with an attached EMT calculator.
 
-    Small and smooth -- ideal for ``gradcheck`` on positions.
-
-    :return: An ASE ``Atoms`` object with EMT attached."""
+    Small and smooth -- ideal for ``gradcheck`` on positions."""
     atoms = Atoms(
         "Cu4",
         positions=[

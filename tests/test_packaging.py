@@ -33,18 +33,12 @@ needs_torch = pytest.mark.skipif(
 
 
 def _run(code: str) -> subprocess.CompletedProcess:
-    """Run ``code`` in a clean interpreter.
-
-    :param code: Python source for ``python -c``.
-    :return: The completed process with captured text output."""
+    """Run ``code`` in a clean interpreter."""
     return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
 
 
 def _loaded_forbidden(module: str) -> list[str]:
-    """Import ``module`` in a subprocess and list the forbidden top-level packages loaded.
-
-    :param module: Dotted module name.
-    :return: The forbidden packages present in ``sys.modules`` afterwards."""
+    """Import ``module`` in a subprocess and list the forbidden top-level packages loaded."""
     proc = _run(
         f"import {module}; import sys, json; "
         "print(json.dumps(sorted(m.split('.')[0] for m in sys.modules)))"
@@ -61,9 +55,7 @@ def test_eager_imports() -> None:
 
 @pytest.mark.parametrize("module", CORE_MODULES[1:])
 def test_core_layer_imports_are_clean(module: str) -> None:
-    """The config, workspace, preflight and cli entry points import cleanly.
-
-    :param module: Module to import (parametrised)."""
+    """The config, workspace, preflight and cli entry points import cleanly."""
     assert _loaded_forbidden(module) == []
 
 
@@ -82,9 +74,7 @@ def test_annotations_do_not_import_engines() -> None:
 @needs_torch
 @pytest.mark.parametrize("first", ["md_simulations.engines", "md_simulations.torch_potentials"])
 def test_import_order_both_ways(first: str) -> None:
-    """Engines and torch_potentials import in either order without a circular import.
-
-    :param first: Module imported first (parametrised)."""
+    """Engines and torch_potentials import in either order without a circular import."""
     other = (
         "md_simulations.torch_potentials"
         if first == "md_simulations.engines"
@@ -96,12 +86,7 @@ def test_import_order_both_ways(first: str) -> None:
 
 @needs_torch
 def test_openmm_engine_dispatch_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The deferred import keeps the ``OpenMMEngine`` check and the engine factory live.
-
-    A gromacs_native engine is no OpenMMEngine and is rejected; an OpenMMEngine subclass
-    returned by the factory has its ``build_system`` called.
-
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """The deferred import keeps the ``OpenMMEngine`` check and the engine factory live."""
     import md_simulations.engines as engines
     from md_simulations.torch_potentials.build import _build_openmm_system
 
@@ -154,11 +139,7 @@ def test_engines_without_openmm_names_the_simulate_extra() -> None:
 
 
 def test_core_numpy_submodules_import_without_openmm() -> None:
-    """Without openmm, ``md_simulations.core`` imports and its numpy-only submodules resolve.
-
-    ``prep/migrate_forces.py`` and ``prep/cgschnet_dataset.py`` import ``core.forces`` and
-    belong to extras that carry no openmm, so the package ``__init__`` must not import it.
-    ``setup_logger`` is stdlib only and resolves too."""
+    """Without openmm, core imports and its numpy-only submodules resolve, as prep/cgschnet_dataset.py requires."""
     proc = _run(
         _BLOCK_SIMULATE + "import md_simulations.core\n"
         "from md_simulations.core.forces import FORCES_FILE, ForceWriter, read_forces\n"

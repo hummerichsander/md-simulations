@@ -15,11 +15,7 @@ _SLOW_NAMES = ["N", "CA", "CB", "C", "O"]
 
 
 def _build(tmp_path: Path, constraints: str):
-    """Build the implicit-solvent AMBER system of the test tripeptide.
-
-    :param tmp_path: Directory used as the data root; the input PDB is written into it.
-    :param constraints: The ``constraints`` scheme to build with.
-    :return: The engine's :class:`BuiltSystem`."""
+    """Build the implicit-solvent AMBER system of the test tripeptide."""
     (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
     config = AmberConfig(
         system="ala3",
@@ -48,9 +44,7 @@ def test_exactly_one_selection_form() -> None:
 
 
 def test_names_resolve_against_the_built_topology(tmp_path: Path) -> None:
-    """A name selection picks exactly the atoms carrying those names, hydrogens excluded.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """A name selection picks exactly the atoms carrying those names, hydrogens excluded."""
     built = _build(tmp_path, "none")
     indices = resolve_frozen_atoms(built.topology, FrozenAtomsConfig(names=_SLOW_NAMES))
     atoms = list(built.topology.atoms())
@@ -63,9 +57,7 @@ def test_names_resolve_against_the_built_topology(tmp_path: Path) -> None:
 
 
 def test_expect_count_guards_the_wrong_topology(tmp_path: Path) -> None:
-    """``expect_count`` catches a selection resolved against a topology it was not written for.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """``expect_count`` catches a selection resolved against a topology it was not written for."""
     built = _build(tmp_path, "none")
     spec = FrozenAtomsConfig(names=_SLOW_NAMES, expect_count=47)
     with pytest.raises(ValueError, match="expect_count"):
@@ -73,9 +65,7 @@ def test_expect_count_guards_the_wrong_topology(tmp_path: Path) -> None:
 
 
 def test_unmatched_names_and_out_of_range_indices_raise(tmp_path: Path) -> None:
-    """A selection that matches nothing, or points past the topology, is an error.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """A selection that matches nothing, or points past the topology, is an error."""
     built = _build(tmp_path, "none")
     with pytest.raises(ValueError, match="matched no atom"):
         resolve_frozen_atoms(built.topology, FrozenAtomsConfig(names=["ZZ"]))
@@ -84,12 +74,7 @@ def test_unmatched_names_and_out_of_range_indices_raise(tmp_path: Path) -> None:
 
 
 def test_freezing_rejects_constraints_touching_a_frozen_atom(tmp_path: Path) -> None:
-    """Freezing a build whose constraints reach a frozen atom fails with the fix in the message.
-
-    OpenMM refuses such a constraint at context creation; catching it here keeps the failure off
-    the GPU and names the remedy.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """Freezing a build whose constraints reach a frozen atom fails here with the fix named, not later at GPU context creation."""
     built = _build(tmp_path, "hbonds")
     assert built.system.getNumConstraints() > 0
     with pytest.raises(ValueError, match="constraints: none"):
@@ -97,9 +82,7 @@ def test_freezing_rejects_constraints_touching_a_frozen_atom(tmp_path: Path) -> 
 
 
 def test_freezing_zeroes_masses_and_the_degree_of_freedom_count(tmp_path: Path) -> None:
-    """Frozen atoms lose their mass, the COM remover goes, and the dof count is three per mover.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """Frozen atoms lose their mass, the COM remover goes, and the dof count is three per mover."""
     import openmm
     import openmm.unit as unit
 
@@ -115,9 +98,7 @@ def test_freezing_zeroes_masses_and_the_degree_of_freedom_count(tmp_path: Path) 
 
 
 def test_frozen_atoms_do_not_move(tmp_path: Path) -> None:
-    """A few steps of dynamics leave the frozen atoms exactly where they started.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """A few steps of dynamics leave the frozen atoms exactly where they started."""
     import numpy as np
     import openmm
     import openmm.app as app
@@ -145,13 +126,7 @@ def test_frozen_atoms_do_not_move(tmp_path: Path) -> None:
 
 
 def test_hydrogen_resampling_never_moves_a_frozen_atom(tmp_path: Path) -> None:
-    """The X-H resampler displaces the lighter atom, so it never touches a frozen slow atom.
-
-    The fiber trajectories are post-processed with ``md-sim-resample-hbonds`` to put them in the
-    same convention as the reference ensemble; that step must leave the conditioning coordinates
-    untouched.
-
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """The X-H resampler never moves a frozen slow atom, so post-processed fibers keep their conditioning coordinates."""
     from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
 
     built = _build(tmp_path, "none")

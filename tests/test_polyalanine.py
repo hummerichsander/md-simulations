@@ -9,7 +9,6 @@ from md_simulations.prep.polyalanine import build_polyalanine, format_pdb
 def _coords(text: str) -> np.ndarray:
     """Extract ATOM coordinates from PDB text.
 
-    :param text: PDB file contents.
     :return: (n_atoms, 3) array of coordinates in angstrom."""
     return np.array(
         [
@@ -23,17 +22,13 @@ def _coords(text: str) -> np.ndarray:
 def _labels(text: str) -> list[str]:
     """Extract per-atom name/resname/resseq labels from PDB text.
 
-    :param text: PDB file contents.
     :return: List of atom label strings, one per ATOM record."""
     return [line[12:26] for line in text.splitlines() if line.startswith("ATOM")]
 
 
 @pytest.mark.parametrize("n", range(3, 13))
 def test_reproduces_reference_pdbs(n: int, data_root: Path) -> None:
-    """The builder reproduces the reference ala3-ala12 structures.
-
-    :param n: Number of alanine residues.
-    :param data_root: The simulation data root (skips without ``MD_DATA_ROOT``)."""
+    """The builder reproduces the reference ala3-ala12 structures."""
     reference = data_root / "pdbs" / f"ala{n}.pdb"
     if not reference.exists():
         pytest.skip(f"{reference} not present")
@@ -49,9 +44,7 @@ def test_reproduces_reference_pdbs(n: int, data_root: Path) -> None:
 
 @pytest.mark.parametrize("n", [1, 2, 16, 24, 32])
 def test_atom_count_and_residue_numbering(n: int) -> None:
-    """Every chain length gets 3 + 5n + 2 heavy atoms and contiguous residue IDs.
-
-    :param n: Number of alanine residues."""
+    """Every chain length gets 3 + 5n + 2 heavy atoms and contiguous residue IDs."""
     atoms = build_polyalanine(n)
     assert len(atoms) == 3 + 5 * n + 2
 
@@ -65,10 +58,6 @@ def test_atom_count_and_residue_numbering(n: int) -> None:
 def _dihedral(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) -> float:
     """Compute the p0-p1-p2-p3 dihedral angle.
 
-    :param p0: First atom position.
-    :param p1: Second atom position.
-    :param p2: Third atom position.
-    :param p3: Fourth atom position.
     :return: The dihedral in degrees, in (-180, 180]."""
     b0, b1, b2 = p0 - p1, p2 - p1, p3 - p2
     b1 = b1 / np.linalg.norm(b1)

@@ -16,18 +16,14 @@ from md_simulations.torch_potentials.bridge import EV_TO_KJMOL, FORCE_EV_ANG_TO_
 
 
 def test_gradcheck_single_frame(cu_traj: md.Trajectory) -> None:
-    """``gradcheck`` validates the whole frontend (sign, units, chain rule).
-
-    :param cu_traj: Non-periodic Cu cluster trajectory fixture."""
+    """``gradcheck`` validates the whole frontend (sign, units, chain rule)."""
     pot = Potential(cu_traj.topology, EMT())
     x = torch.tensor(cu_traj.xyz[0], dtype=torch.float64, requires_grad=True)
     assert torch.autograd.gradcheck(pot, (x,), atol=1e-5)
 
 
 def test_grad_matches_forces(cu_traj: md.Trajectory) -> None:
-    """``-x.grad`` equals the engine's forces converted to kJ/mol/nm.
-
-    :param cu_traj: Non-periodic Cu cluster trajectory fixture."""
+    """``-x.grad`` equals the engine's forces converted to kJ/mol/nm."""
     pot = Potential(cu_traj.topology, EMT())
     x = torch.tensor(cu_traj.xyz[0], dtype=torch.float64, requires_grad=True)
     pot(x).backward()
@@ -37,9 +33,7 @@ def test_grad_matches_forces(cu_traj: md.Trajectory) -> None:
 
 
 def test_batched_matches_per_frame(cu_traj: md.Trajectory) -> None:
-    """A ``(F, N, 3)`` batch returns ``(F,)`` equal to per-frame evaluations.
-
-    :param cu_traj: Non-periodic Cu cluster trajectory fixture."""
+    """A ``(F, N, 3)`` batch returns ``(F,)`` equal to per-frame evaluations."""
     pot = Potential(cu_traj.topology, EMT())
     X = torch.tensor(cu_traj.xyz, dtype=torch.float64, requires_grad=True)
     E = pot(X)
@@ -55,9 +49,7 @@ def test_batched_matches_per_frame(cu_traj: md.Trajectory) -> None:
 
 
 def test_batched_backward_routes_per_frame_forces(cu_traj: md.Trajectory) -> None:
-    """One ``.backward()`` on the batch routes each frame's force into ``X.grad``.
-
-    :param cu_traj: Non-periodic Cu cluster trajectory fixture."""
+    """One ``.backward()`` on the batch routes each frame's force into ``X.grad``."""
     pot = Potential(cu_traj.topology, EMT())
     X = torch.tensor(cu_traj.xyz, dtype=torch.float64, requires_grad=True)
     pot(X).sum().backward()
@@ -88,9 +80,7 @@ def test_unitcell_lengths_match_periodic_reference() -> None:
 
 
 def test_unitcell_changes_energy(cu_traj: md.Trajectory) -> None:
-    """Supplying a box (periodic) changes the energy versus non-periodic.
-
-    :param cu_traj: Non-periodic Cu cluster trajectory fixture."""
+    """Supplying a box (periodic) changes the energy versus non-periodic."""
     pot = Potential(cu_traj.topology, EMT())
     x = torch.tensor(cu_traj.xyz[0], dtype=torch.float64)
 
@@ -112,9 +102,7 @@ def test_backend_swap() -> None:
 
 
 def test_float32_opt_in(cu_traj: md.Trajectory) -> None:
-    """float32 positions give a float32 energy and finite gradients.
-
-    :param cu_traj: Non-periodic Cu cluster trajectory fixture."""
+    """float32 positions give a float32 energy and finite gradients."""
     pot = Potential(cu_traj.topology, EMT())
     x = torch.tensor(cu_traj.xyz[0], dtype=torch.float32, requires_grad=True)
 

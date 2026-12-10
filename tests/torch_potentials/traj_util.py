@@ -11,9 +11,7 @@ import numpy as np
 def make_traj(symbols: list[str], xyz_nm) -> md.Trajectory:
     """Build a single-residue mdtraj Trajectory from element symbols and coords.
 
-    :param symbols: Per-atom chemical symbols, e.g. ``["Cu", "Cu"]``.
-    :param xyz_nm: Coordinates in nm, shape ``(N, 3)`` or ``(F, N, 3)``.
-    :return: An mdtraj ``Trajectory`` with one chain/residue and no periodic box."""
+    :param xyz_nm: Coordinates in nm, shape ``(N, 3)`` or ``(F, N, 3)``."""
     top = md.Topology()
     chain = top.add_chain()
     res = top.add_residue("SYS", chain)

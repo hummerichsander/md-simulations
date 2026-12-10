@@ -18,20 +18,13 @@ from md_simulations.torch_potentials.bridge import (
 
 
 def test_gradcheck_positions(emt_cluster: Atoms) -> None:
-    """``gradcheck`` validates sign, units and chain rule of the whole bridge.
-
-    It finite-differences the engine's energy and compares against the engine's
-    analytic forces routed through ``backward`` (in the nm / kJ.mol convention).
-
-    :param emt_cluster: Small non-periodic Cu cluster fixture."""
+    """``gradcheck`` validates sign, units and chain rule of the whole bridge."""
     x = torch.tensor(positions_to_nm(emt_cluster), requires_grad=True)
     assert torch.autograd.gradcheck(EnergyFn.apply, (x, emt_cluster), atol=1e-5)
 
 
 def test_grad_matches_forces(emt_cluster: Atoms) -> None:
-    """``-x.grad`` must equal the engine's forces converted to kJ/mol/nm.
-
-    :param emt_cluster: Small non-periodic Cu cluster fixture."""
+    """``-x.grad`` must equal the engine's forces converted to kJ/mol/nm."""
     x = torch.tensor(positions_to_nm(emt_cluster), requires_grad=True)
     energy = potential_energy(x, emt_cluster)
     energy.backward()
@@ -41,21 +34,14 @@ def test_grad_matches_forces(emt_cluster: Atoms) -> None:
 
 
 def test_energy_value_matches_engine(emt_cluster: Atoms) -> None:
-    """The differentiable energy equals the engine's energy in kJ/mol.
-
-    :param emt_cluster: Small non-periodic Cu cluster fixture."""
+    """The differentiable energy equals the engine's energy in kJ/mol."""
     x = torch.tensor(positions_to_nm(emt_cluster), requires_grad=True)
     energy = potential_energy(x, emt_cluster)
     assert np.isclose(energy.item(), emt_cluster.get_potential_energy() * EV_TO_KJMOL)
 
 
 def test_gradient_flows_through_upstream(emt_cluster: Atoms) -> None:
-    """Gradients flow into an upstream torch computation that produced coords.
-
-    Simulates a network output: ``x = raw @ R``; the loss on the energy must
-    produce a nonzero gradient on ``raw``.
-
-    :param emt_cluster: Small non-periodic Cu cluster fixture."""
+    """Gradients flow into an upstream torch computation that produced coords."""
     raw = torch.tensor(positions_to_nm(emt_cluster), requires_grad=True)
     R = torch.eye(3) + 1e-3 * torch.randn(3, 3)
     x = raw @ R
@@ -69,10 +55,7 @@ def test_gradient_flows_through_upstream(emt_cluster: Atoms) -> None:
 
 
 def test_backend_swap_emt() -> None:
-    """The same ``EnergyFn`` works against ASE's EMT with no code change.
-
-    Proves the core references only ``get_potential_energy``/``get_forces`` --
-    it is engine-agnostic."""
+    """The same ``EnergyFn`` works against ASE's EMT with no code change."""
     atoms = Atoms("Pt2", positions=[[0, 0, 0], [2.5, 0, 0]])
     atoms.calc = EMT()
 
@@ -85,9 +68,7 @@ def test_backend_swap_emt() -> None:
 
 
 def test_float32_opt_in(emt_cluster: Atoms) -> None:
-    """float32 positions yield a float32 energy and finite gradients.
-
-    :param emt_cluster: Small non-periodic Cu cluster fixture."""
+    """float32 positions yield a float32 energy and finite gradients."""
     x = torch.tensor(positions_to_nm(emt_cluster), dtype=torch.float32, requires_grad=True)
     energy = potential_energy(x, emt_cluster)
     assert energy.dtype == torch.float32

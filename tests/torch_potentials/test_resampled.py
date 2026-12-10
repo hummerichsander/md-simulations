@@ -73,11 +73,7 @@ class TestResampledBondPotential:
         assert torch.allclose(pot(y) - pot(x), term(d_y) - term(d_x))
 
     def test_stein_identity_holds_on_resampled_frames(self):
-        """On frames the resampler drew, ``E[s_i . (x_i - x_j)] = -3`` for every bonded pair.
-
-        With a flat potential the constrained ensemble puts each free atom uniformly on the sphere
-        of radius ``r0``; the resampler then spreads it radially, so the frames are exact samples of
-        the potential's density and its score must satisfy Stein's identity."""
+        """On frames drawn from a flat potential, E[s_i . (x_i - x_j)] = -3 for every bonded pair, as Stein's identity requires."""
         rng = np.random.default_rng(0)
         bonds = _two_bonds()
         F = 200_000
@@ -107,10 +103,7 @@ class TestBuild:
     """Tests for building the potential from the config the resampler used."""
 
     def test_matches_the_force_field_at_equilibrium_lengths(self, tmp_path: Path, write_yaml):
-        """At ``d = r0`` the energy is the unconstrained force field's plus a constant.
-
-        :param tmp_path: Pytest temporary directory (used as the data root).
-        :param write_yaml: Fixture writing a config dict to a YAML file."""
+        """At ``d = r0`` the energy is the unconstrained force field's plus a constant."""
         from test_engines import _ALA3_PDB
 
         from md_simulations.torch_potentials import (

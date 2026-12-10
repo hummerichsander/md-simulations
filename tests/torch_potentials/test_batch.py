@@ -13,7 +13,6 @@ def _make_item(sep: float, n: int = 2) -> tuple[Potential, torch.Tensor]:
     """Build a linear Cu system as a ``(Potential, positions)`` batch item.
 
     :param sep: Nearest-neighbour separation along x in nm.
-    :param n: Number of atoms in a line.
     :return: ``(potential, positions)`` with ``requires_grad`` positions in nm."""
     xyz = np.array([[[sep * i, 0.0, 0.0] for i in range(n)]])  # (1, n, 3) nm
     traj = make_traj(["Cu"] * n, xyz)

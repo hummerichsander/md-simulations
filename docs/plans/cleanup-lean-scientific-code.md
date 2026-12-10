@@ -758,7 +758,7 @@ docstrings are already lean is left alone.
    numbered points; compress the prose around them.
 4. Do not add docstrings anywhere. This ticket only removes.
 
-### D6. The same pass over `tests/` (haiku) — reproduced
+### D6. The same pass over `tests/` (haiku) — reproduced — **done**
 
 - **Touches:** `tests/` (35 files).
 - **Read:** `/remote/gpu04/hummerich/projects/claude-instructions/python-style.md` § Docstrings.

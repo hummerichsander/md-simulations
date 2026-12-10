@@ -15,10 +15,7 @@ from md_simulations.analysis.cvs import (
 def _ca_trajectory(n_res: int = 8, n_frames: int = 50, seed: int = 0):
     """Build a synthetic Cα-only trajectory laid out as an extended chain.
 
-    :param n_res: Number of Cα beads (one per residue).
-    :param n_frames: Number of frames.
-    :param seed: RNG seed for reproducibility.
-    :return: An ``mdtraj.Trajectory`` with one CA per residue."""
+    :param n_res: Number of Cα beads (one per residue)."""
     top = mdtraj.Topology()
     chain = top.add_chain()
     for i in range(n_res):
@@ -35,12 +32,7 @@ def _compact_ca_trajectory(n_res: int = 8, n_frames: int = 50, seed: int = 1):
     """Build a synthetic Cα-only trajectory collapsed into a tight blob.
 
     Beads sit within a small box so residues far apart in sequence are still
-    close in space, giving a non-empty native-contact set.
-
-    :param n_res: Number of Cα beads.
-    :param n_frames: Number of frames.
-    :param seed: RNG seed for reproducibility.
-    :return: An ``mdtraj.Trajectory`` with one CA per residue."""
+    close in space, giving a non-empty native-contact set."""
     top = mdtraj.Topology()
     chain = top.add_chain()
     for i in range(n_res):
@@ -70,10 +62,7 @@ def test_end_to_end_matches_chain_span():
 
 
 def test_rmsd_to_native_zero_at_reference():
-    """RMSD of a frame to itself is ~0 and all values are non-negative.
-
-    Uses a compact (3-D) blob: QCP's closed-form RMSD is numerically unstable
-    for the near-collinear extended chain."""
+    """RMSD of a frame to itself is ~0 on a compact blob, since QCP is numerically unstable for near-collinear chains."""
     traj = _compact_ca_trajectory()
     rmsd = rmsd_to_native(traj, traj[0])
     assert rmsd.shape == (traj.n_frames,)

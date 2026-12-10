@@ -23,8 +23,6 @@ def _two_bond_system(n_frames: int = 4000, seed: int = 0):
     Atom 0 is the anchor, 1 and 2 the moving ends along orthogonal axes, 3 a spectator that no
     bond names.
 
-    :param n_frames: Number of frames to generate.
-    :param seed: Seed for the jitter applied to the whole assembly.
     :return: Positions of shape (n_frames, 4, 3) and the bond index arrays."""
     rng = np.random.default_rng(seed)
     base = np.array([[0.0, 0.0, 0.0], [0.11, 0.0, 0.0], [0.0, 0.1, 0.0], [0.5, 0.5, 0.5]])
@@ -51,10 +49,7 @@ class TestResampleBondLengths:
         assert np.allclose(d.std(axis=0), sigma, rtol=0.05)
 
     def test_angles_are_preserved_exactly(self):
-        """Test that a radial move leaves the angle at the shared anchor untouched.
-
-        This is the whole reason for moving along the existing bond axis rather than redrawing a
-        position: the angular degrees of freedom were never broken and carry real thermal spread."""
+        """A radial move leaves the anchor angle untouched, since the angular degrees of freedom carry real thermal spread."""
         positions, movers, anchors = _two_bond_system(n_frames=64)
 
         def angle(x):
@@ -125,9 +120,7 @@ class TestConstrainedBondParameters:
     """Tests for the derivation of the constrained bond set from a config."""
 
     def test_derives_every_constrained_bond_of_a_peptide(self, tmp_path: Path) -> None:
-        """Test that the hbonds set is found, with one hydrogen mover per bond.
-
-        :param tmp_path: Pytest temporary directory (used as the data root)."""
+        """Test that the hbonds set is found, with one hydrogen mover per bond."""
         # written outside the guard below, so a filesystem failure cannot pass for a missing XML
         (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
 
@@ -153,12 +146,7 @@ class TestConstrainedBondParameters:
         assert np.all((sigma > 0.002) & (sigma < 0.004))  # sqrt(kT/k) at 300 K
 
     def test_a_constrained_config_is_refused(self, tmp_path: Path) -> None:
-        """Test that a config which still constrains its bonds is rejected, not silently used.
-
-        Under `hbonds` OpenMM deletes the very HarmonicBondForce terms the draw reads, so there
-        would be nothing to draw from.
-
-        :param tmp_path: Pytest temporary directory."""
+        """A config that still constrains its bonds is refused, since under hbonds OpenMM deletes the HarmonicBondForce terms the draw reads."""
         config = AmberConfig(system="t", output_subdir="t", input_pdb="a.pdb", constraints="hbonds")
 
         with pytest.raises(ValueError, match="constraints"):
@@ -170,10 +158,7 @@ class TestResampleTrajectory:
 
     @pytest.mark.parametrize("ext", ["dcd", "xtc", "trr"])
     def test_chunking_does_not_change_the_output(self, tmp_path: Path, ext: str) -> None:
-        """Test that a chunked pass writes what a single in-memory pass over the selection would.
-
-        :param tmp_path: Pytest temporary directory.
-        :param ext: Output format."""
+        """Test that a chunked pass writes what a single in-memory pass over the selection would."""
         import mdtraj as md
 
         positions, movers, anchors = _two_bond_system(n_frames=50)

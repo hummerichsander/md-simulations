@@ -15,9 +15,7 @@ from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
 
 def _argon_pair() -> BuiltSystem:
-    """Build a 2-particle harmonic system without data files.
-
-    :return: Topology, system and positions."""
+    """Build a 2-particle harmonic system without data files."""
     topology = app.Topology()
     residue = topology.addResidue("AR2", topology.addChain())
     argon = app.Element.getBySymbol("Ar")
@@ -38,9 +36,7 @@ class ArgonEngine(OpenMMEngine):
     """OpenMM engine on the argon pair."""
 
     def build_system(self) -> BuiltSystem:
-        """Build the argon pair.
-
-        :return: The built system."""
+        """Build the argon pair."""
         return _argon_pair()
 
 
@@ -48,17 +44,12 @@ class BrokenEngine(OpenMMEngine):
     """OpenMM engine whose system cannot be built."""
 
     def build_system(self) -> BuiltSystem:
-        """Fail to build.
-
-        :return: Never returns."""
+        """Fail to build."""
         raise RuntimeError("no system")
 
 
 def _config(**kwargs) -> AmberConfig:
-    """Build a tiny AMBER config.
-
-    :param kwargs: Fields to override.
-    :return: The config."""
+    """Build a tiny AMBER config."""
     fields = dict(
         system="argon",
         output_subdir="argon/pair_300K",
@@ -71,10 +62,7 @@ def _config(**kwargs) -> AmberConfig:
 
 
 def _runs(logdir: Path) -> list[Path]:
-    """List all run directories below the log dir.
-
-    :param logdir: The log dir.
-    :return: The run directories."""
+    """List all run directories below the log dir."""
     return list(iter_runs(logdir))
 
 
@@ -90,10 +78,7 @@ def test_beamtime_location_defaults() -> None:
 
 
 def test_openmm_engine_logs_one_run(tmp_path: Path, beamtime_logdir: Path) -> None:
-    """An OpenMM simulation is one finished run with energies, its config and its outputs.
-
-    :param tmp_path: Pytest temporary directory.
-    :param beamtime_logdir: The temporary log dir."""
+    """An OpenMM simulation is one finished run with energies, its config and its outputs."""
     ArgonEngine(_config(), tmp_path / "data", logging.getLogger("test")).run()
 
     (run_dir,) = _runs(beamtime_logdir)
@@ -110,10 +95,7 @@ def test_openmm_engine_logs_one_run(tmp_path: Path, beamtime_logdir: Path) -> No
 
 
 def test_failed_simulation_marks_run_failed(tmp_path: Path, beamtime_logdir: Path) -> None:
-    """An exception during the simulation ends the run as failed and propagates.
-
-    :param tmp_path: Pytest temporary directory.
-    :param beamtime_logdir: The temporary log dir."""
+    """An exception during the simulation ends the run as failed and propagates."""
     with pytest.raises(RuntimeError, match="no system"):
         BrokenEngine(_config(), tmp_path, logging.getLogger("test")).run()
 
@@ -122,10 +104,7 @@ def test_failed_simulation_marks_run_failed(tmp_path: Path, beamtime_logdir: Pat
 
 
 def test_replica_runs_form_a_group(tmp_path: Path, beamtime_logdir: Path) -> None:
-    """Batched replicas are runs ``r00, r01, ...`` in a group named after the output folder.
-
-    :param tmp_path: Pytest temporary directory.
-    :param beamtime_logdir: The temporary log dir."""
+    """Batched replicas are runs ``r00, r01, ...`` in a group named after the output folder."""
     config = CGSchNetConfig(
         system="ala5",
         output_subdir="alaX/ala5_CGSchNet_330K",
@@ -159,10 +138,7 @@ def test_degrees_of_freedom() -> None:
 
 
 def test_cgschnet_writer_logs_each_replica(tmp_path: Path, beamtime_logdir: Path) -> None:
-    """The CGSchNet trajectory writer logs every saved frame to its replica's run.
-
-    :param tmp_path: Pytest temporary directory.
-    :param beamtime_logdir: The temporary log dir."""
+    """The CGSchNet trajectory writer logs every saved frame to its replica's run."""
     import numpy as np
 
     from md_simulations.engines.cgschnet import _IncrementalTrajectoryWriter

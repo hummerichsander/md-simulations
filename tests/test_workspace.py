@@ -15,19 +15,13 @@ from md_simulations.workspace import (
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch) -> None:
-    """Keep the ambient workspace variables out of every test.
-
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Keep the ambient workspace variables out of every test."""
     monkeypatch.delenv("MD_WORKSPACE", raising=False)
     monkeypatch.delenv("MD_DATA_ROOT", raising=False)
 
 
 def _write(root: Path, **fields) -> Path:
-    """Write an ``md-workspace.yaml`` into ``root``.
-
-    :param root: Directory to write into.
-    :param fields: Descriptor fields.
-    :return: The descriptor path."""
+    """Write an ``md-workspace.yaml`` into ``root``."""
     root.mkdir(parents=True, exist_ok=True)
     path = root / "md-workspace.yaml"
     path.write_text(yaml.safe_dump(fields))
@@ -35,9 +29,7 @@ def _write(root: Path, **fields) -> Path:
 
 
 def test_finds_descriptor_by_walking_up(tmp_path: Path) -> None:
-    """A nested start directory finds the descriptor above it.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A nested start directory finds the descriptor above it."""
     _write(tmp_path, site="gpu04")
     nested = tmp_path / "a" / "b"
     nested.mkdir(parents=True)
@@ -48,10 +40,7 @@ def test_finds_descriptor_by_walking_up(tmp_path: Path) -> None:
 
 
 def test_env_overrides_walk(tmp_path: Path, monkeypatch) -> None:
-    """MD_WORKSPACE wins over the walk, as a directory or as the file itself.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """MD_WORKSPACE wins over the walk, as a directory or as the file itself."""
     _write(tmp_path / "near", site="near")
     far = _write(tmp_path / "far", site="far")
     monkeypatch.setenv("MD_WORKSPACE", str(far.parent))
@@ -64,9 +53,7 @@ def test_env_overrides_walk(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_missing_descriptor_lists_searched(tmp_path: Path) -> None:
-    """A missing descriptor raises with every directory that was searched.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A missing descriptor raises with every directory that was searched."""
     (tmp_path / ".git").mkdir()
     nested = tmp_path / "a"
     nested.mkdir()
@@ -77,9 +64,7 @@ def test_missing_descriptor_lists_searched(tmp_path: Path) -> None:
 
 
 def test_walk_stops_at_git_root(tmp_path: Path) -> None:
-    """A descriptor above the git root is not picked up.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A descriptor above the git root is not picked up."""
     _write(tmp_path, site="outside")
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
@@ -91,10 +76,7 @@ def test_walk_stops_at_git_root(tmp_path: Path) -> None:
 
 
 def test_relative_paths_resolve_against_descriptor(tmp_path: Path, monkeypatch) -> None:
-    """Relative config_dir, data_root and run_store resolve against the descriptor, not the cwd.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Relative config_dir, data_root and run_store resolve against the descriptor, not the cwd."""
     root = tmp_path / "lab"
     _write(root, config_dir="cfg", data_root="./data", run_store="bt")
     elsewhere = tmp_path / "elsewhere"
@@ -108,10 +90,7 @@ def test_relative_paths_resolve_against_descriptor(tmp_path: Path, monkeypatch) 
 
 
 def test_interpolation_default_and_env(tmp_path: Path, monkeypatch) -> None:
-    """${MD_DATA_ROOT:-./data} takes the environment value, else the default.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """${MD_DATA_ROOT:-./data} takes the environment value, else the default."""
     _write(tmp_path, data_root="${MD_DATA_ROOT:-./data}")
     assert load_workspace(tmp_path).resolved_data_root() == tmp_path.resolve() / "data"
     monkeypatch.setenv("MD_DATA_ROOT", "/shared/data")
@@ -121,10 +100,7 @@ def test_interpolation_default_and_env(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_unset_interpolation(tmp_path: Path, monkeypatch) -> None:
-    """A variable with no value and no default is an error, never an empty path.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """A variable with no value and no default is an error, never an empty path."""
     monkeypatch.delenv("MD_NOPE", raising=False)
     _write(tmp_path, data_root="${MD_NOPE}/data")
     with pytest.raises(WorkspaceError, match="MD_NOPE"):
@@ -132,26 +108,20 @@ def test_unset_interpolation(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_expand_is_not_a_shell(monkeypatch) -> None:
-    """Only ${VAR} and ${VAR:-default} are interpreted; commands and bare $VAR are left alone.
-
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Only ${VAR} and ${VAR:-default} are interpreted; commands and bare $VAR are left alone."""
     monkeypatch.setenv("MD_X", "x")
     assert _expand("$(echo hi)/$MD_X/${MD_X}/${MD_Y:-}") == "$(echo hi)/$MD_X/x/"
 
 
 def test_unknown_field_rejected(tmp_path: Path) -> None:
-    """A misspelt descriptor field is an error, not silently ignored.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A misspelt descriptor field is an error, not silently ignored."""
     _write(tmp_path, datadir="x")
     with pytest.raises(WorkspaceError, match="datadir"):
         load_workspace(tmp_path)
 
 
 def test_site_profile(tmp_path: Path) -> None:
-    """The site profile loads from sites/<site>.yaml with defaults filled in.
-
-    :param tmp_path: Pytest temporary directory."""
+    """The site profile loads from sites/<site>.yaml with defaults filled in."""
     _write(tmp_path, site="gpu04")
     (tmp_path / "sites").mkdir()
     (tmp_path / "sites" / "gpu04.yaml").write_text(
@@ -164,9 +134,7 @@ def test_site_profile(tmp_path: Path) -> None:
 
 
 def test_unknown_site(tmp_path: Path) -> None:
-    """A site with no profile file names the sites/ directory that was searched.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A site with no profile file names the sites/ directory that was searched."""
     _write(tmp_path, site="nowhere")
     ws = load_workspace(tmp_path)
     with pytest.raises(WorkspaceError, match="nowhere") as info:
@@ -177,9 +145,7 @@ def test_unknown_site(tmp_path: Path) -> None:
 
 
 def test_configs_listing(tmp_path: Path) -> None:
-    """configs() is sorted and skips generated/.
-
-    :param tmp_path: Pytest temporary directory."""
+    """configs() is sorted and skips generated/."""
     _write(tmp_path)
     cfg = tmp_path / "configs"
     (cfg / "generated").mkdir(parents=True)
@@ -195,7 +161,5 @@ def test_configs_listing(tmp_path: Path) -> None:
 
 
 def test_root_not_serialised(tmp_path: Path) -> None:
-    """The descriptor's directory is not part of its YAML form.
-
-    :param tmp_path: Pytest temporary directory."""
+    """The descriptor's directory is not part of its YAML form."""
     assert "root" not in Workspace(root=tmp_path).model_dump()

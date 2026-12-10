@@ -12,10 +12,7 @@ from md_simulations.analysis.tica import (
 def _ca_trajectory(n_res: int = 8, n_frames: int = 200, seed: int = 0):
     """Build a synthetic Cα-only trajectory as a wandering chain.
 
-    :param n_res: Number of Cα beads (one per residue).
-    :param n_frames: Number of frames.
-    :param seed: RNG seed for reproducibility.
-    :return: An ``mdtraj.Trajectory`` with one CA per residue."""
+    :param n_res: Number of Cα beads (one per residue)."""
     top = mdtraj.Topology()
     chain = top.add_chain()
     for i in range(n_res):

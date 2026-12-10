@@ -24,8 +24,7 @@ def _topologies(n_res: int = 3):
     """An all-atom topology in AMBER order and a CG one in mlcg order.
 
     AMBER emits ``N, CA, C, O, CB`` per residue while mlcg wants ``N, CA, CB, C, O``, so
-    the two orders genuinely differ and the mapping has to be by name, not position.
-    """
+    the two orders genuinely differ and the mapping has to be by name, not position."""
     aa = mdtraj.Topology()
     chain = aa.add_chain()
     for i in range(n_res):
@@ -143,12 +142,7 @@ def test_count_frames(tmp_path):
 @pytest.mark.parametrize("chunk", [3, 7, 100])
 @pytest.mark.parametrize("stride", [1, 3, 5])
 def test_coordinates_and_forces_stay_paired_under_stride(tmp_path, chunk, stride):
-    """The regression test for mdtraj's iterload stride semantics.
-
-    ``iterload(chunk=c, stride=s)`` yields ``c``-frame blocks spanning ``c * s`` file
-    frames, so striding the trajectory reader while taking every ``s``-th force line
-    misaligns the two by a factor of ``s``. Selection must happen after pairing.
-    """
+    """Coordinates and forces are paired before striding, since iterload(chunk, stride) spans c*s file frames."""
     run, aa, n_atoms = _fake_run(tmp_path, n_frames=40)
     selection = frame_selection(40, stride=stride)
     coords, forces = read_all_atom(run, run / "initial_structure.pdb", n_atoms, chunk, selection)
@@ -270,12 +264,7 @@ def test_write_h5_rejects_mismatched_embeddings(tmp_path):
 
 
 def test_written_h5_loads_through_mlcg(tmp_path):
-    """The end-to-end gate: mlcg's own loader must accept the file we write.
-
-    The previous dataset passed every shape and dtype check and still failed here with
-    ``KeyError: cg_embeds``, so this is the only assertion that actually establishes the
-    file is trainable.
-    """
+    """mlcg's own loader must accept the written file, since shape and dtype checks alone passed one it rejected."""
     h5py = pytest.importorskip("h5py")
     pytest.importorskip("mlcg")
     from mlcg.datasets.h5_dataset import MetaSet
@@ -300,13 +289,7 @@ def test_written_h5_loads_through_mlcg(tmp_path):
 
 
 def test_embedding_order_uses_an_inverse_scatter():
-    """Pins the direction of the bead_permutation application.
-
-    ``perm[j]`` is the caller-bead index at model slot ``j``, so caller order is
-    recovered by scattering (``out[perm] = types``). On trp-cage the model and dataset
-    topologies are the same file, ``perm`` is the identity, and a gather would look
-    identical — so the direction has to be pinned on a permuted case.
-    """
+    """Pins the bead_permutation direction on a permuted case, since trp-cage's identity permutation cannot tell scatter from gather."""
     bead_permutation = pytest.importorskip(
         "md_simulations.torch_potentials.cgschnet"
     ).bead_permutation

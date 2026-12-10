@@ -62,11 +62,7 @@ SAMPLE_CONFIGS: dict[str, dict] = {
 
 @pytest.fixture(autouse=True)
 def beamtime_logdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Send every Beamtime run a test starts to a temporary log dir, not the repo's.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: The temporary log dir."""
+    """Send every Beamtime run a test starts to a temporary log dir, not the repo's."""
     logdir = tmp_path / "beamtime"
     monkeypatch.setenv("BEAMTIME_LOGDIR", str(logdir))
     return logdir
@@ -74,9 +70,7 @@ def beamtime_logdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def sample_configs() -> dict[str, dict]:
-    """Return per-engine sample config payloads (deep-copied per test).
-
-    :return: Mapping of engine name to a config dict."""
+    """Return per-engine sample config payloads (deep-copied per test)."""
     return {k: dict(v) for k, v in SAMPLE_CONFIGS.items()}
 
 
@@ -84,7 +78,6 @@ def sample_configs() -> dict[str, dict]:
 def write_yaml(tmp_path: Path) -> Callable[[dict, str], Path]:
     """Return a factory that serialises a config dict to a YAML file.
 
-    :param tmp_path: Pytest temporary directory.
     :return: ``write(data, name="config.yaml") -> Path`` helper."""
 
     def _write(data: dict, name: str = "config.yaml") -> Path:
@@ -97,10 +90,7 @@ def write_yaml(tmp_path: Path) -> Callable[[dict, str], Path]:
 
 @pytest.fixture
 def cg_mapping_file(tmp_path: Path) -> Path:
-    """Write a tiny CGSchNet slicing-map JSON and return its path.
-
-    :param tmp_path: Pytest temporary directory.
-    :return: Path to the mapping JSON."""
+    """Write a tiny CGSchNet slicing-map JSON and return its path."""
     path = tmp_path / "mapping.json"
     path.write_text(json.dumps({"beads": [["ALA", "CA", 1], ["GLY", "CA", 8]]}))
     return path
@@ -111,9 +101,7 @@ def data_root() -> Path:
     """The simulation data root for tests that read real data, or skip without one.
 
     ``MD_DATA_ROOT`` is the only source: the package holds no data of its own and must
-    never default a root, so the tests that need one skip without it.
-
-    :return: The data-root directory."""
+    never default a root, so the tests that need one skip without it."""
     if env := os.environ.get("MD_DATA_ROOT"):
         return Path(env).expanduser()
     pytest.skip("needs MD_DATA_ROOT")

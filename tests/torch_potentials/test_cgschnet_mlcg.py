@@ -33,10 +33,7 @@ N_FRAMES = 3
 
 @pytest.fixture(scope="module")
 def potential(data_root: Path):
-    """A potential built from the real config, in the model's own bead order.
-
-    :param data_root: The data root.
-    :return: A ``CGSchNetPotential``."""
+    """A potential built from the real config, in the model's own bead order."""
     for path in (CONFIG, data_root / CONFIGURATIONS_SUBDIR, BEAD_PDB):
         if not path.exists():
             pytest.skip(f"{path} not present (the data root is not part of the repo)")
@@ -44,16 +41,7 @@ def potential(data_root: Path):
 
 
 def test_hand_built_batch_matches_torch_geometric_collate(potential) -> None:
-    """Our batch scaffold is identical to what mlcg's ``collate`` would produce.
-
-    mlcg batches replicas with
-    ``torch_geometric.data.collate.collate(cls, data_list, increment=True, add_batch=True)``
-    (see ``Simulation.collate``). We build the same thing by hand -- to avoid a
-    module-level torch-geometric import, and because that path has never been exercised
-    on these *unspecialized* neighbour lists. This is the oracle that justifies the
-    choice: every per-frame index offset and ``mapping_batch`` must agree exactly.
-
-    :param potential: The fixture potential."""
+    """Our hand-built batch scaffold equals mlcg's collate output, a path never otherwise exercised on unspecialized neighbour lists."""
     ours = potential._static_batch(N_FRAMES)
     template = copy.deepcopy(potential._template)
     theirs, _, _ = collate(
@@ -75,13 +63,7 @@ def test_hand_built_batch_matches_torch_geometric_collate(potential) -> None:
 
 
 def test_atom_types_agree_with_the_embeddings_helper(potential, data_root: Path) -> None:
-    """The template's ``atom_types`` match what ``extract_atom_types`` reports.
-
-    An independent reader of the same file, so a wrong ``replica`` index or a silently
-    reshaped field would show up here.
-
-    :param potential: The fixture potential.
-    :param data_root: The data root."""
+    """The template's ``atom_types`` match what ``extract_atom_types`` reports."""
     configurations = torch.load(
         str(data_root / CONFIGURATIONS_SUBDIR), map_location="cpu", weights_only=False
     )
@@ -92,13 +74,7 @@ def test_atom_types_agree_with_the_embeddings_helper(potential, data_root: Path)
 
 
 def test_backbone_embeddings_are_residue_independent(potential) -> None:
-    """``N``/``C``/``O`` beads each map to a single embedding index.
-
-    This is the invariant ``from_config`` checks to catch an ``input_pdb`` and
-    ``configurations_file`` that describe different systems; asserting it here pins the
-    assumption to the real artifacts rather than to the checking code.
-
-    :param potential: The fixture potential."""
+    """``N``/``C``/``O`` beads each map to one embedding index across residues, the invariant ``from_config`` checks."""
     topology = md.load_topology(str(BEAD_PDB))
     atom_types = potential._template.atom_types.cpu().numpy()
 
@@ -109,12 +85,7 @@ def test_backbone_embeddings_are_residue_independent(potential) -> None:
 
 
 def test_neighbour_lists_are_position_independent(potential) -> None:
-    """The prior interaction lists are topological, not distance-based.
-
-    The whole caching strategy rests on this: if any prior carried an ``rcut`` the
-    scaffold would have to be rebuilt whenever coordinates changed.
-
-    :param potential: The fixture potential."""
+    """The prior interaction lists are topological, not distance-based, so the cached scaffold survives coordinate changes."""
     for name, term in potential._template.neighbor_list.items():
         assert term["rcut"] is None, name
         assert term["cell_shifts"] is None, name

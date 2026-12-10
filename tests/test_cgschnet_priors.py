@@ -83,10 +83,7 @@ def test_ala2_interaction_lists() -> None:
 
 
 def _polyalanine(n: int) -> tuple["md.Topology", np.ndarray]:
-    """Heavy-atom ACE-(ALA)n-NME with bonds, and its beads: ACE C, N CA CB C per Ala, NME N.
-
-    :param n: Number of Ala residues.
-    :return: The topology and the bead indices, in atom order."""
+    """Heavy-atom ACE-(ALA)n-NME with bonds, and its beads: ACE C, N CA CB C per Ala, NME N."""
     topology = md.Topology()
     chain = topology.add_chain()
     layout = (
@@ -153,12 +150,7 @@ def test_graph_fit_is_finite_with_a_stiff_omega() -> None:
 
 
 def _build_toy_dataset(tmp_path, run_lengths: list[int], n_blocks: int) -> dict:
-    """Write a jittered ala2 dataset pooling runs of the given lengths, and fit its priors.
-
-    :param tmp_path: pytest's temporary directory.
-    :param run_lengths: Frames contributed by each pooled run.
-    :param n_blocks: Time blocks each run is cut into.
-    :return: The summary :func:`build_priors` returns."""
+    """Write a jittered ala2 dataset pooling runs of the given lengths, and fit its priors."""
     topology = _alanine_dipeptide()
     md.Trajectory(np.zeros((1, topology.n_atoms, 3)), topology).save_pdb(str(tmp_path / "aa.pdb"))
 
@@ -192,9 +184,7 @@ def _build_toy_dataset(tmp_path, run_lengths: list[int], n_blocks: int) -> dict:
 
 
 def test_build_priors_writes_consistent_outputs(tmp_path) -> None:
-    """Delta forces are total minus prior, the h5 blocks cover every frame once.
-
-    :param tmp_path: pytest's temporary directory."""
+    """Delta forces are total minus prior, the h5 blocks cover every frame once."""
     h5py = pytest.importorskip("h5py")
     summary = _build_toy_dataset(tmp_path, [400], n_blocks=4)
     forces = np.load(tmp_path / "cg_forces.npy")
@@ -216,17 +206,13 @@ def test_build_priors_writes_consistent_outputs(tmp_path) -> None:
 
 
 def test_build_priors_blocks_each_pooled_run(tmp_path) -> None:
-    """Pooled runs are cut into blocks within each run, so no block straddles a boundary.
-
-    :param tmp_path: pytest's temporary directory."""
+    """Pooled runs are cut into blocks within each run, so no block straddles a boundary."""
     summary = _build_toy_dataset(tmp_path, [250, 150], n_blocks=2)
     assert summary["segment_lengths"] == [125, 125, 75, 75]
 
 
 def test_build_priors_rejects_delta_forces(tmp_path) -> None:
-    """A dataset with the priors already subtracted cannot be fit again.
-
-    :param tmp_path: pytest's temporary directory."""
+    """A dataset with the priors already subtracted cannot be fit again."""
     (tmp_path / "dataset.json").write_text(json.dumps({"runs": [{}], "delta_forces": True}))
     with pytest.raises(ValueError, match="delta forces"):
         build_priors(tmp_path)
@@ -273,10 +259,7 @@ def _tripeptide() -> "md.Topology":
 
 
 def _as_sets(neighbor_lists: dict) -> dict[str, set]:
-    """Neighbour lists as sets of index tuples, keyed by term name.
-
-    :param neighbor_lists: mlcg neighbour-list dicts.
-    :return: Term name -> set of tuples."""
+    """Neighbour lists as sets of index tuples, keyed by term name."""
     return {
         k: {tuple(c) for c in v["index_mapping"].t().tolist()} for k, v in neighbor_lists.items()
     }
@@ -350,7 +333,6 @@ def test_protein_terms_match_the_transferable_model() -> None:
     def canonical(term: set) -> set:
         """Undirected form of each feature, as mlcg's symmetrised types treat them.
 
-        :param term: Set of index tuples.
         :return: Set with each tuple replaced by min(tuple, reversed tuple)."""
         return {min(f, f[::-1]) for f in term}
 
@@ -363,10 +345,7 @@ def _peptide(residues: list[str]) -> "md.Topology":
     """An all-atom-shaped topology of one chain on N CA CB C O beads only.
 
     The prior terms and the bead vocabulary are read off names and residues, so a topology
-    carrying just the bead atoms stands in for an all-atom one here.
-
-    :param residues: Residue names, N- to C-terminal.
-    :return: An mdtraj ``Topology``."""
+    carrying just the bead atoms stands in for an all-atom one here."""
     topology = md.Topology()
     chain = topology.add_chain()
     for resname in residues:
@@ -379,12 +358,7 @@ def _peptide(residues: list[str]) -> "md.Topology":
 
 
 def _molecule(residues: list[str], n_frames: int = 60, seed: int = 0) -> "cgp.CGMolecule":
-    """A jittered molecule of the given sequence, ready to pool.
-
-    :param residues: Residue names, N- to C-terminal.
-    :param n_frames: Frames of noise around one random reference structure.
-    :param seed: Seed of the jitter.
-    :return: The ``CGMolecule``."""
+    """A jittered molecule of the given sequence, ready to pool."""
     topology = _peptide(residues)
     indices, types, masses = cgp.protein_beads(topology)
     rng = np.random.default_rng(seed)
@@ -499,9 +473,7 @@ def test_merge_fills_the_gaps_and_keeps_the_refit() -> None:
 
 
 def test_build_transferable_priors_writes_artifacts(tmp_path) -> None:
-    """The driver pools several sequences and writes priors, configurations and a summary.
-
-    :param tmp_path: pytest's temporary directory."""
+    """The driver pools several sequences and writes priors, configurations and a summary."""
     pdbs, trajectories = tmp_path / "pdbs", tmp_path / "trajectories"
     pdbs.mkdir()
     trajectories.mkdir()
@@ -545,8 +517,6 @@ def test_build_transferable_priors_writes_artifacts(tmp_path) -> None:
 
 
 def test_build_transferable_priors_needs_a_reference_to_merge(tmp_path) -> None:
-    """Merging or restricting the terms without a reference is a usage error, not a silent gap.
-
-    :param tmp_path: pytest's temporary directory."""
+    """Merging or restricting the terms without a reference is a usage error, not a silent gap."""
     with pytest.raises(ValueError, match="--reference"):
         cgp.build_transferable_priors(["*.npz"], tmp_path, tmp_path / "out", merge=True)

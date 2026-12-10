@@ -26,21 +26,14 @@ DIATOMIC_POS_NM = np.array([[0.0, 0.0, 0.0], [0.17, 0.01, 0.0]])
 
 
 def _reference_context(system: System) -> Context:
-    """Build a double-precision Reference-platform context for ``system``.
-
-    :param system: The OpenMM ``System`` to evaluate.
-    :return: An OpenMM ``Context`` on the Reference platform."""
+    """Build a double-precision Reference-platform context for ``system``."""
     integrator = VerletIntegrator(1.0 * unit.femtosecond)  # unused for single-point
     platform = Platform.getPlatformByName("Reference")
     return Context(system, integrator, platform)
 
 
 def _diatomic_system(group_bond: int = 0, group_nb: int = 0) -> System:
-    """A two-particle system: stiff harmonic bond + Lennard-Jones nonbonded.
-
-    :param group_bond: OpenMM force group for the bond term.
-    :param group_nb: OpenMM force group for the nonbonded term.
-    :return: The configured OpenMM ``System``."""
+    """A two-particle system: stiff harmonic bond + Lennard-Jones nonbonded."""
     system = System()
     system.addParticle(16.0)
     system.addParticle(16.0)
@@ -60,26 +53,20 @@ def _diatomic_system(group_bond: int = 0, group_nb: int = 0) -> System:
 
 @pytest.fixture
 def diatomic_pot() -> Potential:
-    """A ``Potential`` over the diatomic OpenMM system (all force groups).
-
-    :return: A ``Potential`` with an ``OpenMMCalculator`` attached."""
+    """A ``Potential`` over the diatomic OpenMM system (all force groups)."""
     context = _reference_context(_diatomic_system())
     traj = make_traj(["O", "O"], DIATOMIC_POS_NM)
     return Potential(traj.topology, OpenMMCalculator(context))
 
 
 def test_openmm_gradcheck(diatomic_pot: Potential) -> None:
-    """``gradcheck`` through the real OpenMM context validates units and sign.
-
-    :param diatomic_pot: Diatomic OpenMM potential fixture."""
+    """``gradcheck`` through the real OpenMM context validates units and sign."""
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64, requires_grad=True)
     assert torch.autograd.gradcheck(diatomic_pot, (x,), atol=1e-5)
 
 
 def test_openmm_grad_matches_forces(diatomic_pot: Potential) -> None:
-    """``-x.grad`` matches the OpenMM forces (sign + unit convention).
-
-    :param diatomic_pot: Diatomic OpenMM potential fixture."""
+    """``-x.grad`` matches the OpenMM forces (sign + unit convention)."""
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64, requires_grad=True)
     energy = diatomic_pot(x)
     assert np.isfinite(energy.item())

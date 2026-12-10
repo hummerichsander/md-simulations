@@ -40,8 +40,6 @@ def _scatter_sum(src: Tensor, index: Tensor) -> Tensor:
     ``dim_size``: an empty index yields a length-0 result, which is exactly the
     failure mode :func:`prune_empty_terms` exists to prevent.
 
-    :param src: Values to accumulate.
-    :param index: Destination bin per value.
     :return: The accumulated tensor, of length ``index.max() + 1`` (0 if empty)."""
     size = int(index.max()) + 1 if index.numel() else 0
     return torch.zeros(size, dtype=src.dtype, device=src.device).index_add(0, index, src)
@@ -62,9 +60,7 @@ class _FakeAtomicData:
 
         :param pos: ``(N, 3)`` positions.
         :param atom_types: ``(N,)`` embedding indices.
-        :param n_atoms: ``(1,)`` bead count.
-        :param neighbor_list: Prior interaction lists.
-        :param masses: Integrator-only field, present to prove it gets dropped."""
+        :param n_atoms: ``(1,)`` bead count."""
         self.pos = pos
         self.atom_types = atom_types
         self.n_atoms = n_atoms
@@ -84,10 +80,7 @@ class _FakeSchNet(nn.Module):
         self.scale = nn.Parameter(torch.tensor(0.5))
 
     def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Accumulate a per-atom energy into per-frame totals via ``data.batch``.
-
-        :param data: The batched system.
-        :return: ``data``, with ``out['SchNet']`` populated."""
+        """Accumulate a per-atom energy into per-frame totals via ``data.batch``."""
         per_atom = self.scale * (data.pos**2).sum(-1)
         data.out[self.name] = {"energy": _scatter_sum(per_atom, data.batch)}
         return data
@@ -97,21 +90,14 @@ class _FakeBondPrior(nn.Module):
     """A harmonic pair term reading its interactions from ``data.neighbor_list``."""
 
     def __init__(self, name: str, k: float = 2.0, r0: float = 1.0) -> None:
-        """Bind the term to a neighbour-list key.
-
-        :param name: The ``neighbor_list`` key and ``out`` key this term uses.
-        :param k: Force constant.
-        :param r0: Equilibrium distance."""
+        """Bind the term to a neighbour-list key."""
         super().__init__()
         self.name = name
         self.register_buffer("k", torch.tensor(k))
         self.register_buffer("r0", torch.tensor(r0))
 
     def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Sum ``k (r - r0)^2`` over this term's pairs, per frame.
-
-        :param data: The batched system.
-        :return: ``data``, with ``out[self.name]`` populated."""
+        """Sum ``k (r - r0)^2`` over this term's pairs, per frame."""
         term = data.neighbor_list[self.name]
         i, j = term["index_mapping"]
         distance = (data.pos[i] - data.pos[j]).pow(2).sum(-1).sqrt()
@@ -128,18 +114,13 @@ class _FakeGradientsOut(nn.Module):
     ``data.pos = data.pos.detach()`` (which severs every later term)."""
 
     def __init__(self, model: nn.Module) -> None:
-        """Wrap an energy module.
-
-        :param model: The bare energy module to wrap."""
+        """Wrap an energy module."""
         super().__init__()
         self.model = model
         self.name = model.name
 
     def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Run the inner model, take its position gradient, then detach ``pos``.
-
-        :param data: The batched system.
-        :return: ``data``, with ``pos`` detached."""
+        """Run the inner model, take its position gradient, then detach ``pos``."""
         data.pos.requires_grad_(True)
         data = self.model(data)
         energy = data.out[self.name]["energy"]
@@ -154,18 +135,13 @@ class _FakeSumOut(nn.Module):
     """Stand-in for ``mlcg.nn.gradients.SumOut``: a ``ModuleDict`` of wrapped terms."""
 
     def __init__(self, models: dict[str, nn.Module]) -> None:
-        """Wrap each term in a force head, as the distributed checkpoint does.
-
-        :param models: Term name -> bare energy module."""
+        """Wrap each term in a force head, as the distributed checkpoint does."""
         super().__init__()
         self.targets = ["energy", "forces"]
         self.models = nn.ModuleDict({k: _FakeGradientsOut(v) for k, v in models.items()})
 
     def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Run every wrapped term in sequence.
-
-        :param data: The batched system.
-        :return: ``data``, with each term's output populated."""
+        """Run every wrapped term in sequence."""
         for module in self.models.values():
             data = module(data)
         return data
@@ -174,9 +150,7 @@ class _FakeSumOut(nn.Module):
 def _topology(residues: list[str], order: tuple[str, ...]) -> "md.Topology":
     """Build a CG bead topology with a fixed within-residue bead order.
 
-    :param residues: Residue names, one per residue.
-    :param order: Bead names to emit per residue, in order. ``CB`` is skipped for GLY.
-    :return: An mdtraj ``Topology``."""
+    :param residues: Residue names, one per residue."""
     topology = md.Topology()
     chain = topology.add_chain()
     for index, name in enumerate(residues):
@@ -191,8 +165,6 @@ def _topology(residues: list[str], order: tuple[str, ...]) -> "md.Topology":
 def _system(n_atoms: int, empty_term: bool = False) -> tuple[dict, _FakeAtomicData]:
     """Build fake energy terms and a matching one-frame template.
 
-    :param n_atoms: Number of beads.
-    :param empty_term: Also include a prior with zero interactions.
     :return: ``(models, template)`` ready for :class:`CGSchNetPotential`."""
     pairs = torch.tensor([[i for i in range(n_atoms - 1)], [i + 1 for i in range(n_atoms - 1)]])
     neighbor_list = {
@@ -227,9 +199,7 @@ def _system(n_atoms: int, empty_term: bool = False) -> tuple[dict, _FakeAtomicDa
 
 @pytest.fixture
 def potential() -> CGSchNetPotential:
-    """A 6-bead potential with no permutation and float64 terms.
-
-    :return: A ready :class:`CGSchNetPotential`."""
+    """A 6-bead potential with no permutation and float64 terms."""
     models, template = _system(6)
     return CGSchNetPotential(
         models,
@@ -251,9 +221,7 @@ def coords() -> Tensor:
 
 
 def test_satisfies_potential_like(potential: CGSchNetPotential) -> None:
-    """The potential is structurally interchangeable with ``Potential``.
-
-    :param potential: The fixture potential."""
+    """The potential is structurally interchangeable with ``Potential``."""
     assert isinstance(potential, PotentialLike)
     assert potential.n_atoms == 6
     assert potential.terms == ("SchNet", "bonds")
@@ -261,10 +229,7 @@ def test_satisfies_potential_like(potential: CGSchNetPotential) -> None:
 
 
 def test_batched_matches_per_frame(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """A batched call equals looping over frames one at a time.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """A batched call equals looping over frames one at a time."""
     batched = potential(coords)
     assert batched.shape == (4,)
     per_frame = torch.stack([potential(frame) for frame in coords])
@@ -272,21 +237,12 @@ def test_batched_matches_per_frame(potential: CGSchNetPotential, coords: Tensor)
 
 
 def test_single_frame_returns_scalar(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """A ``(N, 3)`` input yields a 0-dim energy, not a length-1 vector.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """A ``(N, 3)`` input yields a 0-dim energy, not a length-1 vector."""
     assert potential(coords[0]).shape == torch.Size([])
 
 
 def test_frames_are_independent(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """Perturbing one frame leaves the others' energies untouched.
-
-    This is what catches an off-by-one in the per-frame index offsets: a wrong offset
-    still gives plausible numbers, but couples frames together.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """Perturbing one frame leaves the others' energies untouched, which catches off-by-one per-frame index offsets."""
     before = potential(coords)
     moved = coords.clone()
     moved[2] += 0.3
@@ -300,30 +256,20 @@ def test_frames_are_independent(potential: CGSchNetPotential, coords: Tensor) ->
 def test_chunking_does_not_change_the_answer(
     potential: CGSchNetPotential, coords: Tensor, chunk: int
 ) -> None:
-    """Every ``max_batch_frames`` gives the same energies.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames.
-    :param chunk: Frames per forward."""
+    """Every ``max_batch_frames`` gives the same energies."""
     reference = potential(coords)
     potential._max_batch_frames = chunk
     assert torch.allclose(potential(coords), reference)
 
 
 def test_gradcheck(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """The energy's analytic gradient matches finite differences.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """The energy's analytic gradient matches finite differences."""
     x = coords[:2].clone().requires_grad_(True)
     assert torch.autograd.gradcheck(potential, (x,), atol=1e-6)
 
 
 def test_double_backward(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """Second derivatives exist -- the payoff of not going through the ASE bridge.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """Second derivatives exist -- the payoff of not going through the ASE bridge."""
     x = coords[:2].clone().requires_grad_(True)
     probe = torch.randn(x.shape, dtype=x.dtype, generator=torch.Generator().manual_seed(0))
 
@@ -334,13 +280,7 @@ def test_double_backward(potential: CGSchNetPotential, coords: Tensor) -> None:
 
 
 def test_works_under_no_grad(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """The potential is callable inside ``torch.no_grad()``.
-
-    The unwrapped model is what makes this possible; the wrapped checkpoint raises
-    (see :func:`test_wrapped_model_is_unusable_but_unwrapped_is_not`).
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """The potential is callable inside ``torch.no_grad()``."""
     with torch.no_grad():
         energy = potential(coords)
     assert energy.shape == (4,) and torch.isfinite(energy).all()
@@ -348,20 +288,14 @@ def test_works_under_no_grad(potential: CGSchNetPotential, coords: Tensor) -> No
 
 
 def test_float32_input_round_trips(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """A float32 input returns a float32 energy close to the float64 answer.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """A float32 input returns a float32 energy close to the float64 answer."""
     energy = potential(coords.to(torch.float32))
     assert energy.dtype == torch.float32
     assert torch.allclose(energy.to(torch.float64), potential(coords), atol=1e-5)
 
 
 def test_unitcell_is_rejected(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """A supplied box raises rather than being silently ignored.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """A supplied box raises rather than being silently ignored."""
     with pytest.raises(NotImplementedError, match="non-periodic"):
         potential(coords, unitcell_lengths=torch.ones(3, dtype=torch.float64))
     with pytest.raises(NotImplementedError, match="non-periodic"):
@@ -370,19 +304,13 @@ def test_unitcell_is_rejected(potential: CGSchNetPotential, coords: Tensor) -> N
 
 @pytest.mark.parametrize("shape", [(6,), (4, 5, 3), (4, 6, 2), (2, 4, 6, 3)])
 def test_bad_shapes_are_rejected(potential: CGSchNetPotential, shape: tuple[int, ...]) -> None:
-    """Malformed position shapes raise ``ValueError``.
-
-    :param potential: The fixture potential.
-    :param shape: A shape that does not describe frames of 6 beads."""
+    """Malformed position shapes raise ``ValueError``."""
     with pytest.raises(ValueError):
         potential(torch.zeros(shape, dtype=torch.float64))
 
 
 def test_to_moves_dtype_and_clears_the_cache(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """``to()`` re-casts the model and drops cached batches pinned to the old dtype.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """``to()`` re-casts the model and drops cached batches pinned to the old dtype."""
     reference = potential(coords)
     assert potential._batch_cache  # populated by the call above
 
@@ -394,28 +322,20 @@ def test_to_moves_dtype_and_clears_the_cache(potential: CGSchNetPotential, coord
 
 
 def test_parameters_are_frozen(potential: CGSchNetPotential) -> None:
-    """Model parameters do not require grad, so a caller's backward cannot touch them.
-
-    :param potential: The fixture potential."""
+    """Model parameters do not require grad, so a caller's backward cannot touch them."""
     for module in potential._models.values():
         assert all(not p.requires_grad for p in module.parameters())
 
 
 def test_masses_are_dropped(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """The integrator-only ``masses`` field is removed from the batch.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """The integrator-only ``masses`` field is removed from the batch."""
     potential(coords)
     batch = potential._batch_cache[4]
     assert getattr(batch, "masses", None) is None
 
 
 def test_static_batch_is_cached(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """Repeated calls at one frame count reuse the same scaffold object.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """Repeated calls at one frame count reuse the same scaffold object."""
     potential(coords)
     first = potential._batch_cache[4]
     potential(coords + 0.1)
@@ -423,10 +343,7 @@ def test_static_batch_is_cached(potential: CGSchNetPotential, coords: Tensor) ->
 
 
 def test_batch_index_fields(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """The hand-built batch carries the fields mlcg's SchNet requires.
-
-    :param potential: The fixture potential.
-    :param coords: Input frames."""
+    """The hand-built batch carries the fields mlcg's SchNet requires."""
     potential(coords)
     batch = potential._batch_cache[4]
 
@@ -462,9 +379,7 @@ def test_unwrap_rejects_a_non_checkpoint() -> None:
 
 
 def test_priors_only_checkpoint_is_its_priors(coords: Tensor) -> None:
-    """A checkpoint without SchNet loads, and scores exactly its prior terms.
-
-    :param coords: The fixture frames."""
+    """A checkpoint without SchNet loads, and scores exactly its prior terms."""
     models, template = _system(6)
     full = CGSchNetPotential(
         models,
@@ -534,10 +449,7 @@ def test_prune_requires_a_surviving_prior() -> None:
 
 
 def test_unpruned_empty_term_raises_rather_than_collapsing() -> None:
-    """An empty term that escapes pruning is caught by the per-term shape check.
-
-    Without that check mlcg's ``dim_size``-less ``scatter`` would silently collapse the
-    running sum to a length-0 tensor."""
+    """An empty term that escapes pruning is caught by the per-term shape check, since mlcg's scatter would collapse the sum to length 0."""
     models, template = _system(6, empty_term=True)
     potential = CGSchNetPotential(
         models,
@@ -558,9 +470,7 @@ def test_backbone_check_rejects_residue_dependent_types() -> None:
 
 
 def test_backbone_check_exempts_caps() -> None:
-    """ACE's carbonyl C and NME's amide N may carry types of their own.
-
-    This is the alanine-dipeptide ``AL_CG_MAP`` model: one type per bead."""
+    """ACE's carbonyl C and NME's amide N may carry types of their own."""
     topology = md.Topology()
     chain = topology.add_chain()
     for resname, names in (("ACE", ["C"]), ("ALA", ["N", "CA", "CB", "C"]), ("NME", ["N"])):
@@ -577,10 +487,7 @@ def test_permutation_is_identity_when_orders_agree() -> None:
 
 
 def test_permutation_direction() -> None:
-    """``perm[j]`` is the caller index feeding model slot ``j``.
-
-    The real trp-cage pair differs exactly this way (model ``N,CA,CB,C,O`` versus a
-    projected ``N,CA,C,O,CB``), so this pins the convention that keeps energies right."""
+    """``perm[j]`` is the caller index feeding model slot ``j``, the convention that keeps trp-cage energies right."""
     residues = ["ASP", "ALA", "GLY"]
     model_top = _topology(residues, MODEL_ORDER)
     caller_top = _topology(residues, CALLER_ORDER)
@@ -595,12 +502,7 @@ def test_permutation_direction() -> None:
 
 
 def test_permutation_round_trip(coords: Tensor) -> None:
-    """Permuting the input is equivalent to letting the potential do it.
-
-    Also checks the force path: autograd must hand gradients back in the caller's bead
-    order, un-permuted.
-
-    :param coords: Input frames (unused shape-wise; rebuilt for 14 beads)."""
+    """Permuting the input is equivalent to letting the potential do it."""
     residues = ["ASP", "ALA", "GLY"]
     model_top = _topology(residues, MODEL_ORDER)
     caller_top = _topology(residues, CALLER_ORDER)
@@ -659,10 +561,7 @@ def test_permutation_rejects_duplicate_beads() -> None:
 
 
 def test_forces_match_manual_autograd(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """``forces()`` in the default mode is exactly ``-dU/dx``.
-
-    :param potential: The fixture potential.
-    :param coords: The fixture frames."""
+    """``forces()`` in the default mode is exactly ``-dU/dx``."""
     assert potential.force_mode == "eager"
     positions = coords.clone().requires_grad_(True)
     expected = -torch.autograd.grad(potential(positions).sum(), positions)[0]
@@ -670,18 +569,13 @@ def test_forces_match_manual_autograd(potential: CGSchNetPotential, coords: Tens
 
 
 def test_forces_accept_a_single_frame(potential: CGSchNetPotential, coords: Tensor) -> None:
-    """A ``(N, 3)`` input gives ``(N, 3)`` forces, like ``__call__`` gives a scalar.
-
-    :param potential: The fixture potential.
-    :param coords: The fixture frames."""
+    """A ``(N, 3)`` input gives ``(N, 3)`` forces, like ``__call__`` gives a scalar."""
     assert potential.forces(coords[0]).shape == coords[0].shape
 
 
 @pytest.mark.parametrize("mode", ["eagerly", "cudagraph", "", None])
 def test_unknown_force_mode_is_rejected(mode) -> None:
-    """A typo in ``force_mode`` fails at construction, not at the first force call.
-
-    :param mode: The bad mode."""
+    """A typo in ``force_mode`` fails at construction, not at the first force call."""
     models, template = _system(6)
     with pytest.raises(ValueError, match="unknown force_mode"):
         CGSchNetPotential(
@@ -690,10 +584,7 @@ def test_unknown_force_mode_is_rejected(mode) -> None:
 
 
 def test_cuda_graph_mode_is_refused_with_schnet() -> None:
-    """SchNet's rebuilt radius graph cannot be captured, so the mode is refused up front.
-
-    Attempting the capture and catching the failure is not an option: it leaves the CUDA
-    context in an error state that outlives the call."""
+    """SchNet's rebuilt radius graph cannot be captured, so the mode is refused up front, since a failed capture poisons the CUDA context."""
     models, template = _system(6)
     assert "SchNet" in models
     with pytest.raises(ValueError, match="cannot be used with the SchNet term"):
@@ -717,10 +608,7 @@ def test_cuda_graph_mode_is_allowed_without_schnet() -> None:
 
 
 def test_scatter_frame_count_is_scoped() -> None:
-    """``_scatter_frames`` restores the previous count, including on an exception.
-
-    Outside our own forward the count must be ``None``, so the patched ``scatter`` falls
-    back to stock torch-geometric behaviour for any other mlcg code in the process."""
+    """``_scatter_frames`` restores the previous count, even on an exception, so other mlcg code keeps stock scatter."""
     assert _FRAME_COUNT[0] is None
     with _scatter_frames(7):
         assert _FRAME_COUNT[0] == 7
@@ -736,9 +624,7 @@ def test_scatter_frame_count_is_scoped() -> None:
 
 
 def test_to_clears_the_accelerated_caches(potential: CGSchNetPotential) -> None:
-    """A captured graph and a compiled callable pin the old device and dtype.
-
-    :param potential: The fixture potential."""
+    """A captured graph and a compiled callable pin the old device and dtype."""
     potential._graphs[1] = ("stale", "stale", "stale")
     potential._compiled_forces = "stale"
     potential.to(dtype=torch.float32)
@@ -747,12 +633,7 @@ def test_to_clears_the_accelerated_caches(potential: CGSchNetPotential) -> None:
 
 
 def test_module_does_not_import_mlcg() -> None:
-    """Importing the module must not pull in mlcg or torch-geometric.
-
-    ``__init__`` advertises ``CGSchNetPotential`` in ``__all__``, and
-    ``test_build.py`` resolves every such name, so a module-level mlcg import would
-    break the suite on any environment without the cgschnet extra. Run in a
-    subprocess because this session may already have imported mlcg."""
+    """Importing the module must not pull in mlcg or torch-geometric; run in a subprocess, since this session may already have imported mlcg."""
     code = (
         "import sys, importlib;"
         "importlib.import_module('md_simulations.torch_potentials.cgschnet');"

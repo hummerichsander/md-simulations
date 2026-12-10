@@ -14,9 +14,7 @@ from md_simulations.core.summary import write_simulation_summary
 
 
 def _tiny_simulation() -> app.Simulation:
-    """Build a self-contained 2-particle harmonic system (no data files needed).
-
-    :return: A ready-to-step OpenMM simulation."""
+    """Build a self-contained 2-particle harmonic system (no data files needed)."""
     topology = app.Topology()
     chain = topology.addChain()
     residue = topology.addResidue("AR2", chain)
@@ -38,9 +36,7 @@ def _tiny_simulation() -> app.Simulation:
 
 
 def test_core_reporters_and_loop(tmp_path: Path) -> None:
-    """Reporters + run loop + final-structure write produce the standard outputs.
-
-    :param tmp_path: Pytest temporary directory."""
+    """Reporters + run loop + final-structure write produce the standard outputs."""
     simulation = _tiny_simulation()
     simulation.minimizeEnergy()
 
@@ -57,9 +53,7 @@ def test_core_reporters_and_loop(tmp_path: Path) -> None:
 
 
 def test_initial_structure_and_summary(tmp_path: Path) -> None:
-    """Initial frame and parameter summary are written with expected content.
-
-    :param tmp_path: Pytest temporary directory."""
+    """Initial frame and parameter summary are written with expected content."""
     simulation = _tiny_simulation()
     config = AmberConfig(system="ala2", output_subdir="x", input_pdb="a.pdb")
 
@@ -80,9 +74,7 @@ def test_initial_structure_and_summary(tmp_path: Path) -> None:
 
 
 def test_implicit_summary_omits_water_model(tmp_path: Path) -> None:
-    """An implicit-solvent config reports GB, not a (meaningless) water model.
-
-    :param tmp_path: Pytest temporary directory."""
+    """An implicit-solvent config reports GB, not a (meaningless) water model."""
     simulation = _tiny_simulation()
     config = AmberConfig(
         system="cln",

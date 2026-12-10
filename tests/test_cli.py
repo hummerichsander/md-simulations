@@ -17,12 +17,7 @@ ALIASED = [(group, verb) for verb, (group, _, _) in VERBS.items()]
 
 
 def _fake_module(monkeypatch, name: str, func) -> str:
-    """Register a throwaway module whose ``main`` is ``func`` and return its dispatch target.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param name: Module name to register in ``sys.modules``.
-    :param func: The ``main`` function.
-    :return: The ``module:function`` string for :data:`VERBS`."""
+    """Register a throwaway module whose ``main`` is ``func`` and return its dispatch target."""
     module = types.ModuleType(name)
     module.main = func
     monkeypatch.setitem(sys.modules, name, module)
@@ -30,9 +25,7 @@ def _fake_module(monkeypatch, name: str, func) -> str:
 
 
 def test_help_lists_commands_and_groups(capsys) -> None:
-    """``md-sim --help`` names every command and noun group.
-
-    :param capsys: Pytest capture fixture."""
+    """``md-sim --help`` names every command and noun group."""
     assert run_cli(["--help"]) == 0
     out = capsys.readouterr().out
     for name in ("run", "config", "prep", "analysis", "sampling", "check-job", "mcp"):
@@ -40,9 +33,7 @@ def test_help_lists_commands_and_groups(capsys) -> None:
 
 
 def test_json_listing_enumerates_the_surface(capsys) -> None:
-    """``md-sim --json`` and ``md-sim <group> --json`` list verbs with their aliases.
-
-    :param capsys: Pytest capture fixture."""
+    """``md-sim --json`` and ``md-sim <group> --json`` list verbs with their aliases."""
     assert run_cli(["--json"]) == 0
     surface = json.loads(capsys.readouterr().out)
     assert surface["ok"] is True
@@ -58,9 +49,7 @@ def test_json_listing_enumerates_the_surface(capsys) -> None:
 
 
 def test_group_without_verb_lists_verbs(capsys) -> None:
-    """``md-sim prep`` prints the verbs; an unknown verb is a usage error.
-
-    :param capsys: Pytest capture fixture."""
+    """``md-sim prep`` prints the verbs; an unknown verb is a usage error."""
     assert run_cli(["prep"]) == 0
     assert "cgschnet-priors" in capsys.readouterr().out
     assert run_cli(["prep", "nope", "--json"]) == 2
@@ -71,9 +60,7 @@ def test_group_without_verb_lists_verbs(capsys) -> None:
 
 
 def test_passthrough_preserves_argv(monkeypatch) -> None:
-    """Everything after the verb reaches the script, including its own ``--json``.
-
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Everything after the verb reaches the script, including its own ``--json``."""
     seen: list[list[str]] = []
     target = _fake_module(monkeypatch, "fake_cli_a", lambda: seen.append(list(sys.argv)))
     monkeypatch.setitem(VERBS, "fake", ("prep", target, "Fake."))
@@ -85,10 +72,7 @@ def test_passthrough_preserves_argv(monkeypatch) -> None:
 
 
 def test_usage_shows_alias(monkeypatch, capsys) -> None:
-    """A script's argparse usage line shows ``md-sim-<verb>``, as the alias would.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """A script's argparse usage line shows ``md-sim-<verb>``, as the alias would."""
     import argparse
 
     def script_main() -> None:
@@ -101,10 +85,7 @@ def test_usage_shows_alias(monkeypatch, capsys) -> None:
 
 
 def test_exit_code_propagates(monkeypatch, capsys) -> None:
-    """A script's exit code, message exit and plain return survive the dispatcher.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """A script's exit code, message exit and plain return survive the dispatcher."""
 
     def exit_three() -> None:
         raise SystemExit(3)
@@ -163,12 +144,7 @@ def test_aliases_match_pyproject() -> None:
 
 @pytest.mark.parametrize(("group", "verb"), ALIASED)
 def test_alias_help_is_identical(group: str, verb: str, monkeypatch, capsys) -> None:
-    """``md-sim <group> <verb> --help`` prints what ``md-sim-<verb> --help`` prints.
-
-    :param group: Dispatch group.
-    :param verb: Verb of that group.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """``md-sim <group> <verb> --help`` prints what ``md-sim-<verb> --help`` prints."""
     import importlib
 
     module_name, _, func_name = VERBS[verb][1].partition(":")
@@ -195,12 +171,7 @@ class _Engine:
     fail = False
 
     def __init__(self, config, data_root, logger, resume=False) -> None:
-        """Keep the logger.
-
-        :param config: Unused.
-        :param data_root: Unused.
-        :param logger: The run logger.
-        :param resume: Unused."""
+        """Keep the logger."""
         self.logger = logger
 
     def run(self) -> None:
@@ -213,11 +184,7 @@ class _Engine:
 
 @pytest.fixture
 def run_config(tmp_path: Path, monkeypatch) -> Path:
-    """A valid AMBER config on disk, with the engine factory stubbed out.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: Path of the config file."""
+    """A valid AMBER config on disk, with the engine factory stubbed out."""
     pytest.importorskip("openmm")
     monkeypatch.setattr("md_simulations.engines.build_engine", _Engine)
     monkeypatch.setattr(_Engine, "fail", False)
@@ -231,11 +198,7 @@ def run_config(tmp_path: Path, monkeypatch) -> Path:
 
 
 def test_run_json_prints_one_object(run_config: Path, tmp_path: Path, capsys) -> None:
-    """Under ``--json`` stdout holds one JSON object; the run's own output moves to stderr.
-
-    :param run_config: Config fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """Under ``--json`` stdout holds one JSON object; the run's own output moves to stderr."""
     assert run_cli(["run", str(run_config), "--json", "--data-root", str(tmp_path)]) == 0
     captured = capsys.readouterr()
     payload = json.loads(captured.out)
@@ -247,23 +210,14 @@ def test_run_json_prints_one_object(run_config: Path, tmp_path: Path, capsys) ->
 
 
 def test_run_human_mode_keeps_logging_on_stdout(run_config: Path, tmp_path: Path, capsys) -> None:
-    """Without ``--json`` nothing changes: logging and reporters print to stdout.
-
-    :param run_config: Config fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """Without ``--json`` nothing changes: logging and reporters print to stdout."""
     assert run_cli(["run", str(run_config), "--data-root", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "engine running" in out and "reporter line" in out and '"ok"' not in out
 
 
 def test_run_failure_json_envelope(run_config: Path, tmp_path: Path, monkeypatch, capsys) -> None:
-    """A failing run exits 1 with ``{"ok": false, "error": {"type", "message"}}`` on stdout.
-
-    :param run_config: Config fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """A failing run exits 1 with ``{"ok": false, "error": {"type", "message"}}`` on stdout."""
     monkeypatch.setattr(_Engine, "fail", True)
     assert run_cli(["run", str(run_config), "--json", "--data-root", str(tmp_path)]) == 1
     payload = json.loads(capsys.readouterr().out)
@@ -282,11 +236,7 @@ def test_run_failure_json_envelope(run_config: Path, tmp_path: Path, monkeypatch
 
 
 def test_run_failure_human_mode_exits_one(run_config: Path, tmp_path: Path, monkeypatch) -> None:
-    """Without ``--json`` a failed run still exits 1 after logging, as before.
-
-    :param run_config: Config fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Without ``--json`` a failed run still exits 1 after logging, as before."""
     monkeypatch.setattr(_Engine, "fail", True)
     assert run_cli(["run", str(run_config), "--data-root", str(tmp_path)]) == 1
 
@@ -296,25 +246,19 @@ def test_run_failure_human_mode_exits_one(run_config: Path, tmp_path: Path, monk
 
 @pytest.fixture(autouse=True)
 def _no_ambient_roots(monkeypatch) -> None:
-    """Keep the developer's data root and workspace out of every test here.
-
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """Keep the developer's data root and workspace out of every test here."""
     monkeypatch.delenv("MD_DATA_ROOT", raising=False)
     monkeypatch.delenv("MD_WORKSPACE", raising=False)
 
 
 def _json(capsys) -> dict:
-    """Parse the one JSON object on captured stdout.
-
-    :param capsys: Pytest capture fixture.
-    :return: The envelope."""
+    """Parse the one JSON object on captured stdout."""
     return json.loads(capsys.readouterr().out)
 
 
 def _workspace(root: Path, **configs: dict) -> None:
     """Write a workspace whose ``configs/`` holds the given configs (a str is raw YAML).
 
-    :param root: Workspace directory.
     :param configs: File stem to config dict or raw text."""
     (root / "configs").mkdir(parents=True)
     (root / "md-workspace.yaml").write_text("config_dir: configs\n")
@@ -324,9 +268,7 @@ def _workspace(root: Path, **configs: dict) -> None:
 
 
 def test_config_group_lists_its_verbs(capsys) -> None:
-    """``md-sim config --json`` lists the five verbs, none with an ``md-sim-*`` alias.
-
-    :param capsys: Pytest capture fixture."""
+    """``md-sim config --json`` lists the five verbs, none with an ``md-sim-*`` alias."""
     assert run_cli(["config", "--json"]) == 0
     verbs = _json(capsys)["verbs"]
     assert [v["name"] for v in verbs] == ["schema", "validate", "describe", "ls", "new"]
@@ -336,9 +278,7 @@ def test_config_group_lists_its_verbs(capsys) -> None:
 
 
 def test_schema_is_the_discriminated_union(capsys) -> None:
-    """The schema has one ``oneOf`` branch per engine and keeps its ``$defs``.
-
-    :param capsys: Pytest capture fixture."""
+    """The schema has one ``oneOf`` branch per engine and keeps its ``$defs``."""
     assert run_cli(["config", "schema", "--json"]) == 0
     out = _json(capsys)
     assert len(out["payload"]["oneOf"]) == len(out["engines"]) == 7
@@ -347,9 +287,7 @@ def test_schema_is_the_discriminated_union(capsys) -> None:
 
 
 def test_schema_engine_branch(capsys) -> None:
-    """``--engine amber`` emits only that branch, still resolvable; a bad name exits 2.
-
-    :param capsys: Pytest capture fixture."""
+    """``--engine amber`` emits only that branch, still resolvable; a bad name exits 2."""
     assert run_cli(["config", "schema", "--engine", "amber", "--json"]) == 0
     out = _json(capsys)
     assert out["title"] == "AmberConfig" and "input_pdb" in out["payload"]["properties"]
@@ -359,22 +297,14 @@ def test_schema_engine_branch(capsys) -> None:
 
 
 def test_validate_good_file(sample_configs, write_yaml, capsys) -> None:
-    """A valid config exits 0 with ``{"ok": true}``.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param capsys: Pytest capture fixture."""
+    """A valid config exits 0 with ``{"ok": true}``."""
     path = write_yaml(sample_configs["amber"])
     assert run_cli(["config", "validate", str(path), "--json"]) == 0
     assert _json(capsys)["ok"] is True
 
 
 def test_validate_lists_every_error(sample_configs, write_yaml, capsys) -> None:
-    """Two bad fields give two ``{loc, msg, type}`` records and exit 1.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param capsys: Pytest capture fixture."""
+    """Two bad fields give two ``{loc, msg, type}`` records and exit 1."""
     bad = {**sample_configs["amber"], "num_steps": "many", "log_level": "LOUD"}
     assert run_cli(["config", "validate", str(write_yaml(bad)), "--json"]) == 1
     out = _json(capsys)
@@ -385,10 +315,7 @@ def test_validate_lists_every_error(sample_configs, write_yaml, capsys) -> None:
 
 
 def test_validate_yaml_syntax_error(tmp_path: Path, capsys) -> None:
-    """Broken YAML is a ``YAMLError`` envelope, not a traceback.
-
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """Broken YAML is a ``YAMLError`` envelope, not a traceback."""
     path = tmp_path / "broken.yaml"
     path.write_text("engine: [amber\n")
     assert run_cli(["config", "validate", str(path), "--json"]) == 1
@@ -398,11 +325,7 @@ def test_validate_yaml_syntax_error(tmp_path: Path, capsys) -> None:
 
 
 def test_validate_human_mode_goes_to_stderr(sample_configs, write_yaml, capsys) -> None:
-    """Without ``--json`` the errors print on stderr and stdout stays empty.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param capsys: Pytest capture fixture."""
+    """Without ``--json`` the errors print on stderr and stdout stays empty."""
     bad = {**sample_configs["amber"], "num_steps": "many"}
     assert run_cli(["config", "validate", str(write_yaml(bad))]) == 1
     captured = capsys.readouterr()
@@ -410,12 +333,7 @@ def test_validate_human_mode_goes_to_stderr(sample_configs, write_yaml, capsys) 
 
 
 def test_describe_resolves_paths(sample_configs, write_yaml, tmp_path: Path, capsys) -> None:
-    """Describe reports resolved paths with ``exists`` flags and the derived durations.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """Describe reports resolved paths with ``exists`` flags and the derived durations."""
     root = tmp_path / "root"
     root.mkdir()
     (root / "a.pdb").write_text("")
@@ -434,12 +352,7 @@ def test_describe_resolves_paths(sample_configs, write_yaml, tmp_path: Path, cap
 
 
 def test_describe_without_data_root(sample_configs, write_yaml, tmp_path: Path, capsys) -> None:
-    """No data root anywhere: exit 0, paths as written, ``exists`` false, a warning.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """No data root anywhere: exit 0, paths as written, ``exists`` false, a warning."""
     path = write_yaml({**sample_configs["amber"], "input_pdb": str(tmp_path / "nope.pdb")})
     assert run_cli(["config", "describe", str(path), "--json"]) == 0
     out = _json(capsys)
@@ -452,12 +365,7 @@ def test_describe_without_data_root(sample_configs, write_yaml, tmp_path: Path, 
 def test_describe_uses_workspace_data_root(
     sample_configs, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """A workspace's data root applies when the cwd is inside the workspace.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """A workspace's data root applies when the cwd is inside the workspace."""
     _workspace(tmp_path / "lab", c=sample_configs["amber"])
     (tmp_path / "lab" / "md-workspace.yaml").write_text("data_root: dat\n")
     monkeypatch.chdir(tmp_path / "lab")
@@ -467,12 +375,7 @@ def test_describe_uses_workspace_data_root(
 
 
 def test_ls_lists_workspace_configs(sample_configs, tmp_path: Path, monkeypatch, capsys) -> None:
-    """``ls`` shows engine, system and temperature, and a broken config with its error.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """``ls`` shows engine, system and temperature, and a broken config with its error."""
     _workspace(
         tmp_path,
         good={**sample_configs["amber"], "temperature": 310},
@@ -491,11 +394,7 @@ def test_ls_lists_workspace_configs(sample_configs, tmp_path: Path, monkeypatch,
 
 
 def test_ls_without_workspace(tmp_path: Path, monkeypatch, capsys) -> None:
-    """No workspace is a ``WorkspaceNotFound`` envelope and exit 2, not a traceback.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture."""
+    """No workspace is a ``WorkspaceNotFound`` envelope and exit 2, not a traceback."""
     (tmp_path / ".git").mkdir()
     monkeypatch.chdir(tmp_path)
     assert run_cli(["config", "ls", "--json"]) == 2
@@ -505,13 +404,7 @@ def test_ls_without_workspace(tmp_path: Path, monkeypatch, capsys) -> None:
 
 
 def _new(source: Path, out: Path, *sets: str, extra: tuple[str, ...] = ()) -> int:
-    """Run ``md-sim config new`` with ``--json``.
-
-    :param source: The config to copy.
-    :param out: The output path.
-    :param sets: ``KEY=VALUE`` overrides.
-    :param extra: Further arguments.
-    :return: The exit code."""
+    """Run ``md-sim config new`` with ``--json``."""
     argv = ["config", "new", "--from", str(source), "-o", str(out), "--json", *extra]
     for item in sets:
         argv += ["--set", item]
@@ -519,12 +412,7 @@ def _new(source: Path, out: Path, *sets: str, extra: tuple[str, ...] = ()) -> in
 
 
 def test_new_writes_a_valid_config(sample_configs, write_yaml, tmp_path: Path, capsys) -> None:
-    """``new`` applies overrides and the result passes ``validate``.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """``new`` applies overrides and the result passes ``validate``."""
     out = tmp_path / "sub" / "new.yaml"
     assert (
         _new(write_yaml(sample_configs["amber"]), out, "temperature=350", "output_subdir=x/y") == 0
@@ -536,11 +424,7 @@ def test_new_writes_a_valid_config(sample_configs, write_yaml, tmp_path: Path, c
 
 
 def test_set_type_coercion(sample_configs, write_yaml, tmp_path: Path) -> None:
-    """Values are YAML scalars: a number stays a number, a quoted one a string, ``true`` a bool.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory."""
+    """Values are YAML scalars: a number stays a number, a quoted one a string, ``true`` a bool."""
     out = tmp_path / "new.yaml"
     sets = ("temperature=350", "system='350'", "minimize_energy=false", "friction=0.5")
     assert _new(write_yaml(sample_configs["amber"]), out, *sets) == 0
@@ -551,12 +435,7 @@ def test_set_type_coercion(sample_configs, write_yaml, tmp_path: Path) -> None:
 
 
 def test_set_nested_key(sample_configs, write_yaml, tmp_path: Path, capsys) -> None:
-    """A dotted key edits a nested block rather than writing a literal dotted key.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """A dotted key edits a nested block rather than writing a literal dotted key."""
     rex = {"n_replicas": 4, "t_max": 400.0, "exchange_interval": 1000}
     cfg = {**sample_configs["amber"], "num_steps": 100_000, "replica_exchange": rex}
     out = tmp_path / "new.yaml"
@@ -575,12 +454,7 @@ def test_set_nested_key(sample_configs, write_yaml, tmp_path: Path, capsys) -> N
 def test_new_rejects_invalid_and_unknown(
     sample_configs, write_yaml, tmp_path: Path, capsys
 ) -> None:
-    """A bad value or a misspelt field writes nothing.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """A bad value or a misspelt field writes nothing."""
     src, out = write_yaml(sample_configs["amber"]), tmp_path / "new.yaml"
     assert _new(src, out, "num_steps=lots") == 1
     assert _json(capsys)["error"]["errors"][0]["loc"] == ["amber", "num_steps"]
@@ -591,12 +465,7 @@ def test_new_rejects_invalid_and_unknown(
 
 
 def test_new_refuses_to_overwrite(sample_configs, write_yaml, tmp_path: Path, capsys) -> None:
-    """An existing output needs ``--force``.
-
-    :param sample_configs: Per-engine sample payloads.
-    :param write_yaml: Config writer fixture.
-    :param tmp_path: Pytest temporary directory.
-    :param capsys: Pytest capture fixture."""
+    """An existing output needs ``--force``."""
     src, out = write_yaml(sample_configs["amber"]), tmp_path / "new.yaml"
     out.write_text("keep")
     assert _new(src, out, "temperature=350") == 1

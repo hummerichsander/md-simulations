@@ -12,8 +12,7 @@ class _Dummy(torch.nn.Module):
     """A picklable stand-in for a model term.
 
     Defined at module level because ``torch.save`` pickles by qualified name and cannot
-    reach a class declared inside a test function.
-    """
+    reach a class declared inside a test function."""
 
     name = "dummy"
 
@@ -78,11 +77,7 @@ def test_write_multi_h5_rejects_name_count_mismatch(tmp_path):
 
 
 def test_segment_split_loads_as_separate_molecules_in_mlcg(tmp_path):
-    """A held-out segment must be selectable as its own molecule.
-
-    This is what makes the train/val split meaningful: frames 5 ps apart are far inside the
-    correlation time, so a random frame split would leave near-duplicates on both sides.
-    """
+    """A held-out segment loads as its own molecule, so the train/val split is not a random frame split."""
     h5py = pytest.importorskip("h5py")
     pytest.importorskip("mlcg")
     from mlcg.datasets.h5_dataset import MetaSet

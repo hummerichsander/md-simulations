@@ -60,10 +60,7 @@ class _StubEngine(Engine):
 
 
 def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
-    """The OpenMM branch yields a calculator matching a plain OpenMM context.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """The OpenMM branch yields a calculator matching a plain OpenMM context."""
     import mdtraj as md
     import torch
 
@@ -96,11 +93,7 @@ def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_build_calculator_accepts_str_and_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
-    """``build_calculator`` loads a config given as ``str`` or ``Path``, as it takes an object.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :param write_yaml: Fixture writing a config dict to a YAML file."""
+    """``build_calculator`` loads a config given as ``str`` or ``Path``, as it takes an object."""
     seen = []
 
     def stub(config, data_root, logger):
@@ -119,10 +112,7 @@ def test_build_calculator_accepts_str_and_path(monkeypatch, tmp_path: Path, writ
 
 
 def test_build_calculator_unsupported_engine(monkeypatch, tmp_path: Path) -> None:
-    """A non-OpenMM engine raises a clear ``NotImplementedError``.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """A non-OpenMM engine raises a clear ``NotImplementedError``."""
     monkeypatch.setattr(
         engines,
         "build_engine",
@@ -136,10 +126,7 @@ def test_build_calculator_unsupported_engine(monkeypatch, tmp_path: Path) -> Non
 
 
 def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path) -> None:
-    """``build_potential`` equals ``Potential(top, build_calculator(...))``.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """``build_potential`` equals ``Potential(top, build_calculator(...))``."""
     import mdtraj as md
     import torch
 
@@ -169,11 +156,7 @@ def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path)
 
 
 def test_build_potential_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
-    """``build_potential`` given a path loads the YAML and binds the topology.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :param write_yaml: Fixture writing a config dict to a YAML file."""
+    """``build_potential`` given a path loads the YAML and binds the topology."""
     import mdtraj as md
 
     from md_simulations.torch_potentials import Potential
@@ -241,10 +224,7 @@ class _StubTwoForceEngine(OpenMMEngine):
 
 
 def test_build_potential_terms_sum_to_the_total(monkeypatch, tmp_path: Path) -> None:
-    """Per-force potentials are named after their forces and sum to the total.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """Per-force potentials are named after their forces and sum to the total."""
     import mdtraj as md
     import torch
 
@@ -274,13 +254,7 @@ def test_build_potential_terms_sum_to_the_total(monkeypatch, tmp_path: Path) -> 
 
 
 def test_build_potential_terms_are_not_stale_between_calls(monkeypatch, tmp_path: Path) -> None:
-    """Each term keeps its own calculator, so evaluating one does not poison the next.
-
-    ASE only recomputes when the geometry changes, so a shared calculator whose
-    ``groups`` were mutated would return the previous term here.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """Each term keeps its own calculator, so evaluating one does not poison the next."""
     import mdtraj as md
     import torch
 
@@ -304,11 +278,7 @@ def test_build_potential_terms_are_not_stale_between_calls(monkeypatch, tmp_path
 
 
 def test_build_potential_terms_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
-    """``build_potential_terms`` given a path loads the YAML and binds the topology.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :param write_yaml: Fixture writing a config dict to a YAML file."""
+    """``build_potential_terms`` given a path loads the YAML and binds the topology."""
     import mdtraj as md
 
     from md_simulations.torch_potentials import Potential
@@ -332,10 +302,7 @@ def test_build_potential_terms_accepts_a_path(monkeypatch, tmp_path: Path, write
 
 
 def test_build_potential_terms_unsupported_engine(monkeypatch, tmp_path: Path) -> None:
-    """A non-OpenMM engine raises the same ``NotImplementedError`` as the total does.
-
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root)."""
+    """A non-OpenMM engine raises the same ``NotImplementedError`` as the total does."""
     import mdtraj as md
 
     monkeypatch.setattr(

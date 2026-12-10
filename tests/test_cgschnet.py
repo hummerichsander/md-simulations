@@ -11,9 +11,7 @@ from md_simulations.prep.cgschnet_map import build_cg_structure, load_mapping
 
 
 def _config() -> CGSchNetConfig:
-    """Build a CGSchNet config for tests (no external files required).
-
-    :return: A minimal CGSchNetConfig."""
+    """Build a CGSchNet config for tests (no external files required)."""
     return CGSchNetConfig(
         system="cln",
         output_subdir="cln/CGSchNet",
@@ -46,10 +44,7 @@ def test_cgschnet_config() -> None:
 
 
 def test_cg_slicing_map(tmp_path: Path, cg_mapping_file: Path) -> None:
-    """The slicing mapper keeps one Cα bead per residue with its embedding.
-
-    :param tmp_path: Pytest temporary directory.
-    :param cg_mapping_file: Fixture writing a small mapping JSON."""
+    """The slicing mapper keeps one Cα bead per residue with its embedding."""
     pdb = tmp_path / "tiny.pdb"
     pdb.write_text(_TINY_PDB)
 
@@ -81,9 +76,7 @@ class _FakeAtomicData:
     ],
 )
 def test_extract_atom_types(obj) -> None:
-    """atom types are recovered from the shapes a released config may take.
-
-    :param obj: A configuration-like object (parametrised)."""
+    """atom types are recovered from the shapes a released config may take."""
     out = extract_atom_types(obj)
     assert out.tolist() == [1, 2, 3]
     assert out.dtype == np.int64
@@ -108,10 +101,7 @@ def test_residue_type_table() -> None:
 
 
 def test_cgschnet_dispatch() -> None:
-    """Selecting the cgschnet engine dispatches to CGSchNetEngine.
-
-    torch/mlcg are imported lazily inside ``run()``, so dispatch itself needs
-    neither — only the config and engine base class."""
+    """Selecting the cgschnet engine dispatches to CGSchNetEngine without importing torch or mlcg."""
     from md_simulations.engines.cgschnet import CGSchNetEngine
 
     engine = build_engine(_config(), Path("/data"), logging.getLogger("test"))

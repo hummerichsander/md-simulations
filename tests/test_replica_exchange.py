@@ -32,9 +32,7 @@ HEADER = '#"Step","Potential Energy (kJ/mole)"'
 
 
 def _argon_pair() -> BuiltSystem:
-    """Build a 2-particle harmonic system without data files.
-
-    :return: Topology, system and positions."""
+    """Build a 2-particle harmonic system without data files."""
     topology = app.Topology()
     residue = topology.addResidue("AR2", topology.addChain())
     argon = app.Element.getBySymbol("Ar")
@@ -55,17 +53,12 @@ class ArgonEngine(OpenMMEngine):
     """OpenMM engine on the argon pair."""
 
     def build_system(self) -> BuiltSystem:
-        """Build the argon pair.
-
-        :return: The built system."""
+        """Build the argon pair."""
         return _argon_pair()
 
 
 def _config(**rex) -> AmberConfig:
-    """Build a tiny T-REMD config: 40 steps, a frame every 4, an exchange every 8.
-
-    :param rex: Fields of the replica-exchange block to override.
-    :return: The config."""
+    """Build a tiny T-REMD config: 40 steps, a frame every 4, an exchange every 8."""
     block = dict(temperatures=TEMPERATURES, exchange_interval=8, seed=1, checkpoint_interval=16)
     return AmberConfig(
         system="argon",
@@ -82,26 +75,17 @@ def _config(**rex) -> AmberConfig:
 def _engine(tmp_path: Path, config: AmberConfig | None = None, resume: bool = False):
     """Make the argon engine for a config.
 
-    :param tmp_path: Pytest temporary directory.
-    :param config: The config; a default T-REMD config if omitted.
-    :param resume: Whether to resume from a checkpoint.
-    :return: The engine."""
+    :param config: The config; a default T-REMD config if omitted."""
     return ArgonEngine(config or _config(), tmp_path, logging.getLogger("test"), resume)
 
 
 def _rows(path: Path) -> list[str]:
-    """Read the lines of a text file.
-
-    :param path: The file.
-    :return: Its lines."""
+    """Read the lines of a text file."""
     return path.read_text().splitlines()
 
 
 def _dcd_frames(path: Path) -> int:
-    """Read the frame count of a DCD and check that its size agrees with it.
-
-    :param path: The DCD file of the argon pair.
-    :return: The number of frames."""
+    """Read the frame count of a DCD and check that its size agrees with it."""
     data = path.read_bytes()
     (frames,) = struct.unpack_from("<i", data, 8)
     assert len(data) == 276 + frames * 3 * (8 + 4 * 2)
@@ -109,10 +93,7 @@ def _dcd_frames(path: Path) -> int:
 
 
 def _outputs(root: Path) -> dict[str, list]:
-    """Collect the step columns and row counts of the outputs of a T-REMD run.
-
-    :param root: The output directory.
-    :return: Step columns of the energies and exchanges files, and the frame counts."""
+    """Collect the step columns and row counts of the outputs of a T-REMD run."""
     steps = lambda path: [int(row.split(",")[0]) for row in _rows(path)[1:]]  # noqa: E731
     return {
         "energies": steps(root / "energies.csv"),
@@ -228,10 +209,7 @@ def test_velocity_rescale_scales_kinetic_energy() -> None:
 def test_exchange_moves_temperatures_not_coordinates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An accepted swap sets the integrators' temperatures, rescales velocities, keeps positions.
-
-    :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """An accepted swap sets the integrators' temperatures, rescales velocities, keeps positions."""
     built = _argon_pair()
     driver = ReplicaExchange(
         topology=built.topology,
@@ -267,11 +245,7 @@ def test_exchange_moves_temperatures_not_coordinates(
 
 @pytest.mark.parametrize("other_output", ["energies", "full", "none"])
 def test_remd_smoke(tmp_path: Path, beamtime_logdir: Path, other_output: str) -> None:
-    """A T-REMD run writes the plain-MD files at the target and the per-temperature extras.
-
-    :param tmp_path: Pytest temporary directory.
-    :param beamtime_logdir: The temporary log dir.
-    :param other_output: What the non-target temperatures write (parametrised)."""
+    """A T-REMD run writes the plain-MD files at the target and the per-temperature extras."""
     config = _config(other_output=other_output, other_output_freq=8)
     root = _engine(tmp_path, config).run()
 
@@ -340,9 +314,7 @@ def test_remd_smoke(tmp_path: Path, beamtime_logdir: Path, other_output: str) ->
 
 
 def test_target_files_match_plain_md(tmp_path: Path) -> None:
-    """The target temperature's files have the layout and formats of a plain-MD run.
-
-    :param tmp_path: Pytest temporary directory."""
+    """The target temperature's files have the layout and formats of a plain-MD run."""
     remd_root = _engine(tmp_path / "remd").run()
     plain_config = _config().model_copy(update={"replica_exchange": None})
     plain_root = _engine(tmp_path / "plain", plain_config).run()
@@ -362,9 +334,7 @@ def test_target_files_match_plain_md(tmp_path: Path) -> None:
 
 
 def test_checkpoint_needs_resume_flag(tmp_path: Path) -> None:
-    """A checkpoint is never overwritten, and resuming needs one.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A checkpoint is never overwritten, and resuming needs one."""
     with pytest.raises(FileNotFoundError):
         _engine(tmp_path, resume=True).run()
     _engine(tmp_path).run()
@@ -375,11 +345,7 @@ def test_checkpoint_needs_resume_flag(tmp_path: Path) -> None:
 def test_resume_matches_a_straight_run(
     tmp_path: Path, beamtime_logdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run killed after its checkpoint and resumed has the outputs of one that was not.
-
-    :param tmp_path: Pytest temporary directory.
-    :param beamtime_logdir: The temporary log dir.
-    :param monkeypatch: Pytest monkeypatch fixture."""
+    """A run killed after its checkpoint and resumed has the outputs of one that was not."""
     config = _config(other_output="energies", other_output_freq=8)
     straight = _engine(tmp_path / "straight", config).run()
     straight_logs = {
@@ -418,9 +384,7 @@ def test_resume_matches_a_straight_run(
 
 
 def test_resume_cuts_the_files_back(tmp_path: Path) -> None:
-    """Text outputs and the DCD are cut back to the checkpointed step before appending.
-
-    :param tmp_path: Pytest temporary directory."""
+    """Text outputs and the DCD are cut back to the checkpointed step before appending."""
     root = _engine(tmp_path, _config(checkpoint_interval=24)).run()
     state = remd.read_checkpoint(root)
     assert state is not None and state["step"] == 24
@@ -435,10 +399,7 @@ def test_resume_cuts_the_files_back(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("name", [FORCES_FILE, "energies.csv", "exchanges.csv"])
 def test_resume_rejects_files_behind_the_checkpoint(tmp_path: Path, name: str) -> None:
-    """Files that lost rows the checkpoint counts on (a node crash) stop the resume.
-
-    :param tmp_path: Pytest temporary directory.
-    :param name: The file that is behind (parametrised)."""
+    """Files that lost rows the checkpoint counts on (a node crash) stop the resume."""
     config = _config(checkpoint_interval=24)
     root = _engine(tmp_path, config).run()
     path = root / name
@@ -453,9 +414,7 @@ def test_resume_rejects_files_behind_the_checkpoint(tmp_path: Path, name: str) -
 
 
 def test_resume_rejects_a_changed_output_grid(tmp_path: Path) -> None:
-    """Changing an interval between run and resume would cut the files in the wrong place.
-
-    :param tmp_path: Pytest temporary directory."""
+    """Changing an interval between run and resume would cut the files in the wrong place."""
     config = _config(checkpoint_interval=24)
     _engine(tmp_path, config).run()
     changed = config.model_copy(update={"output_freq": 8})
@@ -464,9 +423,7 @@ def test_resume_rejects_a_changed_output_grid(tmp_path: Path) -> None:
 
 
 def test_resume_may_extend_num_steps(tmp_path: Path) -> None:
-    """A resume with a larger num_steps continues past the original end.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A resume with a larger num_steps continues past the original end."""
     config = _config(checkpoint_interval=40)
     root = _engine(tmp_path, config).run()
     longer = config.model_copy(update={"num_steps": 80})
@@ -476,9 +433,7 @@ def test_resume_may_extend_num_steps(tmp_path: Path) -> None:
 
 
 def test_resume_rejects_another_ladder(tmp_path: Path) -> None:
-    """A checkpoint of one ladder cannot be resumed with another.
-
-    :param tmp_path: Pytest temporary directory."""
+    """A checkpoint of one ladder cannot be resumed with another."""
     _engine(tmp_path).run()
     other = _config(temperatures=[300.0, 400.0, 600.0])
     with pytest.raises(ValueError, match="ladder"):
@@ -486,9 +441,7 @@ def test_resume_rejects_another_ladder(tmp_path: Path) -> None:
 
 
 def test_barostat_is_rejected(tmp_path: Path) -> None:
-    """An NPT system cannot be replica-exchanged with the potential-energy criterion.
-
-    :param tmp_path: Pytest temporary directory."""
+    """An NPT system cannot be replica-exchanged with the potential-energy criterion."""
     built = _argon_pair()
     built.system.addForce(openmm.MonteCarloBarostat(1.0 * unit.bar, 300 * unit.kelvin))
     with pytest.raises(NotImplementedError, match="barostat"):
@@ -510,9 +463,7 @@ class HarmonicEngine(OpenMMEngine):
     n_particles = 50
 
     def build_system(self) -> BuiltSystem:
-        """Build the wells.
-
-        :return: The built system."""
+        """Build the wells."""
         topology = app.Topology()
         residue = topology.addResidue("AR", topology.addChain())
         system = openmm.System()
@@ -528,13 +479,7 @@ class HarmonicEngine(OpenMMEngine):
 def test_samples_follow_the_canonical_ensemble_at_every_temperature(
     tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
-    """Mean energy and swap acceptance match the exact harmonic values, end to end.
-
-    A frame taken from the wrong replica, or a swap that does not change the temperature, shifts
-    the mean energies; a wrong criterion shifts the acceptance.
-
-    :param tmp_path: Pytest temporary directory.
-    :param request: Pytest request, for the cleanup."""
+    """Mean energy and swap acceptance match the exact harmonic values, end to end."""
     # one CPU thread is much faster than many for 50 particles.
     cpu = openmm.Platform.getPlatformByName("CPU")
     threads = cpu.getPropertyDefaultValue("Threads")
@@ -577,8 +522,7 @@ def test_samples_follow_the_canonical_ensemble_at_every_temperature(
 def _amber(**rex) -> AmberConfig:
     """Build an AMBER config with a replica-exchange block, left to pydantic to validate.
 
-    :param rex: Fields of the block, or ``num_steps``/``output_freq``/``temperature`` overrides.
-    :return: The config."""
+    :param rex: Fields of the block, or ``num_steps``/``output_freq``/``temperature`` overrides."""
     top = {k: rex.pop(k) for k in ("num_steps", "output_freq", "temperature") if k in rex}
     block = dict(exchange_interval=500) | rex
     return AmberConfig(
@@ -626,9 +570,7 @@ def test_both_ladder_forms() -> None:
     ],
 )
 def test_invalid_replica_exchange_configs(fields: dict) -> None:
-    """Every validation rule rejects its violation.
-
-    :param fields: A violating replica-exchange block (parametrised)."""
+    """Every validation rule rejects its violation."""
     with pytest.raises(ValidationError):
         _amber(**fields)
 
@@ -648,9 +590,7 @@ def test_valid_intervals_are_accepted() -> None:
 
 @pytest.mark.parametrize("engine", ["cgschnet", "gromacs_native"])
 def test_non_openmm_engines_reject_replica_exchange(engine: str) -> None:
-    """Engines that do not run through the OpenMM path say so.
-
-    :param engine: Engine name (parametrised)."""
+    """Engines that do not run through the OpenMM path say so."""
     payload = SAMPLE_CONFIGS[engine] | {
         "replica_exchange": {"temperatures": [300, 400], "exchange_interval": 500}
     }
@@ -660,9 +600,7 @@ def test_non_openmm_engines_reject_replica_exchange(engine: str) -> None:
 
 @pytest.mark.parametrize("engine", ["amber", "pure_liquid", "martini", "gromacs_input", "awsem"])
 def test_openmm_engines_accept_replica_exchange(engine: str) -> None:
-    """Every engine that runs through ``OpenMMEngine.run`` accepts the block.
-
-    :param engine: Engine name (parametrised)."""
+    """Every engine that runs through ``OpenMMEngine.run`` accepts the block."""
     payload = SAMPLE_CONFIGS[engine] | {
         "temperature": 300,
         "num_steps": 1000,
