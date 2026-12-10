@@ -1,9 +1,4 @@
-"""System construction, per-frame integration and shard arithmetic for ``equilibrate_h_bonds``.
-
-The building blocks ``sampling/equilibrate_h_bonds.py`` drives: the unconstrained system with its
-heavy atoms frozen, the per-frame integrate-and-measure loop, the per-element-pair bond statistics,
-and the frame-range arithmetic that lets slurm array tasks split a trajectory.
-"""
+"""System construction, per-frame integration and shard arithmetic for ``equilibrate_h_bonds``."""
 
 import logging
 from pathlib import Path
@@ -30,11 +25,8 @@ def build_frozen_system(
     """Build the unconstrained system with every atom outside *mobile* frozen.
 
     :param config: An unconstrained configuration (``constraints: none``).
-    :param data_root: Root the configuration's paths resolve against.
-    :param mobile: Indices of the atoms left free.
-    :param logger: Logger handed to the engine.
-    :return: The build, its frozen atoms at zero mass. Its ``positions`` are the config's input
-        structure, not the trajectory's -- useful as a reference frame, not as a starting point.
+    :return: The build, its frozen atoms at zero mass; its ``positions`` are the config's input
+        structure, not the trajectory's.
     :raises NotImplementedError: If the config names a non-OpenMM engine."""
     engine = build_engine(config, data_root, logger)
     if not isinstance(engine, OpenMMEngine):
@@ -72,33 +64,20 @@ def equilibrate_frames(
 ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Equilibrate the mobile atoms of each frame independently, at fixed frozen atoms.
 
-    One :class:`openmm.app.Simulation` is built and reused across frames -- the context is the
-    expensive object, and nothing about the system changes between frames. Both the integrator and
-    the per-frame velocity draw are seeded, so a given ``seed`` reproduces the output exactly; the
-    velocity seed is offset per frame so that two frames do not share a draw.
+    One simulation is built and reused across frames. The integrator and the per-frame velocity
+    draw are seeded, so a given ``seed`` reproduces the output exactly.
 
     :param positions: Input coordinates, ``(F, N, 3)`` in nanometre.
-    :param system: The OpenMM system to integrate in; must carry no constraints, and must already
-        have its frozen atoms at zero mass.
-    :param topology: The matching topology.
-    :param mobile: Indices of the atoms left free, i.e. the ones that may change.
-    :param temperature: Temperature in Kelvin, for both the bath and the initial velocities.
-    :param timestep: Integration timestep in picoseconds.
-    :param equilibration_time: Time to integrate each frame for, in picoseconds.
-    :param friction: Langevin friction coefficient in ps^-1; needed only when *simulation* is
-        ``None`` and one has to be built here.
+    :param system: The OpenMM system; must carry no constraints and have its frozen atoms at zero mass.
+    :param friction: Langevin friction coefficient in ps^-1; used only when *simulation* is ``None``.
     :param platform: OpenMM platform name, or ``None`` for the default.
-    :param seed: Seed for the integrator and, unless *frame_seeds* is given, the velocity draws.
-    :param frame_seeds: One velocity seed per frame, overriding the default ``seed + 1 + i``. A
-        sharded run passes the *absolute* frame index here, so that two shards -- which both start
-        counting at zero -- cannot draw the same velocities for different frames.
-    :param return_energies: Also return the potential energy of every frame before and after,
-        which costs one extra energy evaluation per frame and nothing else.
+    :param frame_seeds: One velocity seed per frame, overriding ``seed + 1 + i``. A sharded run
+        passes the *absolute* frame index, so two shards cannot draw the same velocities.
+    :param return_energies: Also return the potential energy of every frame before and after.
     :param simulation: A simulation to reuse across calls; built here when ``None``.
-    :param logger: Logger for progress messages.
     :return: The equilibrated coordinates, ``(F, N, 3)`` in nanometre -- and, with
         *return_energies*, the ``(F, 2)`` potential energies in kJ/mol, input then output. Frozen
-        atoms are copied from the input rather than read back, so they are bit-identical to it."""
+        atoms are copied from the input, so they are bit-identical to it."""
     if system.getNumConstraints() != 0:
         raise ValueError(
             f"the system carries {system.getNumConstraints()} constraints; equilibrating under "
@@ -164,16 +143,7 @@ def build_simulation(
     platform: str | None = None,
     seed: int = 42,
 ) -> app.Simulation:
-    """Build the reusable simulation the frames are equilibrated in.
-
-    :param system: The OpenMM system, frozen atoms already at zero mass.
-    :param topology: The matching topology.
-    :param temperature: Temperature in Kelvin.
-    :param friction: Langevin friction coefficient in ps^-1.
-    :param timestep: Integration timestep in picoseconds.
-    :param platform: OpenMM platform name, or ``None`` for the default.
-    :param seed: Seed for the integrator.
-    :return: The simulation."""
+    """Build the reusable simulation the frames are equilibrated in; *friction* is in ps^-1."""
     integrator = create_integrator(temperature, friction, timestep, kind="langevin_middle")
     integrator.setRandomNumberSeed(seed)
     if platform is not None:
@@ -188,12 +158,9 @@ def bond_groups(
 ) -> dict[str, np.ndarray]:
     """Group the constrained bonds by element pair, e.g. ``N-H``, ``C-H``, ``O-H``.
 
-    The mean over all 61 of chignolin's X-H bonds hides the part that matters: a C-H stretch sees
-    almost nothing but its own bond, while an O-H or N-H also sees the hydrogen bond it donates,
-    and those are the bonds whose width the independent-harmonic draw gets wrong. Reporting them
-    apart makes that visible while the job runs.
+    Reported apart because a C-H stretch sees only its own bond, while an O-H or N-H also sees the
+    hydrogen bond it donates, and those are the widths the independent-harmonic draw gets wrong.
 
-    :param topology: The built topology, whose atom order the indices refer to.
     :param movers: Index of the free end, per bond.
     :param anchors: Index of the atom it is measured from, per bond.
     :return: Bond indices per ``<anchor element>-<mover element>`` label, label-sorted."""
@@ -212,14 +179,11 @@ def diagnostics(
     sigma: np.ndarray | None = None,
     groups: dict[str, np.ndarray] | None = None,
 ) -> dict[str, float]:
-    """Turn the accumulated moments into the metrics a run logs.
+    """Turn the accumulated moments into the metrics a run logs, widths in pm and energies in kJ/mol.
 
     :param moments: Running sums of ``d - r0`` and its square, input then output, per bond.
-    :param n: Number of frames they were accumulated over.
     :param energies: Running sums of the potential energy, input then output, in kJ/mol.
-    :param sigma: Analytic width ``sqrt(kT / k)`` per bond, for the ratios.
-    :param groups: Bond indices per element-pair label, for the per-type breakdown.
-    :return: The metrics, widths in pm and energies in kJ/mol."""
+    :param sigma: Analytic width ``sqrt(kT / k)`` per bond, for the ratios."""
     mean = moments / n
     width_in = np.sqrt(np.maximum(mean[1] - mean[0] ** 2, 0.0))
     width_out = np.sqrt(np.maximum(mean[3] - mean[2] ** 2, 0.0))
@@ -254,20 +218,10 @@ def shard_bounds(
 ) -> tuple[int, int]:
     """Split a frame selection into contiguous blocks and return this shard's bounds.
 
-    Contiguous, not strided: the shards of this tool are concatenated back into one trajectory,
-    and only contiguous blocks concatenate in shard order into the *input's* frame order. That
-    order is what every per-frame array derived from the same trajectory -- energies, scores,
-    held-out frame indices -- is indexed by, so a strided split would silently permute the dataset
-    against all of them. (The lab repo's ``slurm/resample-h-bonds.sh`` has a sibling for
-    *relaxation* that sharded by stride, which was safe only because its output was never
-    re-indexed against the input.)
-
+    Contiguous, not strided: shards are concatenated back into one trajectory, and only contiguous
+    blocks keep the input's frame order that every per-frame array derived from it is indexed by.
     The blocks differ by at most one frame, and the last one absorbs the remainder.
 
-    :param n_frames: Number of frames in the trajectory.
-    :param shard: Zero-based index of this shard.
-    :param n_shards: Total number of shards.
-    :param start: First frame of the overall selection.
     :param stop: Stop before this frame, or ``None`` for the end of the trajectory.
     :return: This shard's ``(start, stop)`` as absolute frame indices.
     :raises ValueError: If the shard index is out of range or the selection is empty."""
@@ -282,11 +236,7 @@ def shard_bounds(
 
 
 def count_trajectory_frames(trajectory: str, topology: str) -> int:
-    """Count a trajectory's frames without holding it in memory.
-
-    :param trajectory: Trajectory path.
-    :param topology: Topology path, needed by the formats that carry no atom count.
-    :return: The number of frames."""
+    """Count a trajectory's frames without holding it in memory."""
     import mdtraj as md
 
     try:

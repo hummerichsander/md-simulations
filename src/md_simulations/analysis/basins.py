@@ -1,30 +1,10 @@
 #!/usr/bin/env python3
 """Two-state basin populations, kinetics and convergence from a collective variable.
 
-Answers the question a free-energy surface cannot: does a trajectory *reversibly*
-sample both basins, and are the populations converged? Consumes the ``.npz`` written
-by :mod:`~md_simulations.analysis.cvs` rather than a trajectory, so re-running the
-kinetics costs nothing and the CV definition is fixed upstream where it belongs.
-
-Two design choices are worth knowing about.
-
-**Core sets, not a Markov state model.** For a two-state system with separated cores,
-a hysteretic assignment plus a direct dwell-time count *is* the mean-first-passage
-estimator, and it needs no discretisation, no implied-timescale plateau and no
-Chapman-Kolmogorov test. On 300 ns of trp-cage the MSM implied timescales do not
-converge at all, so an MSM here yields precise-looking numbers with no validity; it is
-kept as a diagnostic that documents the non-convergence. The usual objection to core
-sets — arbitrary cutoffs — is answered by :func:`cutoff_scan`.
-
-**Events, not crossings.** A single unfolding excursion recrosses any boundary many
-times: on trp-cage at 330 K a plain threshold gives 470 crossings for 17 excursions, a
-28-fold overcount. Hysteresis removes most of that and :func:`merge_events` removes the
-rest by requiring a new state to be held before it counts.
-
-Segments are never spliced. Each entry of ``segment_lengths`` in the ``.npz`` is treated
-as an independent trajectory, so no transition, dwell time or lagged pair straddles two
-replicas.
-"""
+Consumes the ``.npz`` written by :mod:`~md_simulations.analysis.cvs`. Core sets with a direct
+dwell-time count replace a Markov state model, whose implied timescales do not converge on
+300 ns of trp-cage; events are merged because one excursion recrosses a boundary many times
+(470 crossings for 17 excursions at 330 K). Segments are never spliced."""
 
 import argparse
 import json
@@ -46,13 +26,10 @@ UNFOLDED, FOLDED, UNASSIGNED = 0, 1, -1
 def state_series(cv: np.ndarray, q_unfolded: float, q_folded: float) -> np.ndarray:
     """Assign frames to basins with a hysteretic core-set rule.
 
-    A frame at or above ``q_folded`` is folded, at or below ``q_unfolded`` is unfolded,
-    and anything between inherits the last core visited. Frames before the first core
-    visit cannot be assigned and are marked ``-1``; every consumer here drops them.
+    Frames before the first core visit cannot be assigned and are marked ``-1``; every consumer
+    drops them.
 
     :param cv: Collective variable, shape ``(n_frames,)``, larger meaning more folded.
-    :param q_unfolded: Upper edge of the unfolded core.
-    :param q_folded: Lower edge of the folded core.
     :return: Array of ``0`` (unfolded), ``1`` (folded) or ``-1`` (unassigned).
     :raises ValueError: If the cores overlap."""
     if q_unfolded >= q_folded:
@@ -78,19 +55,10 @@ def state_series(cv: np.ndarray, q_unfolded: float, q_folded: float) -> np.ndarr
 def merge_events(states: np.ndarray, min_dwell_frames: int) -> np.ndarray:
     """Collapse basin visits shorter than ``min_dwell_frames`` into their neighbours.
 
-    Without this, one physical excursion that jitters across a core boundary counts as
-    many transitions. A visit only becomes an event once the trajectory commits to it
-    for ``min_dwell_frames``.
+    Absorption always takes the *shortest* remaining short visit; sweeping forward instead would
+    erase a long excursion that is finely fragmented.
 
-    Absorption is iterative and always takes the *shortest* remaining short visit,
-    flipping it to its neighbours' state so the runs on either side join up. Sweeping
-    forward and absorbing into the preceding state instead would destroy a long
-    excursion that happens to be finely fragmented — every fragment is short, so the
-    whole excursion would vanish rather than becoming one event.
-
-    :param states: Output of :func:`state_series`.
-    :param min_dwell_frames: Minimum frames a state must be held to count.
-    :return: A new array with short visits merged away."""
+    :param min_dwell_frames: Minimum frames a state must be held to count."""
     out = np.asarray(states).copy()
     if min_dwell_frames <= 1:
         return out
@@ -124,10 +92,7 @@ def merge_events(states: np.ndarray, min_dwell_frames: int) -> np.ndarray:
 
 
 def count_transitions(states: np.ndarray) -> tuple[int, int]:
-    """Count basin changes in an assigned series.
-
-    :param states: Output of :func:`state_series` (optionally merged).
-    :return: ``(n_unfolded_to_folded, n_folded_to_unfolded)``."""
+    """Count basin changes in an assigned series as ``(n_unfolded_to_folded, n_folded_to_unfolded)``."""
     seq = np.asarray(states)
     seq = seq[seq >= 0]
     if len(seq) < 2:
@@ -143,11 +108,9 @@ def count_transitions(states: np.ndarray) -> tuple[int, int]:
 def dwell_times(states: np.ndarray, dt_ps: float) -> tuple[np.ndarray, np.ndarray]:
     """Complete dwell times per basin, in ns.
 
-    The first and last visits are censored — they were already running when the segment
-    began, or still running when it ended — so only interior visits are returned. That
-    keeps the mean an unbiased first-passage estimate at the cost of two visits.
+    The first and last visits are censored and dropped, keeping the mean an unbiased
+    first-passage estimate.
 
-    :param states: Output of :func:`state_series` (optionally merged).
     :param dt_ps: Time between consecutive frames in ps.
     :return: ``(folded_dwells, unfolded_dwells)`` in ns."""
     seq = np.asarray(states)
@@ -164,10 +127,7 @@ def dwell_times(states: np.ndarray, dt_ps: float) -> tuple[np.ndarray, np.ndarra
 
 
 def basin_populations(states: np.ndarray) -> tuple[float, float]:
-    """Fraction of assigned frames in each basin.
-
-    :param states: Output of :func:`state_series` (optionally merged).
-    :return: ``(p_folded, p_unfolded)``; both NaN if nothing is assigned."""
+    """Fraction of assigned frames in each basin, as ``(p_folded, p_unfolded)``; both NaN if none."""
     seq = np.asarray(states)
     seq = seq[seq >= 0]
     if len(seq) == 0:
@@ -185,18 +145,15 @@ def locate_basins(
 ) -> tuple[float, float, float]:
     """Locate the two basin minima and the barrier between them on the 1-D FES.
 
-    Uses ``f_max=inf`` deliberately: at low temperature the unfolded well sits far above
-    any plotting ceiling, and a ceilinged surface would hide it entirely.
+    Uses ``f_max=inf`` deliberately: at low temperature the unfolded well sits far above any
+    plotting ceiling.
 
-    :param cv: Collective variable, shape ``(n_frames,)``.
-    :param bins: Histogram bins.
-    :param sigma: Gaussian smoothing width in bins.
     :param x_range: Histogram span; ``None`` uses the data extent.
     :param min_barrier: Minimum barrier height in kT above the shallower minimum for the
         surface to count as two-state.
     :return: ``(cv_unfolded_min, cv_barrier, cv_folded_min)``.
-    :raises ValueError: If the surface is not two-state — which is the correct verdict
-        for a trajectory that never leaves one basin, not an error to be worked around."""
+    :raises ValueError: If the surface is not two-state, which is the correct verdict for a
+        trajectory that never leaves one basin."""
     from scipy.signal import find_peaks
 
     centres, F = free_energy_1d(cv, bins, sigma, np.inf, x_range)
@@ -229,13 +186,6 @@ def core_cutoffs(
 ) -> tuple[float, float]:
     """Core-set edges placed where the FES rises ``depth`` kT above each minimum.
 
-    Deriving the cores from the surface rather than hard-coding them means the same
-    command works across temperatures whose basins sit in different places.
-
-    :param cv: Collective variable, shape ``(n_frames,)``.
-    :param bins: Histogram bins.
-    :param sigma: Gaussian smoothing width in bins.
-    :param x_range: Histogram span; ``None`` uses the data extent.
     :param depth: Height in kT above each minimum at which the core ends.
     :return: ``(q_unfolded, q_folded)`` for :func:`state_series`.
     :raises ValueError: Propagated from :func:`locate_basins` when not two-state."""
@@ -280,23 +230,13 @@ def analyse_run(
 ) -> dict[str, object]:
     """Full basin analysis of one temperature, pooling independent segments.
 
-    Populations pool across segments; transitions and dwell times never do — each
-    segment is counted on its own so no seam becomes a transition.
+    Populations pool across segments; transitions and dwell times never do.
 
-    :param cv_segments: One CV array per independent segment.
-    :param temperature: Temperature in K, for the record and the melting curve.
+    :param temperature: Temperature in K.
     :param dt_ps: Time between consecutive frames in ps.
     :param q_unfolded: Unfolded core edge; derived from the FES when None.
     :param q_folded: Folded core edge; derived from the FES when None.
-    :param min_dwell_ps: Minimum dwell for a visit to count as an event.
-    :param n_blocks: Blocks for the stationarity check.
-    :param n_bootstrap: Moving-block bootstrap resamples.
-    :param bins: Histogram bins for the FES.
-    :param sigma: Gaussian smoothing width in bins.
-    :param x_range: Histogram span; ``None`` uses the data extent.
-    :param do_cutoff_scan: Also scan the cutoff grid (slower).
-    :param seed: RNG seed.
-    :return: A JSON-serialisable result dict."""
+    :param do_cutoff_scan: Also scan the cutoff grid (slower)."""
     pooled = np.concatenate(cv_segments)
     total_ns = len(pooled) * dt_ps / 1000.0
     result: dict[str, object] = {
@@ -434,8 +374,6 @@ def load_cv_segments(
 ) -> tuple[list[np.ndarray], float, dict[str, object]]:
     """Read one CV out of an ``md-sim-cvs`` npz, split into independent segments.
 
-    :param npz_path: Path to a ``<prefix>_cvs.npz``.
-    :param cv_name: Which CV array to read.
     :return: ``(segments, dt_ps, metadata)``.
     :raises KeyError: If the CV is absent from the file."""
     data = np.load(npz_path)

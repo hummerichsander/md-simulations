@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
 """Collective-variable free-energy surfaces of an MD trajectory.
 
-Computes structural collective variables (CVs) frame-by-frame — RMSD to a
-native structure, fraction of native contacts (Best–Hummer ``Q``), radius of
-gyration, end-to-end distance — and renders them as smoothed 2-D free-energy
-surfaces. With more than two CVs every pairwise projection is drawn as its own
-panel in one figure.
-
-Featurisation depends only on ``mdtraj``/``numpy`` (core deps); the free-energy
-histogram additionally needs ``scipy`` and plotting needs ``matplotlib`` (the
-``analysis``/``viz`` extras).
-"""
+CVs (RMSD to native, Best-Hummer ``Q``, radius of gyration, end-to-end distance) are computed
+per frame and drawn as smoothed 2-D free-energy surfaces, one panel per CV pair."""
 
 import argparse
 from collections.abc import Callable
@@ -32,11 +24,8 @@ def rmsd_to_native(
 ) -> np.ndarray:
     """Root-mean-square deviation to a native structure after superposition.
 
-    :param traj: An ``mdtraj.Trajectory``.
-    :param native: Single-frame reference ``mdtraj.Trajectory`` (matching topology).
     :param selection: Atom selection to fit and measure on (default Cα).
-    :param periodic: Unused; accepted for a uniform CV signature.
-    :return: Array of shape ``(n_frames,)`` of RMSD values in nm."""
+    :return: ``(n_frames,)`` RMSD in nm."""
     import mdtraj as md
 
     idx = traj.top.select(selection)
@@ -48,8 +37,6 @@ def rmsd_to_native(
 def contact_pairs(native, *, min_seq_sep: int = 3) -> tuple[np.ndarray, np.ndarray]:
     """Heavy-atom pairs separated by at least ``min_seq_sep`` residues, with their reference distances.
 
-    :param native: Single-frame reference ``mdtraj.Trajectory``.
-    :param min_seq_sep: Minimum residue-index separation for a pair.
     :return: ``(pairs, r0)`` of shapes ``(n_pairs, 2)`` and ``(n_pairs,)``, ``r0`` in nm.
     :raises ValueError: If no pair satisfies the separation requirement."""
     import mdtraj as md
@@ -81,21 +68,14 @@ def fraction_native_contacts(
     lam: float = 1.8,
     periodic: bool = False,
 ) -> np.ndarray:
-    """Best–Hummer fraction of native contacts ``Q``.
+    """Best–Hummer fraction of native contacts ``Q``, with switching ``1 / (1 + exp[beta (r - lam r0)])``.
 
-    Native contacts are heavy-atom pairs whose residues are at least
-    ``min_seq_sep`` apart in sequence and closer than ``native_cutoff`` in the
-    reference. Each contact contributes a smooth switching function
-    ``1 / (1 + exp[beta (r - lam r0)])`` (Best, Hummer & Eaton, PNAS 2013).
+    Native contacts are heavy-atom pairs at least ``min_seq_sep`` residues apart and closer than
+    ``native_cutoff`` in the reference (Best, Hummer & Eaton, PNAS 2013).
 
-    :param traj: An ``mdtraj.Trajectory``.
-    :param native: Single-frame reference ``mdtraj.Trajectory`` (matching topology).
     :param native_cutoff: Contact distance cutoff in the reference, in nm.
-    :param min_seq_sep: Minimum residue-index separation for a contact.
     :param beta: Switching-function sharpness in nm⁻¹.
-    :param lam: Tolerance factor applied to each native distance.
-    :param periodic: Apply the minimum-image convention to distances.
-    :return: Array of shape ``(n_frames,)`` of ``Q`` in ``[0, 1]``.
+    :return: ``(n_frames,)`` values of ``Q`` in ``[0, 1]``.
     :raises ValueError: If the reference has no native contacts."""
     import mdtraj as md
     from scipy.special import expit
@@ -125,21 +105,13 @@ def fraction_nonnative_contacts(
 ) -> np.ndarray:
     """Non-native contacts formed, normalised by the native contact count.
 
-    Counts pairs that are *not* in contact in the reference (``r0 >= native_cutoff``)
-    but come within ``native_cutoff`` in a frame. Dividing by the number of native
-    contacts puts it on the same scale as ``Q``, so a value near 1 means the structure
-    has formed as many wrong contacts as it has right ones. This separates a genuinely
-    expanded unfolded state from a collapsed, misregistered one — two things ``Q`` and
-    the radius of gyration both fail to distinguish on their own.
+    Counts pairs not in contact in the reference (``r0 >= native_cutoff``) that come within
+    ``native_cutoff`` in a frame. On the scale of ``Q``, it separates an expanded unfolded state
+    from a collapsed, misregistered one.
 
-    :param traj: An ``mdtraj.Trajectory``.
-    :param native: Single-frame reference ``mdtraj.Trajectory`` (matching topology).
     :param native_cutoff: Contact distance cutoff in nm, for both definitions.
-    :param min_seq_sep: Minimum residue-index separation for a pair.
-    :param periodic: Apply the minimum-image convention to distances.
     :param chunk: Frames per distance evaluation. Non-native pairs outnumber native ones
         by ~30x, so evaluating a long trajectory in one call would allocate gigabytes.
-    :return: Array of shape ``(n_frames,)``.
     :raises ValueError: If the reference has no native or no non-native pairs."""
     import mdtraj as md
 
@@ -165,24 +137,15 @@ def fraction_nonnative_contacts(
 
 
 def radius_of_gyration(traj, native=None, *, periodic: bool = False) -> np.ndarray:
-    """Mass-weighted radius of gyration.
-
-    :param traj: An ``mdtraj.Trajectory``.
-    :param native: Unused; accepted for a uniform CV signature.
-    :param periodic: Unused; accepted for a uniform CV signature.
-    :return: Array of shape ``(n_frames,)`` in nm."""
+    """Mass-weighted radius of gyration in nm, shape ``(n_frames,)``."""
     import mdtraj as md
 
     return md.compute_rg(traj)
 
 
 def end_to_end_distance(traj, native=None, *, periodic: bool = False) -> np.ndarray:
-    """Distance between the first and last Cα atom.
+    """Distance in nm between the first and last Cα atom, shape ``(n_frames,)``.
 
-    :param traj: An ``mdtraj.Trajectory``.
-    :param native: Unused; accepted for a uniform CV signature.
-    :param periodic: Apply the minimum-image convention to the distance.
-    :return: Array of shape ``(n_frames,)`` in nm.
     :raises ValueError: If fewer than two Cα atoms are present."""
     import mdtraj as md
 
@@ -228,13 +191,9 @@ def compute_cvs(
 ) -> dict[str, np.ndarray]:
     """Compute the requested collective variables for a trajectory.
 
-    :param traj: An ``mdtraj.Trajectory``.
     :param native: Single-frame reference trajectory, or ``None`` if no CV needs it.
-    :param cvs: CV names, each a key of :data:`CVS`.
-    :param periodic: Apply the minimum-image convention to distance-based CVs.
     :param q_native_cutoff: Native-contact cutoff (nm) for ``native_contacts``.
-    :param q_min_seq_sep: Minimum residue separation for ``native_contacts``.
-    :return: Mapping of CV name to an array of shape ``(n_frames,)``.
+    :return: CV name -> ``(n_frames,)`` array.
     :raises KeyError: If a CV name is unknown.
     :raises ValueError: If a native-requiring CV is asked for without a reference."""
     out: dict[str, np.ndarray] = {}
@@ -267,16 +226,10 @@ def plot_cv_free_energy(
 ) -> None:
     """Plot every pairwise 2-D free-energy surface of the given CVs into one PDF.
 
-    A single panel is drawn for two CVs; with more, every ``C(n, 2)`` pair gets
-    its own contour panel arranged in a grid, sharing one colour bar. Free energy
-    is ``-kT ln p`` in units of kT (kT = 1).
+    Free energy is ``-kT ln p`` in units of kT (kT = 1); all panels share one colour bar.
 
-    :param cvs: Mapping of CV name to an array of shape ``(n_frames,)``; labels
-        come from :data:`CVS` when the name is known, else the name itself.
-    :param out_file: Output path (``.pdf`` per the project's figure convention).
+    :param cvs: CV name -> ``(n_frames,)`` array; labels come from :data:`CVS` when known.
     :param f_max: Free-energy ceiling in kT for the colour scale.
-    :param bins: Histogram bins per axis.
-    :param sigma: Gaussian smoothing width in bins.
     :raises ValueError: If fewer than two CVs are supplied."""
     import matplotlib.pyplot as plt
 

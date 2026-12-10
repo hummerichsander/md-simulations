@@ -10,9 +10,8 @@ import numpy as np
 
 
 def _vermouth_mappings_base() -> Path:
-    """Locate vermouth's bundled mappings directory via the installed package.
+    """Locate vermouth's bundled mappings directory.
 
-    :return: Path to ``<vermouth>/data/mappings``.
     :raises ModuleNotFoundError: If vermouth is not installed (``[martini]`` extra)."""
     spec = importlib.util.find_spec("vermouth")
     if spec is None or spec.origin is None:
@@ -24,13 +23,7 @@ def _vermouth_mappings_base() -> Path:
 
 
 def _mapping_dir(to_ff: str) -> Path:
-    """Return the mappings directory for a target force field.
-
-    The top-level directory holds martini22/martini22p files; all others use
-    per-FF subdirectories.
-
-    :param to_ff: Target MARTINI version label.
-    :return: Path to the directory containing that FF's ``.map`` files."""
+    """Return the mappings directory for a target force field (martini22/22p live at the top level)."""
     base = _vermouth_mappings_base()
     if to_ff in ("martini22", "martini22p"):
         return base
@@ -38,10 +31,7 @@ def _mapping_dir(to_ff: str) -> Path:
 
 
 def _parse_pdb_atoms(pdb_path: str) -> list[dict]:
-    """Parse ATOM/HETATM records from a PDB file.
-
-    :param pdb_path: Path to the PDB file.
-    :return: Ordered list of atom dicts with keys atomname, resname, chain, resid."""
+    """Parse ATOM/HETATM records into ordered dicts with keys atomname, resname, chain, resid."""
 
     atoms = []
     with open(pdb_path) as f:
@@ -62,10 +52,9 @@ def _parse_pdb_atoms(pdb_path: str) -> list[dict]:
 def _parse_map_file(path: Path) -> dict[str, tuple[str, bool]]:
     """Parse the [ atoms ] section of a vermouth .map file.
 
-    Atoms prefixed with '!' in the bead column are null-weight: they appear in
-    the topology but do not contribute to the bead's center of mass.
+    A '!' prefix in the bead column marks a null-weight atom: it stays in the topology but does
+    not count towards the bead's centre of mass.
 
-    :param path: Path to the .map file.
     :return: Dict mapping atom_name to (bead_name, is_null_weight)."""
 
     result = {}
@@ -88,14 +77,9 @@ def _parse_map_file(path: Path) -> dict[str, tuple[str, bool]]:
 
 
 def _bead_weights(atom_to_bead: dict[str, tuple[str, bool]]) -> dict[str, dict[str, float]]:
-    """Compute equal per-bead atom weights from an atom-to-bead mapping.
+    """Compute equal per-bead atom weights: 0 for null-weight atoms, 1/k for the ``k`` others.
 
-    Null-weight atoms receive weight 0; the remaining atoms share weight 1/k
-    where k is the number of non-null atoms assigned to that bead.
-
-    :param atom_to_bead: Dict mapping atom_name to (bead_name, is_null_weight).
-    :return: Ordered dict mapping bead_name to {atom_name: weight}, beads in
-        first-encounter order."""
+    :return: Ordered dict mapping bead_name to {atom_name: weight}, in first-encounter order."""
 
     bead_order = list(dict.fromkeys(bead for bead, _ in atom_to_bead.values()))
     counts = collections.Counter(bead for _, (bead, null) in atom_to_bead.items() if not null)
@@ -111,23 +95,13 @@ def build_mapping_matrix(
     to_ff: str = "martini3001",
     extra_mappings: str | None = None,
 ) -> tuple[np.ndarray, list[str], list[str]]:
-    """Build the CG mapping matrix M of shape (N_CG, N_AA).
+    """Build the CG mapping matrix M of shape (N_CG, N_AA); residues without a map file are skipped.
 
-    Applying M to all-atom coordinates (N_AA, 3) yields CG bead positions
-    (N_CG, 3). Residues without a vermouth map file are skipped with a warning.
-
-    :param pdb_path: Path to the all-atom PDB file.
-    :param from_ff: Source force field label as used in the map filenames,
-        e.g. ``"charmm36"`` or ``"amber"``.
-    :param to_ff: Target MARTINI version, e.g. ``"martini3001"`` or
-        ``"martini22"``.
-    :param extra_mappings: Optional path to a directory that mirrors the
-        vermouth mappings layout (i.e. contains subdirs named after the
-        target FF).  Files found here take precedence over vermouth built-ins.
-    :return: A tuple (M, bead_labels, atom_labels) where M has shape
-        (N_CG, N_AA), bead_labels are ordered CG bead identifiers
-        e.g. ``["ALA1:BB", ...]``, and atom_labels are ordered all-atom
-        identifiers e.g. ``["ALA1:N", "ALA1:CA", ...]``."""
+    :param from_ff: Source force field label as used in the map filenames, e.g. ``"charmm36"``.
+    :param to_ff: Target MARTINI version, e.g. ``"martini3001"`` or ``"martini22"``.
+    :param extra_mappings: Directory mirroring the vermouth mappings layout; its files take
+        precedence over the built-ins.
+    :return: ``(M, bead_labels, atom_labels)``, e.g. ``["ALA1:BB", ...]`` and ``["ALA1:N", ...]``."""
 
     mapping_dir = _mapping_dir(to_ff)
     if not mapping_dir.exists():

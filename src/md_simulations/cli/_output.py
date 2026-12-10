@@ -18,7 +18,6 @@ def emit(data: dict, *, json_mode: bool, human: str | None = None) -> None:
 
     :param data: The payload. In JSON mode it follows ``"ok": true``, and an ``"ok"`` key in it
         wins, so a command that reports a failed check can say ``"ok": false``.
-    :param json_mode: Print one JSON object instead of the human text.
     :param human: The human rendering; ``None`` prints ``key: value`` lines, ``""`` prints nothing."""
     if json_mode:
         print(json.dumps({"ok": True, **data}, sort_keys=False))
@@ -39,12 +38,9 @@ def fail(
 ) -> NoReturn:
     """Report a failure and exit.
 
-    :param exc: The error; its class name and message become the envelope's ``error``.
     :param json_mode: Print the envelope on stdout instead of ``prog: message`` on stderr.
     :param code: Process exit code (1 expected failure, 2 usage).
-    :param prog: Command name for the human message.
-    :param error_type: Override for ``error.type`` (default: the exception's class name).
-    :return: Never returns."""
+    :param error_type: Override for ``error.type`` (default: the exception's class name)."""
     message = str(exc)
     if json_mode:
         error = {"type": error_type or type(exc).__name__, "message": message}

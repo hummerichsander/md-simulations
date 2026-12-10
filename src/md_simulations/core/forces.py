@@ -1,12 +1,7 @@
-"""Append-only ``.npy`` storage for per-frame forces.
+"""Append-only ``.npy`` storage for per-frame forces, as float32.
 
-Forces are the bulk of a run's output, so they are stored as float32 rather than the
-text this project wrote until now — the same numbers in 2.1x less space, memory-mappable
-and free of parsing on the way back in.
-
-The frame count in the ``.npy`` header is rewritten after every append, so the file is a
-valid array at all times. A run that dies mid-flush therefore reads back as the frames it
-actually completed, the way a truncated text file used to."""
+The header's frame count is rewritten after every append, so a run that dies mid-flush reads back
+as the frames it completed."""
 
 from pathlib import Path
 
@@ -21,11 +16,7 @@ _COUNT_WIDTH = 20
 
 
 def _header(n_frames: int, n_atoms: int) -> tuple[bytes, int]:
-    """Build a ``.npy`` v1 header whose frame count is padded to a fixed width.
-
-    :param n_frames: Initial frame count.
-    :param n_atoms: Sites per frame.
-    :return: The header bytes and the file offset of the frame-count field."""
+    """Build a ``.npy`` v1 header whose frame count is padded to a fixed width."""
 
     body = f"{_PREFIX}{str(n_frames).ljust(_COUNT_WIDTH)}, {n_atoms}, 3), }}"
     body += " " * (-(len(_MAGIC) + 2 + len(body) + 1) % 64) + "\n"
@@ -35,29 +26,19 @@ def _header(n_frames: int, n_atoms: int) -> tuple[bytes, int]:
 
 
 def count_frames(path: Path) -> int:
-    """Count the frames in a force file without reading them.
-
-    :param path: Path to the force file.
-    :return: The number of frames."""
+    """Count the frames in a force file without reading them."""
 
     return int(np.load(path, mmap_mode="r").shape[0])
 
 
 def read_forces(path: Path) -> np.ndarray:
-    """Memory-map a force file.
-
-    :param path: Path to the force file.
-    :return: Read-only array of shape (frames, n_atoms, 3) in kJ mol⁻¹ nm⁻¹."""
+    """Memory-map a force file as a read-only ``(frames, n_atoms, 3)`` array in kJ mol⁻¹ nm⁻¹."""
 
     return np.load(path, mmap_mode="r")
 
 
 class ForceWriter:
-    """Append float32 frames to a ``.npy`` file, keeping its header valid throughout.
-
-    :param path: Destination file.
-    :param n_atoms: Sites per frame.
-    :param append: Reopen an existing file and append to it instead of truncating."""
+    """Append float32 frames to a ``.npy`` file, keeping its header valid throughout."""
 
     def __init__(self, path: Path, n_atoms: int, *, append: bool = False) -> None:
         self._n_atoms = n_atoms
@@ -92,10 +73,7 @@ class ForceWriter:
         return self._n_frames
 
     def write(self, forces: np.ndarray) -> None:
-        """Append one frame or a block of frames.
-
-        :param forces: Array of shape (n_atoms, 3) or (frames, n_atoms, 3), in
-            kJ mol⁻¹ nm⁻¹."""
+        """Append one ``(n_atoms, 3)`` frame or a ``(frames, n_atoms, 3)`` block, in kJ mol⁻¹ nm⁻¹."""
 
         block = np.ascontiguousarray(forces, dtype="<f4").reshape(-1, self._n_atoms, 3)
         self._out.write(block.tobytes())
@@ -105,7 +83,6 @@ class ForceWriter:
     def truncate(self, n_frames: int) -> None:
         """Cut the file back to its first *n_frames* frames.
 
-        :param n_frames: Frames to keep.
         :raises ValueError: If the file holds fewer frames than that."""
 
         if n_frames > self._n_frames:
@@ -120,9 +97,7 @@ class ForceWriter:
         self._out.flush()
 
     def fileno(self) -> int:
-        """Return the underlying file descriptor, so callers can ``fsync`` it.
-
-        :return: The file descriptor."""
+        """Return the underlying file descriptor, so callers can ``fsync`` it."""
 
         return self._out.fileno()
 

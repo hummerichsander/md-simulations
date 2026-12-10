@@ -1,14 +1,7 @@
 """ASE ``Calculator`` wrapping an OpenMM ``Context`` (the reference backend).
 
-ASE ships no official OpenMM calculator, so we provide one. Its only job is to
-take the geometry ASE hands over, push it into the OpenMM ``Context``, and store
-``energy`` and ``forces`` in ``self.results``.
-
-The critical detail is **units**. OpenMM works in nm / kJ.mol^-1, ASE in
-A / eV. We convert carefully at this one boundary and keep the ASE convention
-(A, eV, eV/A) everywhere downstream. Unit bugs here are silent -- everything
-looks plausible but is off by a constant factor -- so each conversion carries a
-docstring explaining its factor."""
+OpenMM works in nm / kJ.mol^-1, ASE in A / eV. Units are converted at this one boundary and the
+ASE convention (A, eV, eV/A) is kept downstream, because unit bugs here are silent."""
 
 import ase.units as u
 import numpy as np
@@ -17,10 +10,7 @@ from openmm import Context, Platform, System, VerletIntegrator, unit
 
 
 class OpenMMCalculator(Calculator):
-    """ASE calculator that evaluates energy and forces via an OpenMM ``Context``.
-
-    One ``Context`` holds one ``System``; single-point evaluation only needs its
-    (otherwise unused) integrator to have been supplied at construction time."""
+    """ASE calculator that evaluates energy and forces via an OpenMM ``Context``."""
 
     implemented_properties = ["energy", "forces"]
 
@@ -32,12 +22,8 @@ class OpenMMCalculator(Calculator):
     ) -> None:
         """Store the OpenMM context to evaluate.
 
-        :param context: An OpenMM ``Context`` built from the target ``System``.
-        :param groups: OpenMM force groups to include in the energy/force
-            evaluation, as a bitmask or a set of group indices. Defaults to
-            ``-1`` (all groups). Only meaningful if the underlying ``System``
-            assigns its forces to distinct groups via ``Force.setForceGroup``.
-        :param kwargs: Forwarded to :class:`ase.calculators.calculator.Calculator`."""
+        :param groups: OpenMM force groups to include, as a bitmask or a set of group indices;
+            ``-1`` is all groups."""
         super().__init__(**kwargs)
         self.context = context
         self.groups = groups
@@ -54,21 +40,12 @@ class OpenMMCalculator(Calculator):
     ) -> "OpenMMCalculator":
         """Build a calculator from an OpenMM ``System`` (a ``Context`` is created here).
 
-        Saves callers the boilerplate of wiring up a throwaway integrator and a
-        ``Context``. The integrator is never stepped -- single-point evaluation
-        only reads state -- and the positions set here are just a valid initial
-        state; :class:`~md_simulations.torch_potentials.potential.Potential`
-        overwrites them per call.
+        The integrator is never stepped and the positions set here are just a valid initial state;
+        :class:`~md_simulations.torch_potentials.potential.Potential` overwrites them per call.
 
-        :param system: The OpenMM ``System`` to evaluate.
-        :param positions: Initial atomic positions (an OpenMM-acceptable quantity,
-            e.g. nm-valued positions from a topology).
-        :param box_vectors: Optional periodic box vectors to set on the context.
+        :param positions: Initial atomic positions (an OpenMM-acceptable quantity, e.g. in nm).
         :param groups: OpenMM force groups to include (see :meth:`__init__`).
-        :param platform: Optional OpenMM platform name (e.g. ``"CUDA"``, ``"CPU"``,
-            ``"Reference"``); ``None`` lets OpenMM choose.
-        :param kwargs: Forwarded to :class:`ase.calculators.calculator.Calculator`.
-        :return: A ready :class:`OpenMMCalculator` wrapping the new context."""
+        :param platform: OpenMM platform name (``"CUDA"``, ``"CPU"``, ...); ``None`` lets OpenMM choose."""
         integrator = VerletIntegrator(0.001)  # required by Context, never stepped
         if platform is None:
             context = Context(system, integrator)
@@ -87,9 +64,7 @@ class OpenMMCalculator(Calculator):
     ) -> None:
         """Push geometry into OpenMM and store energy and forces in ``self.results``.
 
-        :param atoms: ASE ``Atoms`` to evaluate (uses the attached one if ``None``).
-        :param properties: Requested properties (energy and forces are always set).
-        :param system_changes: ASE list of changes triggering the recompute."""
+        :param atoms: ASE ``Atoms`` to evaluate (uses the attached one if ``None``)."""
         super().calculate(atoms, properties, system_changes)
 
         # ASE positions are in A; tagging with unit.angstrom lets OpenMM convert

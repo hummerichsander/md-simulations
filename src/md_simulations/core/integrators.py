@@ -10,20 +10,12 @@ def create_integrator(
     timestep: float,
     kind: Literal["langevin", "langevin_middle"] = "langevin",
 ) -> openmm.Integrator:
-    """Create a Langevin (NVT) integrator.
+    """Create a Langevin (NVT) integrator; callers that need NPT add a barostat to the system first.
 
-    Used by all engines. No barostat is attached here; callers that need NPT
-    should add a :class:`openmm.MonteCarloBarostat` to the system before
-    creating the :class:`openmm.app.Simulation`.
-
-    :param temperature: Target temperature in Kelvin.
     :param friction: Langevin friction coefficient in ps⁻¹.
-    :param timestep: Integration timestep in picoseconds.
-    :param kind: ``"langevin"`` for :class:`openmm.LangevinIntegrator` (default,
-        matches the historical all-atom/CG setup) or ``"langevin_middle"`` for
-        the more accurate :class:`openmm.LangevinMiddleIntegrator` (used for the
-        GROMACS-input path to mimic GROMACS ``sd``).
-    :return: Configured OpenMM integrator."""
+    :param kind: ``"langevin"`` for :class:`openmm.LangevinIntegrator` (default) or
+        ``"langevin_middle"`` for :class:`openmm.LangevinMiddleIntegrator` (the GROMACS-input path,
+        mimicking GROMACS ``sd``)."""
     T = temperature * unit.kelvin
     gamma = friction / unit.picosecond
     dt = timestep * unit.picoseconds

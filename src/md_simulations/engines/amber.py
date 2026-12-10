@@ -9,10 +9,7 @@ from md_simulations.forcefields import resolve_forcefield_files
 
 
 def resolve_constraints(kind: Literal["hbonds", "allbonds", "none"]) -> object | None:
-    """Translate the config's ``constraints`` value into OpenMM's own constant.
-
-    :param kind: The configured constraint scheme.
-    :return: The matching ``openmm.app`` constant, or ``None`` for no constraints."""
+    """Translate the config's ``constraints`` value into OpenMM's own constant, or ``None``."""
     match kind:
         case "hbonds":
             return app.HBonds
@@ -25,12 +22,8 @@ def resolve_constraints(kind: Literal["hbonds", "allbonds", "none"]) -> object |
 
 
 class AmberEngine(OpenMMEngine):
-    """All-atom AMBER MD.
-
-    In explicit-solvent mode the solute is placed in a periodic water box and
-    long-range electrostatics use PME. In implicit-solvent mode no water is
-    added; a Generalized Born model (supplied via the force-field list, e.g.
-    ``implicit/gbn2.xml``) is used with a non-periodic cutoff."""
+    """All-atom AMBER MD, with PME in explicit solvent or a Generalized Born model (from the
+    force-field list) with a non-periodic cutoff in implicit solvent."""
 
     config: AmberConfig
 

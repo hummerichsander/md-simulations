@@ -1,16 +1,7 @@
 """The workspace descriptor: where configs, data and run state live, and which site this is.
 
-A lab repo states its layout in one ``md-workspace.yaml`` instead of the package learning it by being
-run from a particular checkout. Cluster knowledge (partitions, venv activation, modules) lives in a
-site profile, ``sites/<site>.yaml`` beside the descriptor; the package itself names none of it.
-
-Example ``md-workspace.yaml``::
-
-    config_dir: configs
-    data_root: ${MD_DATA_ROOT:-./data}
-    run_store: beamtime
-    site: gpu04
-"""
+Cluster knowledge (partitions, venv, modules) lives in ``sites/<site>.yaml`` beside
+``md-workspace.yaml``; the package names none of it."""
 
 import os
 import re
@@ -31,9 +22,7 @@ class WorkspaceError(Exception):
 
 
 class WorkspaceNotFound(WorkspaceError):
-    """No ``md-workspace.yaml`` was found.
-
-    :param searched: The directories (or the ``$MD_WORKSPACE`` target) that were looked in."""
+    """No ``md-workspace.yaml`` was found; ``searched`` lists where it was looked for."""
 
     def __init__(self, searched: list[Path]) -> None:
         self.searched = list(searched)
@@ -72,36 +61,26 @@ class Workspace(BaseModel):
     site: str | None = None
 
     def resolve(self, p: str | Path) -> Path:
-        """Resolve a path against the descriptor's directory.
-
-        :param p: An absolute path, a ``~`` path or a path relative to ``root``.
-        :return: The absolute path."""
+        """Resolve an absolute, ``~`` or ``root``-relative path against the descriptor's directory."""
         path = Path(p).expanduser()
         return path if path.is_absolute() else self.root / path
 
     def resolved_data_root(self) -> Path | None:
-        """The data root as an absolute path.
-
-        :return: The resolved ``data_root``, or ``None`` if the descriptor sets none."""
+        """The data root as an absolute path, or ``None`` if the descriptor sets none."""
         return None if not self.data_root else self.resolve(self.data_root)
 
     def resolved_config_dir(self) -> Path:
-        """The config directory as an absolute path.
-
-        :return: The resolved ``config_dir``."""
+        """The config directory as an absolute path."""
         return self.resolve(self.config_dir)
 
     def resolved_run_store(self) -> Path:
-        """The run store (beamtime log dir) as an absolute path.
-
-        :return: The resolved ``run_store``."""
+        """The run store (beamtime log dir) as an absolute path."""
         return self.resolve(self.run_store)
 
     def load_site(self) -> Site:
         """Read the site profile ``<root>/sites/<site>.yaml``.
 
-        :return: The validated site profile.
-        :raises WorkspaceError: If no site is set, the profile file is missing or it is invalid."""
+        :raises WorkspaceError: If no site is set, or the profile is missing or invalid."""
         if not self.site:
             raise WorkspaceError(f"No site set in {self.root / WORKSPACE_FILE}.")
         if Path(self.site).name != self.site or self.site.startswith("."):
@@ -120,7 +99,6 @@ class Workspace(BaseModel):
     def configs(self) -> list[Path]:
         """List the simulation configs under ``config_dir``, excluding ``generated/``.
 
-        :return: Sorted paths of ``*.yaml`` files.
         :raises WorkspaceError: If the config directory does not exist."""
         config_dir = self.resolved_config_dir()
         if not config_dir.is_dir():
@@ -133,13 +111,8 @@ class Workspace(BaseModel):
 
 
 def _expand(value: str) -> str:
-    """Expand ``${VAR}`` and ``${VAR:-default}`` from the environment.
+    """Expand ``${VAR}`` and ``${VAR:-default}``; ``:-`` applies when the variable is unset or empty.
 
-    No shell is involved and nothing else is interpreted. As in a shell, ``:-`` applies the default
-    when the variable is unset or empty.
-
-    :param value: The raw string.
-    :return: The string with every interpolation replaced.
     :raises WorkspaceError: If a variable is unset or empty and has no default."""
 
     def replace(match: re.Match[str]) -> str:
@@ -157,10 +130,7 @@ def _expand(value: str) -> str:
 
 
 def _expand_all(node: Any) -> Any:
-    """Apply ``_expand`` to every string in a loaded YAML structure.
-
-    :param node: A scalar, list or dict from ``yaml.safe_load``.
-    :return: The same structure with strings expanded."""
+    """Apply ``_expand`` to every string in a loaded YAML structure."""
     if isinstance(node, str):
         return _expand(node)
     if isinstance(node, list):
@@ -171,10 +141,8 @@ def _expand_all(node: Any) -> Any:
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
-    """Read a YAML mapping, with ``${VAR}`` interpolation applied.
+    """Read a YAML mapping with ``${VAR}`` interpolation applied; an empty file gives ``{}``.
 
-    :param path: The YAML file.
-    :return: Its content, an empty dict for an empty file.
     :raises WorkspaceError: If the file is not a mapping or interpolation fails."""
     data = yaml.safe_load(path.read_text())
     if data is None:
@@ -188,13 +156,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def _search_dirs(start: Path) -> list[Path]:
-    """List the directories the upward walk visits.
-
-    The walk ends after the git root or a filesystem boundary (mount point), whichever comes first,
-    or at ``/``, so it never wanders into a parent that is not part of the project.
-
-    :param start: The directory to start from.
-    :return: The directories, innermost first."""
+    """List the directories the upward walk visits, ending at the git root, a mount point or ``/``."""
     dirs: list[Path] = []
     for d in (start, *start.parents):
         dirs.append(d)
@@ -206,12 +168,9 @@ def _search_dirs(start: Path) -> list[Path]:
 def load_workspace(start: Path | None = None) -> Workspace:
     """Find and load ``md-workspace.yaml``.
 
-    ``$MD_WORKSPACE`` wins when set; it names the descriptor file or the directory containing it.
-    Otherwise the search walks up from ``start`` (default: the cwd) to the git root or the
-    filesystem boundary.
+    ``$MD_WORKSPACE`` wins when set (descriptor file or its directory); otherwise the search walks
+    up from ``start`` (default: the cwd) to the git root or filesystem boundary.
 
-    :param start: Directory to start the upward walk from.
-    :return: The loaded workspace, ``root`` set to the descriptor's directory.
     :raises WorkspaceNotFound: If no descriptor is found.
     :raises WorkspaceError: If the descriptor is invalid."""
     if env := os.environ.get(WORKSPACE_ENV):
@@ -228,11 +187,7 @@ def load_workspace(start: Path | None = None) -> Workspace:
 
 
 def _load(path: Path) -> Workspace:
-    """Load one descriptor file.
-
-    :param path: The ``md-workspace.yaml`` file.
-    :return: The validated workspace rooted at the file's directory.
-    :raises WorkspaceError: If the file is invalid."""
+    """Load one descriptor file, raising :class:`WorkspaceError` if it is invalid."""
     data = _read_yaml(path)
     if "root" in data:
         raise WorkspaceError(f"{path}: 'root' is the descriptor's own directory; do not set it.")

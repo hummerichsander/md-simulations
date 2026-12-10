@@ -11,10 +11,7 @@ def minimize_and_equilibrate(
 ) -> None:
     """Energy-minimise the system and assign Maxwell–Boltzmann velocities.
 
-    :param simulation: Fully initialised :class:`openmm.app.Simulation` with
-        positions already set on the context.
-    :param temperature: Temperature in Kelvin for velocity initialisation.
-    :param logger: Optional logger for progress messages."""
+    :param simulation: Initialised simulation with positions already set on the context."""
     _log = logger or logging.getLogger(__name__)
     _log.info("Minimizing energy...")
     simulation.minimizeEnergy()

@@ -1,67 +1,29 @@
 """Per-frame equilibration of constrained bonds, in the unconstrained potential at fixed heavy atoms.
 
-A trajectory produced with ``constraints: hbonds`` has every bond to hydrogen frozen at exactly its
-equilibrium length, so those coordinates carry no thermal variance at all. That is fatal for
-anything that reweights a generative model against the all-atom potential: the model still has to
-generate them, while the constrained Hamiltonian OpenMM builds has no bond term on them and so
-scores them not at all.
+A trajectory run with ``constraints: hbonds`` has every X-H bond frozen at its equilibrium length,
+so those coordinates carry no thermal variance, while the all-atom potential a generative model is
+reweighted against does score them. ``sampling/resample_h_bonds.py`` repairs this with an
+independent-harmonic draw per bond; the measured residual coupling means that draw is ~3 % too
+narrow (chignolin pilot). This module samples the conditional ``p(x_H | x_heavy) ~ exp(-U/kT)``
+directly: every atom except the constrained bonds' free ends gets zero mass, and the free ends are
+integrated in the *unconstrained* potential until converged. The heavy atoms come back
+bit-identical, so the output frame is the input frame with its hydrogens repaired.
 
-``sampling/resample_h_bonds.py`` repairs this analytically, by drawing each length from
-``N(r0, sqrt(kT / k))`` and sliding the hydrogen along its own bond axis. That draw treats the bond
-as an isolated harmonic oscillator -- exact only to the extent that the length decouples from
-everything else. It does not: the measured residual coupling of 650 against the bond's own
-285000 kJ/mol/nm^2 is small but not zero, and the chignolin fiber pilot measured an X-H width 3 %
-narrower under flexible dynamics than the independent-harmonic draw predicts. The *conditional*
-distribution of the hydrogens at a given heavy-atom configuration,
+The free atoms are the free end of every bond the constrained twin config froze, so the set is
+exactly the broken one under ``allbonds`` as much as ``hbonds``. Three things decide whether the
+output is usable, and must be checked rather than assumed:
 
-    p(x_H | x_heavy)  ~  exp(-U(x_H, x_heavy) / kT),
+- **Long enough.** A harmonic mode started at its minimum has width ``sigma * |sin(omega t)|``,
+  so a short burst averages ``sigma / sqrt(2)``. With the heavy atoms frozen, thermalisation runs
+  only off the Langevin bath (~1 ps at ``friction = 1.0``). Scan ``--time`` until the per-bond
+  width plateaus; do not compare to ``sqrt(kT / k)``, which is the thing being corrected.
+- **Friction.** The stationary distribution does not depend on it, so raising ``--friction`` buys
+  convergence per step unbiased; too high overdamps hydroxyl and methyl rotations, so scan it too.
+- **Timestep.** 2 fs cannot resolve the unconstrained stretch; use ~0.5 fs.
 
-is what the all-atom potential actually scores, and it knows about the angles, the torsions and
-the nonbonded terms that the per-bond draw drops.
-
-This module samples that conditional directly. Each input frame is taken as a starting point, all
-atoms except the constrained bonds' free ends are given zero mass, and the free ends are integrated
-in the *unconstrained* potential until their distribution has converged. Zero mass takes an atom
-out of the equations of motion exactly, so the heavy atoms come back bit-identical and the output
-frame is the input frame with its hydrogens repaired -- same frame order, same coarse-grained
-beads, same slow coordinates. Only the hydrogens, and anything derived from them (energies,
-forces, scores) change.
-
-Which atoms are free is taken from the *constrained twin* of the same config -- the free end of
-every bond the reference simulation actually froze -- rather than assumed to be "the hydrogens",
-so the set is exactly the broken one, under ``allbonds`` as much as under ``hbonds``. This is the
-same selection :mod:`md_simulations.sampling.resample_h_bonds` redraws.
-
-Three things decide whether the output is usable, and all three must be checked rather than
-assumed:
-
-- **The equilibration has to be long enough.** A harmonic mode started at its minimum with a
-  thermal velocity has width ``sigma * |sin(omega t)|``, so a short burst gives a phase-dependent
-  width averaging ``sigma / sqrt(2)`` -- half the problem, still there. An X-H stretch period is
-  ~11 fs, while thermalisation runs off the Langevin bath (~1 ps at ``friction = 1.0``), and with
-  the heavy atoms frozen it runs *only* off the bath: the earlier free-atom variant reached 0.986
-  of the analytic width at 2 ps where the frozen one reached 0.930, because heavy-atom motion is
-  itself a channel to the bath. Scan ``--time`` and stop where the per-bond width stops moving.
-  Convergence is a plateau in ``--time``, not a ratio to ``sqrt(kT / k)``: that analytic width is
-  the thing being corrected, so matching it would mean the run had achieved nothing.
-- **Raising the friction is the cheap way to get there.** The stationary distribution of Langevin
-  dynamics does not depend on the friction, only the speed of approach to it does, so
-  ``--friction`` above the config's own value buys convergence per step and biases nothing. Too
-  high turns the hydrogens overdamped and slows the hydroxyl and methyl rotations instead, so this
-  too is scanned rather than assumed.
-- **The timestep has to resolve the now-unconstrained stretch.** 2 fs does not; use ~0.5 fs.
-
-The energy is deliberately never minimised: minimising would collapse the hydrogens onto the
-potential's minimum, which is the same delta distribution the constraint produced, only in a
-different place.
-
-The fully flexible variant this module replaces (``sampling/relax.py``, which moved every atom)
-is gone, and the measurement that retired it is worth keeping: on trp-cage, heavy-atom RMSD from
-the input frame reached 69 pm after 0.5 ps, 91 pm after 1 ps and 120 pm after 2 ps -- the duration
-the bond widths need. Its output was therefore a *nearby* configuration rather than the input frame
-with its hydrogens repaired, which broke the frame-level correspondence with everything derived
-from the same trajectory. Freezing costs a longer equilibration and buys that correspondence back.
-"""
+The energy is never minimised, which would collapse the hydrogens back to a delta distribution.
+Freezing the heavy atoms replaces a fully flexible variant whose output drifted from the input
+frame (trp-cage heavy-atom RMSD 120 pm after 2 ps), breaking frame-level correspondence."""
 
 import argparse
 import logging
@@ -114,29 +76,15 @@ def equilibrate_trajectory(
 ) -> tuple[int, np.ndarray, np.ndarray, dict[str, float]]:
     """Equilibrate a trajectory file chunk by chunk, so memory stays flat in its length.
 
-    Frames are equilibrated independently, so the chunking changes nothing but the memory profile.
-
-    :param trajectory: Input trajectory path.
-    :param topology: Topology of the input trajectory.
-    :param out: Output trajectory path; the format follows its extension.
-    :param simulation: The simulation to integrate in, frozen atoms already at zero mass.
     :param movers: Index of the free end, per constrained bond; these are the mobile atoms.
     :param anchors: Index of the atom it is measured from, per constrained bond.
     :param r0: Equilibrium length per bond, in nanometre; the widths are accumulated around it.
-    :param temperature: Temperature in Kelvin.
-    :param timestep: Integration timestep in picoseconds.
-    :param equilibration_time: Time to integrate each frame for, in picoseconds.
     :param seed: Base for the velocity draws; each frame uses ``seed + 1 + <absolute frame
         index>``, so neither the chunking nor a split into shards changes a frame's draw.
-    :param start: First input frame to take.
     :param stop: Stop before this input frame, or ``None`` for the end.
-    :param stride: Take every ``stride``-th input frame.
-    :param chunk: Number of frames held in memory at once.
     :param sigma: Analytic width ``sqrt(kT / k)`` per bond, for the logged ratios.
-    :param groups: Bond indices per element-pair label, for the per-type breakdown.
-    :param progress: Called after each chunk with the number of frames done so far and the
-        running diagnostics, for a tracker to log.
-    :param logger: Logger for progress messages.
+    :param progress: Called after each chunk with the frames done so far and the running
+        diagnostics, for a tracker to log.
     :return: The number of frames written, the per-bond length std before and after in nm, and
         the final diagnostics."""
     import mdtraj as md
@@ -223,17 +171,9 @@ def equilibrate_trajectory(
 def start_equilibration_run(
     args: argparse.Namespace, config: SimulationConfig, friction: float, sigma: np.ndarray
 ):
-    """Open the Beamtime run this job logs to.
+    """Open the Beamtime run this job logs to, one per shard.
 
-    One run per shard, so a 16-task array is 16 runs in one group and a requeued task continues
-    only its own. The config records what the output cannot be re-derived from: which frames of
-    which trajectory, under which potential, for how long and at what friction.
-
-    :param args: The parsed command line.
-    :param config: The simulation config defining the potential.
-    :param friction: The friction actually used, the config's unless overridden.
-    :param sigma: The analytic per-bond widths, recorded as the reference the ratios are against.
-    :return: The started run."""
+    :param sigma: The analytic per-bond widths, recorded as the reference the ratios are against."""
     import beamtime
 
     return beamtime.init(

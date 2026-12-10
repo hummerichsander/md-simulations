@@ -1,23 +1,10 @@
 #!/usr/bin/env python3
-"""Build the CG structure + embeddings a CGSchNet run needs from an all-atom PDB.
+"""Build the CG structure and embeddings a CGSchNet run needs from an all-atom PDB.
 
-Implements the *slicing* CG strategy (one retained atom → one bead), which is
-what the transferable protein models use (e.g. per-residue Cα, optionally Cβ).
-Reads a JSON mapping and writes two files consumed by the ``cgschnet`` engine:
-
-- ``<out>.pdb``        — the CG structure (retained beads), a topology reference
-- ``<out>.embeddings.npy`` — per-bead integer embedding types, in bead order
-
-Center-of-mass / multi-atom bead mappings are out of scope here; use mlcg's
-``build_cg_matrix`` for those.
-
-Mapping JSON format::
-
-    {"beads": [["ALA", "CA", 1], ["ARG", "CA", 2], ...]}
-
-Each entry is ``[residue_name, atom_name, embedding_type]``. Atoms whose
-(residue, atom) pair is not listed are dropped from the CG representation.
-"""
+*Slicing* mapping (one retained atom, one bead) read from JSON,
+``{"beads": [["ALA", "CA", 1], ...]}`` with entries ``[residue_name, atom_name, embedding_type]``;
+unlisted atoms are dropped. Writes ``<out>.pdb`` and ``<out>.embeddings.npy`` for the ``cgschnet``
+engine. Centre-of-mass mappings are out of scope (use mlcg's ``build_cg_matrix``)."""
 
 import argparse
 import json
@@ -28,10 +15,7 @@ import numpy as np
 
 
 def load_mapping(path: str | Path) -> dict[tuple[str, str], int]:
-    """Load a slicing CG mapping from JSON.
-
-    :param path: Path to the mapping JSON file.
-    :return: Dict from (residue_name, atom_name) to embedding type."""
+    """Load a slicing CG mapping from JSON as ``(residue_name, atom_name)`` to embedding type."""
     data = json.loads(Path(path).read_text())
     return {(resname, atomname): int(t) for resname, atomname, t in data["beads"]}
 
@@ -42,8 +26,6 @@ def build_cg_structure(
 ) -> tuple[md.Trajectory, np.ndarray]:
     """Slice an all-atom structure down to its CG beads.
 
-    :param pdb_path: Path to the all-atom PDB.
-    :param mapping: (residue_name, atom_name) → embedding type.
     :return: A tuple (CG trajectory, per-bead embedding types)."""
     traj = md.load(str(pdb_path))
     keep, types = [], []

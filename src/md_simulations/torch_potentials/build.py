@@ -1,30 +1,10 @@
-"""Bridge simulation configs to differentiable torch potentials.
+"""Bridge simulation configs to ASE calculators and differentiable torch potentials.
 
-Turns a validated :class:`SimulationConfig` into a ready ASE ``Calculator`` (and,
-via :func:`build_potential`, a torch-differentiable :class:`Potential`) so ML code
-can obtain a reference potential from the same YAML that defines a simulation,
-without re-specifying the system.
-
-Note ``ase`` alone is enough for :func:`build_calculator`; only
-:func:`build_potential` additionally needs ``torch``.
-
-Two kinds of engine are supported, and they take different routes:
-
-- **OpenMM-family** engines share the ``OpenMMEngine`` base and its ``BuiltSystem``
-  contract, which carries everything an OpenMM ``Context`` needs. They export an ASE
-  ``Calculator``, which :class:`Potential` makes differentiable through
-  :mod:`~md_simulations.torch_potentials.bridge`. Both entry points work.
-- **cgschnet** has no ASE calculator: its mlcg model is neither TorchScriptable nor
-  an ASE backend, but it *is* already a differentiable torch module, so it provides a
-  native :class:`~md_simulations.torch_potentials.cgschnet.CGSchNetPotential`
-  directly. :func:`build_potential` handles it; :func:`build_calculator` cannot.
-
-Both return types satisfy
-:class:`~md_simulations.torch_potentials.protocol.PotentialLike`. Any further engine
-adds its own branch here.
-
-This relies on optional extras. The imports are deferred so this module still imports
-on a core install, failing only when a calculator or potential is actually built."""
+OpenMM-family engines export an ASE ``Calculator`` (:func:`build_calculator`, ``ase`` only) that
+:class:`Potential` makes differentiable (:func:`build_potential`, needs ``torch``). ``cgschnet`` has
+no ASE calculator; its native torch module is returned by :func:`build_potential` only. Both
+satisfy :class:`~md_simulations.torch_potentials.protocol.PotentialLike`. The extras are imported
+lazily, so this module imports on a core install."""
 
 from __future__ import annotations
 
@@ -88,10 +68,7 @@ def _build_openmm_system(
 ) -> BuiltSystem:
     """Build the engine's ``BuiltSystem``, rejecting engines with no OpenMM bridge.
 
-    :param config: A validated engine-specific config model.
     :param data_root: Data root for resolving inputs, or ``None`` for the usual precedence.
-    :param quiet: Suppress the verbose build output.
-    :return: The engine's ``BuiltSystem`` (system, positions, box vectors).
     :raises NotImplementedError: If the config's engine has no calculator bridge."""
     # Imported here, not at module scope: the engines pull in openmm and beamtime, and
     # ``import md_simulations`` must stay free of both (the ``simulate`` extra).
@@ -124,16 +101,12 @@ def build_calculator(
 ) -> Calculator:
     """Build an ASE calculator from a simulation config.
 
-    :param config: A validated engine-specific config model, or the path of its YAML file.
     :param data_root: Data root for resolving inputs; falls back to the usual
         ``MD_DATA_ROOT`` env var / ``config.data_root`` precedence when ``None``.
     :param platform: Optional OpenMM platform name (e.g. ``"CUDA"``, ``"CPU"``).
-    :param groups: OpenMM force groups to include (bitmask or set of indices);
-        default ``-1`` is all groups.
-    :param quiet: Suppress the verbose build output (``md_simulations`` INFO logs,
-        ``openawsem`` stdout, Biopython warnings) while constructing the calculator.
-        Defaults to ``True``; pass ``False`` to let it through.
-    :return: A ready ASE ``Calculator`` evaluating this system's energy/forces.
+    :param groups: OpenMM force groups to include (bitmask or set of indices); ``-1`` is all.
+    :param quiet: Suppress the build output (``md_simulations`` INFO logs, ``openawsem`` stdout,
+        Biopython warnings).
     :raises NotImplementedError: If the config's engine has no calculator bridge."""
     config = load_config(config) if isinstance(config, (str, Path)) else config
     if config.engine == "cgschnet":
@@ -170,23 +143,14 @@ def build_potential(
     groups: int | set[int] = -1,
     quiet: bool = True,
 ) -> PotentialLike:
-    """Build a torch-differentiable potential from a simulation config.
+    """Build a torch-differentiable potential (nm in, kJ/mol out) from a simulation config.
 
-    For OpenMM-family engines this is the one-call form of
-    ``Potential(topology, build_calculator(config))``: the config fixes the force
-    field, the topology fixes the atoms, and the result is callable with torch tensors
-    (nm in, kJ/mol out). For ``cgschnet`` it returns a native
-    :class:`~md_simulations.torch_potentials.cgschnet.CGSchNetPotential`, which is
-    batched over frames and twice differentiable.
+    For OpenMM-family engines this is ``Potential(topology, build_calculator(config))``; for
+    ``cgschnet`` it is the native, batched, twice differentiable ``CGSchNetPotential``.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param config: A validated engine-specific config model, or the path of its YAML file.
-    :param data_root: See :func:`build_calculator`.
-    :param platform: See :func:`build_calculator`; for cgschnet, a torch device name.
-    :param groups: See :func:`build_calculator`; cgschnet has no force groups, so
-        anything other than the default ``-1`` is an error.
-    :param quiet: See :func:`build_calculator`.
-    :return: A :class:`PotentialLike` bound to ``topology`` and this config's engine.
+    :param groups: OpenMM force groups; cgschnet has no force groups, so anything other than the
+        default ``-1`` is an error.
     :raises NotImplementedError: If the config's engine has no potential bridge."""
     config = load_config(config) if isinstance(config, (str, Path)) else config
     if config.engine == "cgschnet":
@@ -213,14 +177,9 @@ def _build_cgschnet_potential(
 ) -> PotentialLike:
     """Build the native cgschnet potential, bypassing the ASE/engine path entirely.
 
-    :param topology: The caller's coarse-grained topology.
-    :param config: A validated ``CGSchNetConfig``.
-    :param data_root: See :func:`build_calculator`.
     :param platform: An OpenMM-style platform name or a torch device; ``None`` defers
         to ``config.device``.
     :param groups: Must be the default ``-1``.
-    :param quiet: Suppress the verbose build output while loading the checkpoint.
-    :return: A :class:`~md_simulations.torch_potentials.cgschnet.CGSchNetPotential`.
     :raises ValueError: If ``groups`` selects a force-group subset.
     :raises ModuleNotFoundError: If the mlcg stack is unavailable."""
     if groups != -1:
@@ -265,26 +224,14 @@ def build_potential_terms(
 ) -> dict[str, Potential]:
     """Build one potential per OpenMM force, so an energy can be read term by term.
 
-    ``build_potential`` returns the total; this returns the summands. Every force is
-    assigned its own force group here, *before* the ``Context`` is created -- OpenMM
-    snapshots the group assignments at construction, so a system built the usual way
-    leaves every force in group 0 and ``groups={0}`` would return the total again.
-
-    All the returned potentials share one ``Context`` but carry their own calculator.
-    That is deliberate: ASE only recomputes when the positions, cell or pbc change, so
-    mutating ``groups`` on a single shared calculator would silently return the
-    previously evaluated term.
-
-    Every force is included, so terms that carry no energy (``CMMotionRemover``) appear
-    as a constant zero, and the terms sum to ``build_potential``'s total.
+    Every force gets its own force group *before* the ``Context`` is created (OpenMM snapshots the
+    assignments at construction). The potentials share one ``Context`` but carry their own
+    calculator, since ASE only recomputes when positions, cell or pbc change. Terms without energy
+    (``CMMotionRemover``) appear as zero, so the terms sum to ``build_potential``'s total.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param config: A validated engine-specific config model, or the path of its YAML file.
-    :param data_root: See :func:`build_calculator`.
-    :param platform: See :func:`build_calculator`.
-    :param quiet: See :func:`build_calculator`.
-    :return: Force name -> :class:`Potential`, ordered as the forces appear in the
-        system. Repeated force classes are suffixed ``#2``, ``#3``, ...
+    :return: Force name -> :class:`Potential`, in system order; repeated classes are suffixed
+        ``#2``, ``#3``, ...
     :raises NotImplementedError: If the config's engine has no calculator bridge.
     :raises ValueError: If the system has more than 32 forces, OpenMM's group limit."""
     config = load_config(config) if isinstance(config, (str, Path)) else config

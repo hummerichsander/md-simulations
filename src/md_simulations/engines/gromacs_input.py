@@ -7,12 +7,10 @@ from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
 
 class GromacsInputEngine(OpenMMEngine):
-    """OpenMM MD built directly from GROMACS-format inputs (e.g. FreeSolv).
+    """OpenMM MD built directly from a GROMACS ``.gro``/``.top`` pair (e.g. FreeSolv).
 
-    Reads a ``.gro``/``.top`` pair, builds the system from the deposited
-    topology/parameters (no ForceField XML, no added hydrogens/solvent), and
-    uses settings chosen to mimic a GROMACS setup as closely as practical
-    (LJ switching, LangevinMiddle integrator as an analogue of GROMACS ``sd``)."""
+    No ForceField XML and no added hydrogens or solvent; settings mimic GROMACS (LJ switching,
+    LangevinMiddle as the analogue of ``sd``)."""
 
     config: GromacsInputConfig
 

@@ -41,21 +41,14 @@ _INPUT_FIELDS = (
 
 
 def _parser(verb: str, summary: str) -> argparse.ArgumentParser:
-    """Build the parser of one verb, with ``--json``.
-
-    :param verb: The verb name.
-    :param summary: Its one-line description.
-    :return: A parser whose usage line reads ``md-sim config <verb>``."""
+    """Build the parser of one verb, with ``--json``; its usage line reads ``md-sim config <verb>``."""
     parser = argparse.ArgumentParser(prog=f"md-sim config {verb}", description=summary)
     parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
     return parser
 
 
 def _errors(err: ValidationError) -> list[dict[str, Any]]:
-    """Flatten a pydantic error into ``{"loc", "msg", "type"}`` records.
-
-    :param err: The validation error.
-    :return: One record per error; ``loc`` is a list of keys and indices."""
+    """Flatten a pydantic error into ``{"loc", "msg", "type"}`` records, one per error."""
     return [
         {"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]}
         for e in err.errors(include_url=False)
@@ -65,12 +58,7 @@ def _errors(err: ValidationError) -> list[dict[str, Any]]:
 def _report_invalid(
     path: str | Path, exc: ValidationError | yaml.YAMLError, *, json_mode: bool
 ) -> int:
-    """Print an invalid config's errors in full and return the failure exit code.
-
-    :param path: The config the errors belong to.
-    :param exc: A pydantic validation error or a YAML syntax error.
-    :param json_mode: Print the ``--json`` envelope instead of text on stderr.
-    :return: 1."""
+    """Print an invalid config's errors in full (``--json`` envelope or stderr text), return 1."""
     if isinstance(exc, ValidationError):
         errors = _errors(exc)
         error = {"type": "ValidationError", "message": f"{path}: {len(errors)} error(s)"}
@@ -90,10 +78,7 @@ def _report_invalid(
 
 
 def _schema(argv: list[str]) -> int:
-    """``md-sim config schema [--engine E]``: the JSON Schema of the config union or one engine.
-
-    :param argv: Arguments after the verb.
-    :return: The exit code."""
+    """``md-sim config schema [--engine E]``: the JSON Schema of the config union or one engine."""
     parser = _parser("schema", VERB_SUMMARIES["schema"])
     parser.add_argument(
         "--engine", default=None, help="Emit only this engine's schema (its `engine` value)."
@@ -119,10 +104,7 @@ def _schema(argv: list[str]) -> int:
 
 
 def _validate(argv: list[str]) -> int:
-    """``md-sim config validate <path>``: 0 if the file is a valid config, 1 with every error.
-
-    :param argv: Arguments after the verb.
-    :return: The exit code."""
+    """``md-sim config validate <path>``: 0 if the file is a valid config, 1 with every error."""
     parser = _parser("validate", VERB_SUMMARIES["validate"])
     parser.add_argument("path", help="Path to the YAML config.")
     args = parser.parse_args(argv)
@@ -141,9 +123,8 @@ def _validate(argv: list[str]) -> int:
 
 
 def _find_workspace() -> Workspace | None:
-    """Find the workspace of the cwd or ``$MD_WORKSPACE``, if there is one.
+    """Find the workspace of the cwd or ``$MD_WORKSPACE``, or ``None`` when none is set up.
 
-    :return: The workspace, or ``None`` when none is set up.
     :raises WorkspaceError: If a workspace file is found but cannot be used."""
     try:
         return load_workspace()
@@ -152,10 +133,7 @@ def _find_workspace() -> Workspace | None:
 
 
 def _exists(path: Path) -> bool:
-    """Whether a path exists, never raising on an unreadable or missing tree.
-
-    :param path: The path to test.
-    :return: ``True`` if it exists."""
+    """Whether a path exists, never raising on an unreadable or missing tree."""
     try:
         return path.exists()
     except OSError:
@@ -163,10 +141,7 @@ def _exists(path: Path) -> bool:
 
 
 def _describe(argv: list[str]) -> int:
-    """``md-sim config describe <path>``: what a config resolves to, without touching the data.
-
-    :param argv: Arguments after the verb.
-    :return: The exit code."""
+    """``md-sim config describe <path>``: what a config resolves to, without touching the data."""
     parser = _parser("describe", VERB_SUMMARIES["describe"])
     parser.add_argument("path", help="Path to the YAML config.")
     parser.add_argument(
@@ -230,10 +205,7 @@ def _describe(argv: list[str]) -> int:
 
 
 def _ls(argv: list[str]) -> int:
-    """``md-sim config ls``: the workspace's configs, a broken one listed with its error.
-
-    :param argv: Arguments after the verb.
-    :return: The exit code."""
+    """``md-sim config ls``: the workspace's configs, a broken one listed with its error."""
     args = _parser("ls", VERB_SUMMARIES["ls"]).parse_args(argv)
     try:
         workspace = load_workspace()
@@ -286,9 +258,7 @@ def _ls(argv: list[str]) -> int:
 def _set_path(data: dict[str, Any], key: str, value: Any) -> None:
     """Set ``data[a][b]... = value`` for a dotted key, creating missing blocks.
 
-    :param data: The config mapping to modify.
     :param key: A key, or a dotted path such as ``replica_exchange.n_replicas``.
-    :param value: The value to store.
     :raises ValueError: If a path component below the top is not a mapping."""
     *parents, last = key.split(".")
     node = data
@@ -305,8 +275,6 @@ def _set_path(data: dict[str, Any], key: str, value: Any) -> None:
 def _has_path(dumped: dict[str, Any], key: str) -> bool:
     """Whether a dotted key names a field the validated model knows.
 
-    :param dumped: ``model_dump()`` of the validated config.
-    :param key: A dotted key.
     :return: ``False`` for a key the model silently dropped (a typo)."""
     node: Any = dumped
     for part in key.split("."):
@@ -317,10 +285,7 @@ def _has_path(dumped: dict[str, Any], key: str) -> bool:
 
 
 def _new(argv: list[str]) -> int:
-    """``md-sim config new --from CFG --set k=v -o PATH``: write a modified, validated copy.
-
-    :param argv: Arguments after the verb.
-    :return: The exit code."""
+    """``md-sim config new --from CFG --set k=v -o PATH``: write a modified, validated copy."""
     parser = _parser("new", VERB_SUMMARIES["new"])
     parser.add_argument("--from", dest="source", required=True, help="Config to start from.")
     parser.add_argument(

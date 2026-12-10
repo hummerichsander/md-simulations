@@ -8,11 +8,9 @@ from md_simulations.forcefields import resolve_forcefield_files
 
 
 class PureLiquidEngine(OpenMMEngine):
-    """NPT MD for a pre-built, fully periodic box.
+    """NPT MD for a pre-built, fully periodic box, with a Monte Carlo barostat.
 
-    No hydrogens are added and no solvent is added — the input PDB is assumed
-    to be a complete, fully-solvated (or pure-liquid) periodic box. A Monte
-    Carlo barostat is attached for constant-pressure sampling."""
+    No hydrogens or solvent are added."""
 
     config: PureLiquidConfig
 

@@ -1,8 +1,4 @@
-"""Convergence statistics, cutoff scans, MSM diagnostics and the melting-curve fit.
-
-The numerics that sit on top of the state assignment in
-:mod:`~md_simulations.analysis.basins`; split out of it so each file stays one concern.
-"""
+"""Convergence statistics, cutoff scans, MSM diagnostics and the melting-curve fit on :mod:`~md_simulations.analysis.basins` states."""
 
 import numpy as np
 
@@ -18,12 +14,7 @@ from md_simulations.analysis.basins import (
 def block_estimates(states: np.ndarray, n_blocks: int = 5) -> np.ndarray:
     """Folded fraction in each of ``n_blocks`` consecutive blocks.
 
-    A spread far larger than the sampling error is the signature of a non-stationary
-    trajectory — e.g. one that starts folded and only unfolds halfway through.
-
-    :param states: Output of :func:`state_series` (optionally merged).
-    :param n_blocks: Number of equal, non-overlapping blocks.
-    :return: Array of shape ``(n_blocks,)``, NaN where a block has no assigned frame."""
+    :return: ``(n_blocks,)`` array, NaN where a block has no assigned frame."""
     out = []
     for block in np.array_split(np.asarray(states), n_blocks):
         valid = block[block >= 0]
@@ -40,14 +31,9 @@ def block_bootstrap(
 ) -> tuple[float, float]:
     """Moving-block bootstrap confidence interval on the folded fraction.
 
-    Blocks preserve the correlation the series carries within ``block_frames``, which an
-    i.i.d. bootstrap would destroy — giving a confidence interval far too narrow.
+    Blocks preserve the within-block correlation that an i.i.d. bootstrap would destroy.
 
-    :param states: Output of :func:`state_series` (optionally merged).
     :param block_frames: Block length in frames; use roughly 2 correlation times.
-    :param n_resamples: Number of bootstrap resamples.
-    :param seed: RNG seed.
-    :param ci: Central confidence level in percent.
     :return: ``(ci_low, ci_high)`` on the folded fraction, or ``(nan, nan)``."""
     seq = np.asarray(states)
     seq = seq[seq >= 0]
@@ -69,11 +55,8 @@ def block_bootstrap(
 def integrated_autocorr_time(x: np.ndarray, dt_ps: float, c: float = 6.0) -> tuple[float, int]:
     """Integrated autocorrelation time by Sokal's automatic windowing, in ns.
 
-    The window is the smallest ``M`` with ``M >= c * tau(M)``; summing the noisy tail
-    beyond it adds variance, not signal.
+    The window is the smallest ``M`` with ``M >= c * tau(M)``.
 
-    :param x: A real-valued series, shape ``(n_frames,)``.
-    :param dt_ps: Time between consecutive frames in ps.
     :param c: Sokal window factor; 6 is the usual choice.
     :return: ``(tau_ns, window_frames)``. ``tau`` is 0 for a constant series."""
     x = np.asarray(x, dtype=float)
@@ -101,12 +84,8 @@ def reverse_cumulative_population(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Folded fraction computed from frame ``i`` onward, as a function of ``i``.
 
-    A stronger stationarity test than comparing FES halves, whose well *depths* agree
-    long before the populations do. A trajectory that needed a burn-in shows a curve
-    that drifts and then flattens; the flat part is the equilibrated portion.
+    A stationarity test stronger than comparing FES halves; the flat part is the equilibrated portion.
 
-    :param states: Output of :func:`state_series` (optionally merged).
-    :param n_points: Number of start offsets to evaluate.
     :return: ``(start_fractions, p_folded)``, both shape ``(n_points,)``."""
     seq = np.asarray(states)
     n = len(seq)
@@ -127,13 +106,8 @@ def cutoff_scan(
 ) -> dict[str, np.ndarray]:
     """Transition count and folded population over a grid of core cutoffs.
 
-    The point is to show the verdict does not hinge on one hand-picked pair: a robust
-    result holds across a plateau of the grid. Entries where the cores overlap are NaN.
+    Entries where the cores overlap are NaN.
 
-    :param cv_segments: One CV array per independent segment.
-    :param lo_grid: Candidate ``q_unfolded`` values.
-    :param hi_grid: Candidate ``q_folded`` values.
-    :param min_dwell_frames: Passed to :func:`merge_events`.
     :return: ``{"lo", "hi", "transitions", "p_folded"}``; the 2-D arrays are
         ``(len(lo_grid), len(hi_grid))``."""
     transitions = np.full((len(lo_grid), len(hi_grid)), np.nan)
@@ -167,18 +141,11 @@ def msm_diagnostics(
     dt_ps: float = 5.0,
     seed: int = 0,
 ) -> dict[str, object]:
-    """Implied timescales from a Markov state model, as a convergence *diagnostic*.
+    """Implied timescales from a Markov state model, as a convergence *diagnostic* only.
 
-    Not used for any reported population or rate. Its job is to record whether a
-    Markov model would have been trustworthy: timescales that keep growing with lag
-    mean it would not, and that fact belongs in the output alongside the core-set
-    numbers rather than being quietly omitted.
+    Timescales that keep growing with lag mean a Markov model would not be trustworthy.
 
     :param features: Discretisation input, ``(n_frames, n_features)`` or a list of such.
-    :param lags: Lag times in frames.
-    :param n_clusters: k-means cluster count.
-    :param dt_ps: Time between consecutive frames in ps.
-    :param seed: RNG seed for k-means.
     :return: ``{"lags_ns", "timescales_ns", "converged", "note"}``; on failure
         ``converged`` is None and ``note`` carries the reason."""
     blocks = features if isinstance(features, list) else [features]
@@ -221,14 +188,9 @@ def melting_curve(
 ) -> dict[str, object]:
     """Two-state van't Hoff fit of the folded fraction against temperature.
 
-    Model ``dG(T) = dH (1 - T/T_m)`` with ``p_f = 1/(1 + exp(-dG/RT))``. Points at
-    exactly 0 or 1 carry no information about the equilibrium constant (``ln K`` is
-    infinite there) and are excluded from the fit and reported as censored bounds —
-    without that, a fully folded run alone makes the fit diverge.
+    Model ``dG(T) = dH (1 - T/T_m)`` with ``p_f = 1/(1 + exp(-dG/RT))``. Points at exactly 0 or 1
+    (``ln K`` infinite) are excluded from the fit and reported as censored bounds.
 
-    :param temperatures: Temperatures in K.
-    :param p_folded: Folded fraction at each temperature.
-    :param p_err: Optional standard errors, used as fit weights.
     :return: ``{"t_m", "delta_h", "n_used", "censored", "indicative"}``; ``t_m`` and
         ``delta_h`` are None when fewer than three points are usable."""
     from scipy.optimize import curve_fit

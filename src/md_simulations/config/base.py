@@ -14,20 +14,16 @@ class BeamtimeConfig(BaseModel):
 
 
 def _multiples(*values: int) -> bool:
-    """Whether every pair of *values* divides one another.
-
-    :param values: Positive integers.
-    :return: ``True`` if the smaller of each pair divides the larger."""
+    """Whether the smaller of each pair of *values* divides the larger."""
     return all(max(a, b) % min(a, b) == 0 for a in values for b in values)
 
 
 class ReplicaExchangeConfig(BaseModel):
     """Temperature replica exchange (T-REMD) with the target temperature at the bottom.
 
-    The ladder is either given as ``temperatures`` or built geometrically from ``temperature`` up
-    to ``t_max`` with ``n_replicas`` rungs. ``output_freq`` of the parent config applies to the
-    target temperature; the other temperatures write as set by ``other_output``.
-    """
+    The ladder is either ``temperatures`` or built geometrically from ``temperature`` up to ``t_max``
+    with ``n_replicas`` rungs. The parent's ``output_freq`` applies to the target temperature; the
+    others write as set by ``other_output``."""
 
     temperatures: list[float] | None = None
     t_max: float | None = None
@@ -43,9 +39,7 @@ class ReplicaExchangeConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> "ReplicaExchangeConfig":
-        """Require exactly one ladder form, a sane ladder and a checkpoint interval on the grid.
-
-        :return: The validated config."""
+        """Require exactly one ladder form, a sane ladder and a checkpoint interval on the grid."""
         geometric = (self.t_max, self.n_replicas)
         if self.temperatures is not None:
             if any(v is not None for v in geometric):
@@ -67,15 +61,11 @@ class ReplicaExchangeConfig(BaseModel):
 class FrozenAtomsConfig(BaseModel):
     """Atoms held immobile during dynamics, so the run samples the conditional of the rest.
 
-    The atoms are frozen by setting their mass to zero, which takes them out of the equations of
-    motion exactly -- unlike a stiff positional restraint, which leaves a thermal smear on the
-    very coordinates the conditional is defined by. OpenMM refuses a constraint that involves a
-    massless particle, so a build whose constraints touch a frozen atom is rejected at freeze time
-    (for an all-atom protein with frozen backbone atoms that means ``constraints: none``, and a
-    timestep small enough for explicit X-H stretches).
-
-    Give exactly one of ``names`` or ``indices``.
-    """
+    Frozen by setting their mass to zero, which removes them from the equations of motion exactly
+    (a stiff restraint leaves a thermal smear). OpenMM refuses a constraint on a massless particle, so
+    a build whose constraints touch a frozen atom is rejected at freeze time (for a frozen all-atom
+    backbone that means ``constraints: none`` and a small timestep). Give exactly one of ``names`` or
+    ``indices``."""
 
     # Atom names to freeze, matched against the *built* topology, e.g. ["N", "CA", "CB", "C", "O"].
     names: list[str] | None = None
@@ -86,9 +76,7 @@ class FrozenAtomsConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> "FrozenAtomsConfig":
-        """Check that exactly one selection form is given.
-
-        :return: The validated config."""
+        """Check that exactly one selection form is given."""
         if (self.names is None) == (self.indices is None):
             raise ValueError("give exactly one of `names` or `indices`")
         if self.names is not None and not self.names:
@@ -118,11 +106,7 @@ def fmt_time(ns: float) -> str:
 
 
 class _Common(BaseModel):
-    """Fields shared by every engine configuration.
-
-    Path fields (``input_*``) and ``output_subdir`` are resolved against the
-    data root at run time via :meth:`resolve` / :meth:`output_dir`.
-    """
+    """Fields shared by every engine configuration."""
 
     system: str
     output_subdir: str
@@ -151,9 +135,7 @@ class _Common(BaseModel):
 
     @model_validator(mode="after")
     def _check_replica_exchange(self) -> "_Common":
-        """Check the replica-exchange block against the temperature, step counts and engine.
-
-        :return: The validated config."""
+        """Check the replica-exchange block against the temperature, step counts and engine."""
         rex = self.replica_exchange
         if rex is None:
             return self
@@ -190,27 +172,19 @@ class _Common(BaseModel):
         return self.beamtime.name or Path(self.output_subdir).name
 
     def resolve(self, data_root: Path, path: str) -> Path:
-        """Resolve *path* against *data_root* (absolute paths pass through).
-
-        :param data_root: Root directory holding inputs and outputs.
-        :param path: Path string, absolute or relative to *data_root*.
-        :return: Resolved absolute :class:`pathlib.Path`."""
+        """Resolve *path* against *data_root* (absolute paths pass through)."""
         p = Path(path)
         return p if p.is_absolute() else data_root / p
 
     def output_dir(self, data_root: Path) -> Path:
-        """Return the output directory ``<data_root>/<output_subdir>``.
-
-        :param data_root: Root directory holding inputs and outputs.
-        :return: Resolved output directory path."""
+        """Return the output directory ``<data_root>/<output_subdir>``."""
         return self.resolve(data_root, self.output_subdir)
 
     def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
-        """Return the rows of the run summary that this config declares, by section.
+        """Return the run-summary rows this config declares, by section.
 
-        Rows with a ``None`` value are dropped when rendered. The ``System`` and ``Nonbonded``
-        sections are empty here and filled by the engine configs; facts read back from the built
-        system are added by :func:`md_simulations.core.summary.write_simulation_summary`."""
+        Rows with a ``None`` value are dropped when rendered; facts read back from the built system are
+        added by :func:`md_simulations.core.summary.write_simulation_summary`."""
         integrator = "LangevinMiddle" if self.integrator == "langevin_middle" else "Langevin"
         total_ns = self.num_steps * self.timestep / 1000.0
         frames = self.num_steps // self.output_freq if self.output_freq else 0
@@ -376,21 +350,13 @@ class AwsemConfig(_Common):
 
 
 class CGSchNetConfig(_Common):
-    """ML coarse-grained (CGSchNet / Clementi-group mlcg) simulation.
+    """ML coarse-grained (CGSchNet / Clementi-group mlcg) simulation; requires the ``cgschnet`` extra.
 
-    The model consumes ``mlcg.AtomicData`` and is not TorchScriptable, so it
-    cannot run under OpenMM-Torch; dynamics are driven by mlcg's own Langevin
-    integrator (:class:`mlcg.simulation.LangevinSimulation`). Provide:
-
-    - ``model_file``: a re-exported model+prior (see ``md-sim-cgschnet-reexport``;
-      the distributed checkpoints are pickled against an older torch-geometric).
-    - ``configurations_file``: an mlcg configurations ``.pt`` (a ``List[AtomicData]``
-      carrying initial positions, atom types, masses and prior neighbor lists).
-    - ``input_pdb``: a CG PDB (one atom per bead) used only as the topology for
-      trajectory/PDB output; a generic bead topology is synthesized if it does
-      not match the bead count.
-
-    Requires the ``cgschnet`` extra."""
+    - ``model_file``: a re-exported model+prior (see ``md-sim-cgschnet-reexport``).
+    - ``configurations_file``: an mlcg configurations ``.pt`` (a ``List[AtomicData]`` with initial
+      positions, atom types, masses and prior neighbor lists).
+    - ``input_pdb``: a CG PDB (one atom per bead), used only as the output topology; a generic bead
+      topology is synthesized if it does not match the bead count."""
 
     engine: Literal["cgschnet"] = "cgschnet"
     supports_replica_exchange: ClassVar[bool] = False

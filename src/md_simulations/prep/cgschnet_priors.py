@@ -1,44 +1,22 @@
 #!/usr/bin/env python3
 """Fit the fixed priors of a CGSchNet trained from scratch, and write its mlcg inputs.
 
-Fine-tuning reuses the transferable checkpoint's priors (:mod:`.cgschnet_finetune`); a
-molecule outside that model's vocabulary -- alanine dipeptide on the ``AL_CG_MAP`` beads,
-say -- needs its own. This module takes a force-matching dataset from
-:mod:`.cgschnet_dataset` (built *without* ``--cgschnet-config``) and writes the three
-things ``mlcg-train_h5`` and :class:`~md_simulations.torch_potentials.cgschnet.CGSchNetPotential`
-then need:
+Takes a force-matching dataset from :mod:`.cgschnet_dataset` (built *without*
+``--cgschnet-config``) and writes ``priors.pt``, ``<name>_bysegment.h5`` (delta forces in
+contiguous blocks per run) and ``configurations.pt`` (a few ``AtomicData`` frames).
 
-* ``priors.pt`` -- a ``ModuleDict`` of ``GradientsOut``-wrapped bond, angle, dihedral and
-  repulsion priors, Boltzmann-inverted from the dataset. ``mlcg-combine_model --prior``
-  reads it as is.
-* ``<name>_bysegment.h5`` -- the delta forces (total minus prior), cut into contiguous time
-  blocks within each pooled run so a whole block, or a whole run, can be held out for
-  validation.
-* ``configurations.pt`` -- a few dataset frames as ``AtomicData`` carrying ``atom_types``,
-  masses and the prior neighbour lists, keyed by prior name.
-
-The CG topology is derived from the all-atom bond graph rather than from bead order: two
-beads are bonded when the all-atom path between them runs through non-bead atoms only.
-mlcg's ``add_chain_*`` helpers assume a linear chain in index order, which is wrong as
-soon as a bead branches off it (CB on CA), and silently so for the dihedrals.
-
-That generic ``graph`` scheme is the default. It fits omega (CA-C-N-CA across a peptide bond) as
-its own term at Fourier degree 1 and every other dihedral at 3, which covers polyalanine on
-N CA CB C. On a protein mapped to N CA CB C O its dihedrals still include stiff ones (the carbonyl
-plane, the CG proline ring; ~1e11 coefficients on chignolin), so ``--scheme protein`` instead
-reproduces the terms and Fourier degrees of mlcg's transferable model
-(:func:`protein_neighbor_lists`).
+The CG topology comes from the all-atom bond graph, not bead order: two beads are bonded when
+the all-atom path between them runs through non-bead atoms only. mlcg's ``add_chain_*`` helpers
+assume a linear chain in index order, which silently goes wrong once a bead branches off it
+(CB on CA). ``--scheme protein`` reproduces mlcg's transferable terms instead, avoiding the stiff
+dihedrals (~1e11 coefficients on chignolin) of the generic ``graph`` scheme on N CA CB C O.
 
 Usage::
 
-    md-sim-cgschnet-priors --dataset <data-root>/<system>_fm_<T>K
-    md-sim-cgschnet-priors --dataset <data-root>/<system>_fm_<T>K --scheme protein
+    md-sim-cgschnet-priors --dataset <data-root>/<system>_fm_<T>K [--scheme protein]
 
-Both fit one molecule. The transferable priors are meant to be shared across sequences, so
-``md-sim-cgschnet-transferable-priors`` (:func:`build_transferable_priors`) pools the frames of
-many peptide topologies into a single fit -- coordinates only, no force-matching dataset -- and
-reports which of a reference prior set's parameter tuples the refit covers.
-"""
+``md-sim-cgschnet-transferable-priors`` (:func:`build_transferable_priors`) pools many peptide
+topologies into one fit from coordinates alone."""
 
 import argparse
 import contextlib
@@ -72,13 +50,9 @@ CAP_RESIDUES = ("ACE", "NME")
 def bead_types(aa_topology: md.Topology, indices: np.ndarray) -> Tensor:
     """Embedding type of each bead: CA by residue, cap beads by residue and name, the rest by name.
 
-    The transferable models' scheme, which ``CGSchNetPotential`` checks for: N, C and O share one
-    type across residues and CA carries the residue identity. Types are numbered in order of first
-    appearance, so a molecule whose beads are all distinct gets ``arange``.
+    N, C and O share one type across residues; types are numbered by first appearance.
 
-    :param aa_topology: All-atom topology.
-    :param indices: All-atom index of each bead, in bead order.
-    :return: ``(N,)`` integer bead types."""
+    :param indices: All-atom index of each bead, in bead order."""
     keys = []
     for index in indices:
         atom = aa_topology.atom(int(index))
@@ -95,8 +69,6 @@ def bead_types(aa_topology: md.Topology, indices: np.ndarray) -> Tensor:
 def cg_bonds(aa_topology: md.Topology, indices: np.ndarray) -> list[tuple[int, int]]:
     """Bond the beads whose all-atom path runs through non-bead atoms only.
 
-    :param aa_topology: All-atom topology with bonds.
-    :param indices: All-atom index of each bead, in bead order.
     :return: Sorted bead pairs ``(i, j)`` with ``i < j``."""
     neighbours: dict[int, set[int]] = {atom.index: set() for atom in aa_topology.atoms}
     for a, b in aa_topology.bonds:
@@ -120,11 +92,7 @@ def cg_bonds(aa_topology: md.Topology, indices: np.ndarray) -> list[tuple[int, i
 
 
 def cg_topology(aa_topology: md.Topology, indices: np.ndarray):
-    """Build the mlcg CG topology: one type per bead, with bonds, angles and dihedrals.
-
-    :param aa_topology: All-atom topology with bonds.
-    :param indices: All-atom index of each bead, in bead order.
-    :return: An ``mlcg.geometry.topology.Topology``."""
+    """Build the mlcg CG topology: one type per bead, with bonds, angles and dihedrals."""
     from mlcg.geometry.topology import Topology
 
     topology = Topology()
@@ -156,9 +124,6 @@ def cg_topology(aa_topology: md.Topology, indices: np.ndarray):
 def separated_pairs(n: int, bonds: list[tuple[int, int]], min_separation: int) -> Tensor:
     """Bead pairs at least ``min_separation`` bonds apart (or disconnected).
 
-    :param n: Number of beads.
-    :param bonds: Bead pairs bonded in the CG topology.
-    :param min_separation: Fewest bonds between the two beads of a kept pair.
     :return: ``(2, n_pairs)`` index tensor with ``i < j`` in each column."""
     hops = np.full((n, n), np.inf)
     np.fill_diagonal(hops, 0)
@@ -173,20 +138,13 @@ def separated_pairs(n: int, bonds: list[tuple[int, int]], min_separation: int) -
 
 
 def repulsion_pairs(topology) -> Tensor:
-    """Bead pairs more than ``MAX_BONDED_SEPARATION`` bonds apart (or disconnected).
-
-    :param topology: The mlcg CG topology from :func:`cg_topology`.
-    :return: ``(2, n_pairs)`` index tensor with ``i < j`` in each column."""
+    """Bead pairs more than ``MAX_BONDED_SEPARATION`` bonds apart (or disconnected)."""
     bonds = list(zip(*topology.bonds))
     return separated_pairs(topology.n_atoms, bonds, MAX_BONDED_SEPARATION + 1)
 
 
 def is_omega(topology, dihedral: tuple[int, int, int, int]) -> bool:
-    """Whether a dihedral is CA-C-N-CA across a peptide bond, in either direction.
-
-    :param topology: The mlcg CG topology from :func:`cg_topology`.
-    :param dihedral: Bead indices ``(i, j, k, m)``.
-    :return: True for an omega dihedral."""
+    """Whether a dihedral is CA-C-N-CA across a peptide bond, in either direction."""
     names = [topology.names[b] for b in dihedral]
     _, j, k, _ = dihedral
     across = topology.resids[j] != topology.resids[k]
@@ -196,10 +154,7 @@ def is_omega(topology, dihedral: tuple[int, int, int, int]) -> bool:
 def prior_neighbor_lists(topology) -> dict[str, dict]:
     """Neighbour lists of every prior term, keyed by the prior's name.
 
-    Omega gets its own term, so it can be fit at a lower Fourier degree than the other dihedrals.
-
-    :param topology: The mlcg CG topology from :func:`cg_topology`.
-    :return: Name -> mlcg neighbour-list dict, for the terms that have interactions."""
+    Omega gets its own term, so it can be fit at a lower Fourier degree than the other dihedrals."""
     from mlcg.neighbor_list.neighbor_list import make_neighbor_list
     from mlcg.nn import Dihedral, HarmonicAngles, HarmonicBonds, Repulsion
 
@@ -222,16 +177,9 @@ def prior_neighbor_lists(topology) -> dict[str, dict]:
 def protein_neighbor_lists(aa_topology: md.Topology, indices: np.ndarray) -> dict[str, dict]:
     """Neighbour lists of mlcg's transferable protein model on N CA CB C O beads.
 
-    The terms, names and atom orders of the transferable checkpoint's ``configurations.pt``:
-    backbone-tree bonds and angles split into N-terminal, bulk and C-terminal terms, per-residue
-    ``<RES>_phi`` and ``<RES>_psi``, ``pro_omega`` / ``non_pro_omega`` (by the residue after the
-    peptide bond), the impropers ``gamma_1`` (N CB C CA, the CA chirality) and ``gamma_2``
-    (CA O N+ C, the carbonyl plane), and ``non_bonded`` for pairs five or more bonds apart. The
-    proline ring is not closed: N-CB is not a bond here, unlike in :func:`cg_bonds`.
-
-    :param aa_topology: All-atom topology.
-    :param indices: All-atom index of each bead, in bead order.
-    :return: Name -> mlcg neighbour-list dict, for the terms that have interactions."""
+    The terms, names and atom orders of the transferable checkpoint's ``configurations.pt``,
+    including ``gamma_1``/``gamma_2`` impropers and ``non_bonded`` for pairs five or more bonds apart.
+    The proline ring is not closed: N-CB is not a bond here, unlike in :func:`cg_bonds`."""
     from mlcg.neighbor_list.neighbor_list import make_neighbor_list
 
     bead, resname = {}, {}
@@ -298,13 +246,7 @@ def protein_neighbor_lists(aa_topology: md.Topology, indices: np.ndarray) -> dic
 
 
 def atomic_data(coords: np.ndarray, types: Tensor, masses: Tensor, neighbor_lists: dict) -> list:
-    """Wrap CG frames as mlcg ``AtomicData``.
-
-    :param coords: ``(F, N, 3)`` CG coordinates in Angstrom.
-    :param types: ``(N,)`` bead types.
-    :param masses: ``(N,)`` bead masses.
-    :param neighbor_lists: Prior neighbour lists from :func:`prior_neighbor_lists`.
-    :return: One ``AtomicData`` per frame."""
+    """Wrap CG frames as mlcg ``AtomicData``, one per frame."""
     from mlcg.data import AtomicData
 
     return [
@@ -327,12 +269,7 @@ def fit_priors(
 ) -> torch.nn.ModuleDict:
     """Boltzmann-invert every prior term from the frames' feature histograms.
 
-    :param coords: ``(F, N, 3)`` CG coordinates in Angstrom.
-    :param types: ``(N,)`` bead types.
-    :param masses: ``(N,)`` bead masses.
-    :param neighbor_lists: Prior neighbour lists from :func:`prior_neighbor_lists`.
-    :param temperature: Temperature of the source ensemble in K.
-    :return: Prior name -> ``GradientsOut``-wrapped prior."""
+    :param temperature: Temperature of the source ensemble in K."""
     from mlcg.geometry.statistics import compute_statistics, fit_baseline_models
     from mlcg.nn import Dihedral, GradientsOut, HarmonicAngles, HarmonicBonds, Repulsion
 
@@ -367,26 +304,13 @@ def fit_protein_priors(
 ) -> torch.nn.ModuleDict:
     """Boltzmann-invert the terms of :func:`protein_neighbor_lists` with mlcg's protein classes.
 
-    One molecule's fit; :func:`fit_transferable_priors` pools many topologies into one.
-
-    :param coords: ``(F, N, 3)`` CG coordinates in Angstrom.
-    :param types: ``(N,)`` bead types.
-    :param masses: ``(N,)`` bead masses.
-    :param neighbor_lists: Prior neighbour lists from :func:`protein_neighbor_lists`.
-    :param temperature: Temperature of the source ensemble in K.
-    :return: Prior name -> ``GradientsOut``-wrapped prior."""
+    :param temperature: Temperature of the source ensemble in K."""
     molecule = CGMolecule(coords, types, masses, neighbor_lists)
     return fit_transferable_priors([molecule], temperature, list(neighbor_lists))
 
 
 def collated(coords: np.ndarray, types: Tensor, masses: Tensor, neighbor_lists: dict):
-    """Collate one molecule's CG frames into one batched mlcg ``AtomicData``.
-
-    :param coords: ``(F, N, 3)`` CG coordinates in Angstrom.
-    :param types: ``(N,)`` bead types.
-    :param masses: ``(N,)`` bead masses.
-    :param neighbor_lists: Prior neighbour lists.
-    :return: The collated ``AtomicData``."""
+    """Collate one molecule's CG frames into one batched mlcg ``AtomicData``."""
     molecule = CGMolecule(coords, types, masses, neighbor_lists)
     return collated_molecules([molecule], list(neighbor_lists))
 
@@ -442,13 +366,7 @@ NM_TO_ANGSTROM = 10.0
 
 @dataclass(frozen=True)
 class CGMolecule:
-    """One molecule's contribution to a pooled prior fit.
-
-    :param coords: ``(F, N, 3)`` CG coordinates in Angstrom.
-    :param types: ``(N,)`` bead types.
-    :param masses: ``(N,)`` bead masses.
-    :param neighbor_lists: Its own prior neighbour lists, over its own bead indices.
-    :param name: Label for logs and the fit summary, e.g. the sequence."""
+    """One molecule's contribution to a pooled prior fit."""
 
     coords: np.ndarray
     types: Tensor
@@ -460,7 +378,6 @@ class CGMolecule:
 def term_order(name: str) -> int:
     """Number of beads a protein prior term relates.
 
-    :param name: A term of :func:`protein_neighbor_lists`.
     :return: 2 for bonds and repulsion, 3 for angles, 4 for dihedrals and impropers.
     :raises ValueError: On a name that is none of those."""
     if name.endswith("_bonds") or name == "non_bonded":
@@ -473,11 +390,7 @@ def term_order(name: str) -> int:
 
 
 def empty_neighbor_list(name: str, order: int | None = None) -> dict:
-    """An mlcg neighbour list of the right shape carrying no interaction.
-
-    :param name: The term's name, which becomes its tag.
-    :param order: Beads per interaction; taken from :func:`term_order` when omitted.
-    :return: A neighbour-list dict with a ``(order, 0)`` index mapping."""
+    """An mlcg neighbour list of the right shape carrying no interaction."""
     order = term_order(name) if order is None else order
     return {
         "tag": name,
@@ -493,14 +406,9 @@ def empty_neighbor_list(name: str, order: int | None = None) -> dict:
 def pad_neighbor_lists(neighbor_lists: dict, terms: Iterable[str]) -> dict:
     """Give a molecule an empty entry for every term it does not have.
 
-    ``collate`` raises ``KeyError`` as soon as two items' neighbour-list key sets differ, and they
-    always do across sequences: a ``GV`` dipeptide has no ``VAL_phi`` term and ``MYTSE`` has no
-    ``ALA_phi``. Padding to the union makes a heterogeneous set collatable; an empty term
-    contributes no interaction, so it changes no statistic.
+    ``collate`` raises ``KeyError`` when two items' neighbour-list keys differ, as they do across
+    sequences. An empty term contributes no interaction, so padding changes no statistic.
 
-    :param neighbor_lists: One molecule's neighbour lists.
-    :param terms: The union of term names to pad to.
-    :return: A new dict with the molecule's lists plus an empty one per missing term.
     :raises ValueError: If the molecule carries a term the union does not name."""
     terms = list(terms)
     extra = sorted(set(neighbor_lists) - set(terms))
@@ -514,22 +422,15 @@ def pad_neighbor_lists(neighbor_lists: dict, terms: Iterable[str]) -> dict:
 
 
 def union_terms(molecules: Sequence[CGMolecule]) -> list[str]:
-    """Every term any of the molecules has, sorted.
-
-    :param molecules: The molecules going into one fit.
-    :return: The sorted union of their neighbour-list keys."""
+    """Every term any of the molecules has, sorted."""
     return sorted({name for molecule in molecules for name in molecule.neighbor_lists})
 
 
 def collated_molecules(molecules: Sequence[CGMolecule], terms: Iterable[str] | None = None):
     """Collate the frames of many topologies into one batched mlcg ``AtomicData``.
 
-    ``compute_statistics`` pools by bead-type tuple rather than by molecule, so a collated set of
-    different sequences and lengths fits one shared parameter per type tuple.
+    ``compute_statistics`` pools by bead-type tuple, so different sequences share one parameter per tuple.
 
-    :param molecules: The molecules, each with its own beads and neighbour lists.
-    :param terms: Terms to pad every molecule to; their union when omitted.
-    :return: The collated ``AtomicData``.
     :raises ValueError: If no molecule contributes a frame."""
     from torch_geometric.data.collate import collate
 
@@ -552,10 +453,8 @@ def collated_molecules(molecules: Sequence[CGMolecule], terms: Iterable[str] | N
 def protein_beads(aa_topology: md.Topology) -> tuple[np.ndarray, Tensor, Tensor]:
     """The N CA CB C O beads of an all-atom protein topology, typed as the transferable model does.
 
-    Beads come out in mlcg's order (by residue, then N CA CB C O), whatever order the all-atom
-    topology lists them in.
+    Beads come out in mlcg's order (by residue, then N CA CB C O).
 
-    :param aa_topology: All-atom topology, one protein chain.
     :return: ``(N,)`` all-atom indices, ``(N,)`` bead types and ``(N,)`` bead masses.
     :raises ValueError: On a residue name that is neither standard nor in
         :data:`RESIDUE_ALIASES` -- its beads would otherwise be dropped without a word."""
@@ -588,11 +487,7 @@ def protein_beads(aa_topology: md.Topology) -> tuple[np.ndarray, Tensor, Tensor]
 
 
 def _frame_picks(n_available: int, n_frames: int | None) -> np.ndarray:
-    """Evenly spaced frame indices.
-
-    :param n_available: Frames in the trajectory.
-    :param n_frames: How many to keep; all of them when None or larger than the trajectory.
-    :return: The indices to keep, ascending."""
+    """Evenly spaced frame indices; all of them when ``n_frames`` is None or larger than the trajectory."""
     if n_frames is None or n_frames >= n_available:
         return np.arange(n_available)
     return np.linspace(0, n_available - 1, n_frames).astype(np.int64)
@@ -608,8 +503,6 @@ def load_cg_frames(
     """Read a trajectory, keep the beads and convert nm to Angstrom.
 
     :param trajectory: ``.npz`` with a ``positions`` array, or anything mdtraj reads.
-    :param pdb: The matching all-atom topology (mdtraj needs it for a bare trajectory file).
-    :param indices: All-atom index of each bead.
     :param n_frames: Frames to keep, evenly spaced; all of them when None.
     :param positions_key: Array name holding ``(F, atoms, 3)`` positions in an ``.npz``.
     :return: ``(F, N, 3)`` CG coordinates in Angstrom."""
@@ -634,12 +527,7 @@ def peptide_molecule(
 ) -> CGMolecule:
     """Build one molecule's fit input from its all-atom topology and trajectory.
 
-    :param pdb: All-atom topology; its atom order must match the trajectory's.
-    :param trajectory: ``.npz`` of positions in nm, or anything mdtraj reads.
-    :param n_frames: Frames to keep, evenly spaced; all of them when None.
-    :param positions_key: Array name holding the positions in an ``.npz``.
-    :param name: Label; the trajectory's stem when omitted.
-    :return: The molecule, ready to pool with others."""
+    :param pdb: All-atom topology; its atom order must match the trajectory's."""
     aa_topology = md.load_topology(str(pdb))
     indices, types, masses = protein_beads(aa_topology)
     coords = load_cg_frames(trajectory, pdb, indices, n_frames, positions_key)
@@ -654,14 +542,11 @@ def fit_transferable_priors(
 ) -> torch.nn.ModuleDict:
     """Fit the transferable protein priors from many topologies at once.
 
-    Every molecule's frames go into one collated ``AtomicData``, so each parameter is Boltzmann
-    inverted from the pooled histogram of its bead-type tuple across all of them.
+    Each parameter is Boltzmann inverted from the pooled histogram of its bead-type tuple.
 
-    :param molecules: The molecules, each with its own beads and neighbour lists.
     :param temperature: Temperature of the source ensembles in K (they must share one).
     :param terms: Terms to fit; the molecules' union when omitted. A term no molecule has an
-        interaction for is skipped with a warning rather than fitted from nothing.
-    :return: Prior name -> ``GradientsOut``-wrapped prior."""
+        interaction for is skipped with a warning rather than fitted from nothing."""
     terms = list(terms) if terms is not None else union_terms(molecules)
     data = collated_molecules(molecules, terms)
     return fit_collated_protein_priors(data, terms, 1.0 / (KB_KCAL * temperature))
@@ -670,10 +555,7 @@ def fit_transferable_priors(
 def fit_collated_protein_priors(data, terms: Iterable[str], beta: float) -> torch.nn.ModuleDict:
     """Boltzmann-invert the named protein terms of an already collated ``AtomicData``.
 
-    :param data: The collated ``AtomicData`` from :func:`collated_molecules`.
-    :param terms: Term names to fit.
     :param beta: Inverse temperature in 1/(kcal/mol).
-    :return: Prior name -> ``GradientsOut``-wrapped prior.
     :raises ValueError: On a term with no protein prior class."""
     from mlcg.geometry.statistics import compute_statistics
     from mlcg.nn import Dihedral, GradientsOut, Repulsion
@@ -721,8 +603,7 @@ def prior_modules(priors) -> dict[str, torch.nn.Module]:
     """The analytic priors of a prior set, unwrapped and keyed by term.
 
     :param priors: A ``ModuleDict`` of ``GradientsOut``-wrapped priors, or the ``SumOut`` of a
-        combined checkpoint (whose trainable terms, SchNet, are skipped).
-    :return: Term name -> the prior module itself."""
+        combined checkpoint (whose trainable terms, SchNet, are skipped)."""
     models = getattr(priors, "models", priors)
     unwrapped = {}
     for name, module in models.items():
@@ -733,18 +614,12 @@ def prior_modules(priors) -> dict[str, torch.nn.Module]:
 
 
 def load_prior_modules(path: Path) -> dict[str, torch.nn.Module]:
-    """Read a reference prior set off disk.
-
-    :param path: ``priors.pt``, or a combined model-and-prior checkpoint.
-    :return: Term name -> the prior module itself."""
+    """Read a reference prior set off disk (``priors.pt``, or a combined model-and-prior checkpoint)."""
     return prior_modules(torch.load(str(path), map_location="cpu", weights_only=False))
 
 
 def _parameter_buffers(prior: torch.nn.Module) -> dict[str, Tensor]:
-    """The prior's parameter tensors, indexed by bead-type tuple.
-
-    :param prior: An analytic prior (``Harmonic``, ``Dihedral``, ``Repulsion``, ...).
-    :return: Buffer name -> tensor."""
+    """The prior's parameter tensors, indexed by bead-type tuple."""
     return dict(prior.named_buffers())
 
 
@@ -752,28 +627,18 @@ def _at_key(buffer: Tensor, key: tuple[int, ...]) -> Tensor:
     """One type tuple's slice of a parameter tensor.
 
     ``Dihedral`` keeps its Fourier coefficients as ``(n_degs, *types)``; every other buffer is
-    indexed by the type tuple alone.
-
-    :param buffer: A parameter tensor.
-    :param key: The bead-type tuple.
-    :return: The tensor at that key (a scalar, or one value per Fourier degree)."""
+    indexed by the type tuple alone."""
     return buffer[key] if buffer.ndim == len(key) else buffer[(slice(None), *key)]
 
 
 def canonical_key(key: Iterable[int]) -> tuple[int, ...]:
-    """A type tuple in the orientation-independent form mlcg's symmetrised keys share.
-
-    :param key: A bead-type tuple.
-    :return: The lesser of the tuple and its reverse."""
+    """A type tuple in the orientation-independent form mlcg's symmetrised keys share."""
     key = tuple(int(t) for t in key)
     return min(key, key[::-1])
 
 
 def populated_keys(prior: torch.nn.Module) -> set[tuple[int, ...]]:
-    """The canonical type tuples this prior actually carries parameters for.
-
-    :param prior: An analytic prior.
-    :return: The canonical keys whose parameters are all finite."""
+    """The canonical type tuples this prior actually carries parameters for."""
     buffers = _parameter_buffers(prior)
     keys = set()
     for key in prior.allowed_interaction_keys:
@@ -810,11 +675,9 @@ def drop_unfit_keys(prior: torch.nn.Module) -> int:
 def prior_coverage(priors, reference) -> dict:
     """Which of a reference set's parameter tuples a refit populated.
 
-    A tuple the refit missed is not an error anywhere: the prior simply evaluates to zero for
-    those beads at simulation time, which is why it is reported rather than left to be noticed.
+    A missed tuple is not an error: the prior evaluates to zero for those beads at simulation time,
+    which is why it is reported.
 
-    :param priors: The refit prior set.
-    :param reference: The reference prior set (``ModuleDict`` or ``SumOut``).
     :return: ``n_reference_keys``, ``n_covered``, ``n_missing``, ``missing_terms`` (term ->
         the reference's type tuples the refit does not carry) and ``missing_terms_absent``
         (reference terms the refit has no prior for at all)."""
@@ -837,11 +700,7 @@ def prior_coverage(priors, reference) -> dict:
 
 
 def _grow(buffer: Tensor, shape: tuple[int, ...]) -> Tensor:
-    """A copy of a parameter tensor zero-padded up to the given shape.
-
-    :param buffer: The tensor to grow.
-    :param shape: Target shape, at least as large as the tensor's in every dimension.
-    :return: The padded tensor (the original, when it is already that large)."""
+    """A copy of a parameter tensor zero-padded up to the given shape."""
     if tuple(buffer.shape) == tuple(shape):
         return buffer
     grown = torch.zeros(shape, dtype=buffer.dtype)
@@ -853,8 +712,6 @@ def _merge_term(ours: torch.nn.Module, theirs: torch.nn.Module) -> torch.nn.Modu
     """Fill one refit term's unpopulated type tuples from the reference's.
 
     :param ours: The refit prior, modified in place; its values win wherever it has them.
-    :param theirs: The reference prior for the same term.
-    :return: The merged prior.
     :raises ValueError: If the two do not carry the same parameters (a different Fourier degree,
         say), so their tensors cannot be mixed."""
     mine, reference = _parameter_buffers(ours), _parameter_buffers(theirs)
@@ -883,13 +740,8 @@ def _merge_term(ours: torch.nn.Module, theirs: torch.nn.Module) -> torch.nn.Modu
 def merge_priors(priors, reference) -> torch.nn.ModuleDict:
     """Union-merge a refit prior set onto a reference one: refit values win, the rest falls back.
 
-    This is what makes a hybrid refit possible -- fit only the terms the new ensemble actually
-    improves (the terminal bonds and angles, phi and psi), and keep the reference's parameters
-    everywhere else instead of leaving a zero prior behind.
-
-    :param priors: The refit prior set.
-    :param reference: The reference prior set (``ModuleDict`` or ``SumOut``).
-    :return: A new ``ModuleDict`` of ``GradientsOut``-wrapped priors over the union of terms."""
+    Lets a hybrid refit fit only the terms the new ensemble improves and keep the reference's
+    parameters elsewhere instead of leaving a zero prior behind."""
     from mlcg.nn import GradientsOut
 
     ours, theirs = prior_modules(priors), prior_modules(reference)
@@ -914,14 +766,9 @@ def discover_pairs(
 ) -> list[tuple[Path, Path]]:
     """Sample (pdb, trajectory) pairs, taking from each pattern in turn.
 
-    Round robin over the patterns rather than over their union, so one glob per peptide length
-    gives a sample that spans the lengths evenly however many sequences each length has.
+    Round robin over the patterns, so one glob per peptide length samples the lengths evenly.
 
-    :param trajectories: Trajectory files, glob patterns or directories, each sampled separately.
-    :param pdb_dir: Directory holding ``<trajectory stem>.pdb`` for each one.
     :param n_molecules: How many pairs to keep; all of them when None.
-    :param seed: Seed of the shuffle that picks which sequences.
-    :return: The pairs, as ``(pdb, trajectory)``.
     :raises ValueError: If no pattern matched a trajectory with a topology beside it."""
     rng = np.random.default_rng(seed)
     pools = []
@@ -958,9 +805,7 @@ def discover_pairs(
 def selected_terms(terms: Iterable[str], patterns: Sequence[str] | None) -> list[str]:
     """The terms whose name matches one of the glob patterns.
 
-    :param terms: The available term names.
     :param patterns: ``fnmatch`` patterns, e.g. ``["n_term_*", "*_phi"]``; None keeps every term.
-    :return: The kept terms, sorted.
     :raises ValueError: If a pattern matches nothing, which is always a typo."""
     terms = sorted(terms)
     if patterns is None:
@@ -990,23 +835,12 @@ def build_transferable_priors(
 ) -> dict[str, object]:
     """Fit the transferable protein priors across many peptides and write the mlcg inputs.
 
-    Prior fitting needs coordinates only, so this path takes trajectories directly and never asks
-    for a force-matching dataset. It writes ``priors.pt`` and ``configurations.pt`` exactly as the
-    single-molecule path does, plus a ``priors.json`` carrying the coverage report.
+    Takes trajectories directly, never a force-matching dataset. Writes ``priors.pt`` and
+    ``configurations.pt`` as the single-molecule path does, plus a ``priors.json`` coverage report.
 
-    :param trajectories: Trajectory files, glob patterns or directories; sampled in turn.
-    :param pdb_dir: Directory of the matching all-atom topologies, named by trajectory stem.
-    :param out_dir: Directory to write into; created if missing.
     :param temperature: Temperature of the source ensembles in K.
-    :param n_molecules: Sequences to pool; all the patterns offer when None.
-    :param n_frames: Frames kept per sequence, evenly spaced.
-    :param n_configurations: Molecules written to ``configurations.pt``, one frame each.
-    :param reference: A prior set to report coverage against, and to merge from.
-    :param merge: Fill the type tuples the refit did not populate from ``reference``.
     :param only_terms: ``fnmatch`` patterns limiting which terms are refit (a hybrid refit keeps
         the rest of ``reference``); every term of the sampled molecules when None.
-    :param seed: Seed of the sequence sample.
-    :param positions_key: Array name holding the positions in an ``.npz`` trajectory.
     :return: Summary of what was fit and written, with the coverage report before (``coverage``)
         and, when merging, after the merge (``coverage_merged``).
     :raises ValueError: If ``merge`` or ``only_terms`` is asked for without a ``reference``."""
@@ -1194,11 +1028,6 @@ def prior_forces(
 ) -> np.ndarray:
     """Evaluate the summed prior forces on every frame.
 
-    :param priors: Output of :func:`fit_priors`.
-    :param coords: ``(F, N, 3)`` CG coordinates in Angstrom.
-    :param types: ``(N,)`` bead types.
-    :param masses: ``(N,)`` bead masses.
-    :param neighbor_lists: Prior neighbour lists from :func:`prior_neighbor_lists`.
     :param chunk: Frames per forward.
     :return: ``(F, N, 3)`` prior forces in kcal/mol/Angstrom."""
     from torch_geometric.loader import DataLoader
@@ -1227,13 +1056,9 @@ def build_priors(
     """Fit the priors of a dataset and write ``priors.pt``, the h5 and ``configurations.pt``.
 
     :param dataset_dir: Output directory of :mod:`.cgschnet_dataset` (no prior subtracted).
-    :param fit_frames: Frames, evenly strided, the priors are fit on.
-    :param n_blocks: Contiguous time blocks each run is cut into.
-    :param n_configurations: Evenly spaced frames written as starting configurations.
-    :param scheme: ``"graph"`` for terms read off the all-atom bond graph (any bead set, e.g.
-        a bead map such as ``AL_CG_MAP``), ``"protein"`` for the transferable model's terms on N CA CB C O.
+    :param scheme: ``"graph"`` for terms read off the all-atom bond graph (any bead set), ``"protein"``
+        for the transferable model's terms on N CA CB C O.
     :param chunk: Frames per prior-force forward; lower it when a large molecule runs out of memory.
-    :return: Summary of what was written.
     :raises ValueError: If the dataset already has delta forces, or on an unknown scheme."""
     meta = json.loads((dataset_dir / "dataset.json").read_text())
     if meta["delta_forces"]:

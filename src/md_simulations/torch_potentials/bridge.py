@@ -1,18 +1,8 @@
 """Engine-agnostic differentiable bridge from an ASE ``Calculator`` to PyTorch.
 
-This module is the reusable core of the package. It must never reference a
-specific engine: it only ever calls ``atoms.get_potential_energy()`` and
-``atoms.get_forces()`` through ASE's standardized ``Calculator`` contract.
-
-Convention (enforced everywhere in the public torch API):
-- positions in nanometre (nm)
-- energy in kilojoule per mole (kJ/mol)
-- forces in kJ/mol/nm
-
-ASE calculators are eV/A by contract (that is how *every* backend -- OpenMM,
-LAMMPS, EMT -- reports), so the eV/A <-> kJ/mol/nm conversion happens here, at
-the single torch boundary. Doing it in the bridge (rather than in one
-calculator) keeps the nm/kJ.mol convention identical across every ASE backend."""
+Never references a specific engine: it only calls ``atoms.get_potential_energy()`` and
+``atoms.get_forces()``. The public torch API is nm / kJ/mol / kJ/mol/nm; ASE calculators report
+eV/A, so the conversion lives here, at the single torch boundary, identical for every backend."""
 
 from typing import Any
 
@@ -39,21 +29,14 @@ KCALMOL_TO_KJMOL: float = 4.184
 class EnergyFn(torch.autograd.Function):
     """Differentiable potential energy of an ASE ``Atoms`` object.
 
-    ``forward`` pushes torch positions (nm) into the ``Atoms`` object (converting
-    to ASE's A), triggers the engine to compute energy and forces, and caches the
-    forces in the torch convention. ``backward`` builds the position gradient
-    from those cached forces via the chain rule.
-
-    Only positions are differentiable; the engine itself is opaque to autograd,
-    so this yields first derivatives only (no Hessians, no double-backward)."""
+    ``forward`` pushes torch positions (nm) into the ``Atoms`` object, computes energy and forces and
+    caches the forces; ``backward`` builds the position gradient from them. Only positions are
+    differentiable, and only to first order (no Hessians, no double-backward)."""
 
     @staticmethod
     def forward(ctx: Any, positions: Tensor, atoms: Atoms) -> Tensor:
         """Compute the potential energy for ``positions``.
 
-        :param ctx: Autograd context used to cache forces for ``backward``.
-        :param positions: ``(N, 3)`` atomic positions in nanometre.
-        :param atoms: ASE ``Atoms`` object carrying an attached calculator.
         :return: Scalar potential energy in kJ/mol, differentiable w.r.t. positions."""
         device, dtype = positions.device, positions.dtype
 
@@ -69,14 +52,10 @@ class EnergyFn(torch.autograd.Function):
     def backward(ctx: Any, grad_output: Tensor) -> tuple[Tensor | None, None]:
         """Propagate the upstream gradient into the position gradient.
 
-        Since ``F = -dE/dx``, an upstream loss ``L`` gives
-        ``dL/dx = dL/dE * dE/dx = -grad_output * F`` (all in the kJ/mol, nm
-        convention, so units are consistent end to end).
+        Since ``F = -dE/dx``, ``dL/dx = -grad_output * F`` (kJ/mol, nm throughout).
 
-        :param ctx: Autograd context holding the cached forces (kJ/mol/nm).
-        :param grad_output: Upstream gradient ``dL/dE`` (scalar).
-        :return: Gradient w.r.t. each ``forward`` input, in order; ``None`` for
-            the non-differentiable ``atoms`` argument."""
+            :return: Gradient w.r.t. each ``forward`` input, in order; ``None`` for the
+            non-differentiable ``atoms`` argument."""
         (forces,) = ctx.saved_tensors
         grad_positions = -grad_output * forces  # dL/dx = dL/dE * (-F)
         return grad_positions, None  # None: `atoms` is not differentiable
@@ -85,28 +64,12 @@ class EnergyFn(torch.autograd.Function):
 def potential_energy(positions: Tensor, atoms: Atoms) -> Tensor:
     """Return the differentiable potential energy of ``atoms`` at ``positions``.
 
-    Thin convenience wrapper around :meth:`EnergyFn.apply`.
-
     :param positions: ``(N, 3)`` atomic positions in nanometre. Set
         ``requires_grad=True`` to obtain forces via ``energy.backward()``.
-    :param atoms: ASE ``Atoms`` object with an attached calculator.
-    :return: Scalar potential energy in kJ/mol, differentiable w.r.t. ``positions``.
-
-    Example::
-
-        x = torch.tensor(atoms.get_positions() * 0.1, dtype=torch.float64,
-                         requires_grad=True)          # A -> nm
-        energy = potential_energy(x, atoms)
-        energy.backward()
-        forces = -x.grad  # kJ/mol/nm"""
+    :return: Scalar potential energy in kJ/mol, differentiable w.r.t. ``positions``."""
     return EnergyFn.apply(positions, atoms)
 
 
 def positions_to_nm(atoms: Atoms) -> np.ndarray:
-    """Return an ``Atoms`` object's positions in nanometre (ASE stores them in A).
-
-    Convenience for building the torch input tensor in the package convention.
-
-    :param atoms: ASE ``Atoms`` object.
-    :return: ``(N, 3)`` positions in nanometre."""
+    """Return an ``Atoms`` object's positions in nanometre (ASE stores them in A), shape ``(N, 3)``."""
     return atoms.get_positions() / NM_TO_ANG

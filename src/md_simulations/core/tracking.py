@@ -15,20 +15,12 @@ _R = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole / unit.kelv
 
 
 def run_config(config: Any, output_dir: Path) -> dict[str, Any]:
-    """Build the config a run records: the simulation config plus where its files are.
-
-    :param config: The simulation config.
-    :param output_dir: The directory the simulation writes into.
-    :return: The run config."""
+    """Build the config a run records: the simulation config plus where its files are."""
     return config.model_dump(mode="json") | {"output_dir": str(output_dir.resolve())}
 
 
 def start_run(config: Any, output_dir: Path) -> Run:
-    """Start the Beamtime run of one simulation in ``config.beamtime_group``.
-
-    :param config: The simulation config.
-    :param output_dir: The directory the simulation writes into.
-    :return: The started run; use it as a context manager to record failures."""
+    """Start the Beamtime run of one simulation in ``config.beamtime_group``."""
     return beamtime.init(
         dir=config.beamtime_group,
         name=config.beamtime_name,
@@ -41,12 +33,7 @@ def start_replica_runs(config: Any, output_dir: Path, names: list[str]) -> list[
     """Start one Beamtime run per replica, grouped below ``<beamtime_group>/<beamtime_name>``.
 
     Beamtime's ``init`` keeps one live run per process, so batched replicas are made with its
-    internal API: they capture no output, and a killed job leaves them ``lost``, not ``killed``.
-
-    :param config: The simulation config.
-    :param output_dir: The directory the simulation writes into.
-    :param names: One run name per replica.
-    :return: The started runs; use each as a context manager to record failures."""
+    internal API: they capture no output, and a killed job leaves them ``lost``, not ``killed``."""
     location = locate(f"{config.beamtime_group}/{config.beamtime_name}")
     runs = []
     for i, name in enumerate(names):
@@ -62,15 +49,8 @@ def resume_replica_runs(
 ) -> list[Run]:
     """Continue the runs :func:`start_replica_runs` made, for a simulation resumed from a checkpoint.
 
-    Each run gets a new attempt that resumes at ``step + 1``: Beamtime then supersedes the rows its
-    killed attempt logged after the checkpoint. A run that can no longer be found is started anew.
-
-    :param config: The simulation config.
-    :param output_dir: The directory the simulation writes into.
-    :param names: One run name per replica, used only for runs that have to be started anew.
-    :param run_ids: The id of each run, as recorded in the checkpoint.
-    :param step: The checkpointed step.
-    :return: The started runs; use each as a context manager to record failures."""
+    Each run gets a new attempt resuming at ``step + 1``, so Beamtime supersedes the rows its killed
+    attempt logged after the checkpoint. A run that can no longer be found is started anew."""
     location = locate(f"{config.beamtime_group}/{config.beamtime_name}")
     runs = []
     for i, (name, run_id) in enumerate(zip(names, run_ids)):
@@ -88,29 +68,19 @@ def resume_replica_runs(
 
 
 def kinetic_temperature(kinetic: float, dof: int) -> float:
-    """Convert a kinetic energy into the temperature it corresponds to.
-
-    :param kinetic: Kinetic energy in kJ/mol.
-    :param dof: Degrees of freedom, see :func:`degrees_of_freedom`.
-    :return: The temperature in Kelvin, 0 without degrees of freedom."""
+    """Convert a kinetic energy in kJ/mol into a temperature in Kelvin, 0 without degrees of freedom."""
     return 2.0 * kinetic / (dof * _R) if dof > 0 else 0.0
 
 
 def record_outputs(run: Run, paths: list[Path]) -> None:
-    """Reference the output files of a simulation from its run, leaving them where they are.
-
-    :param run: The run.
-    :param paths: The output files; missing ones are skipped."""
+    """Reference the output files of a simulation from its run, leaving them where they are."""
     for path in paths:
         if path.exists():
             run.artifact(path, kind=path.suffix.lstrip("."), copy=False)
 
 
 def degrees_of_freedom(system: openmm.System) -> int:
-    """Count the degrees of freedom of a system, as OpenMM's ``StateDataReporter`` does.
-
-    :param system: The system.
-    :return: Three per massive particle, less constraints and a centre-of-mass motion remover."""
+    """Count the degrees of freedom of a system, as OpenMM's ``StateDataReporter`` does."""
     massive = [
         system.getParticleMass(i).value_in_unit(unit.dalton) > 0
         for i in range(system.getNumParticles())
@@ -129,28 +99,19 @@ class BeamtimeReporter:
     """OpenMM reporter that logs energies, temperature and speed to a Beamtime run."""
 
     def __init__(self, *, run: Run, report_interval: int) -> None:
-        """Create the reporter.
-
-        :param run: The run to log to.
-        :param report_interval: Steps between logged values."""
+        """Create the reporter."""
         self.run = run
         self.report_interval = report_interval
         self.dof: int | None = None
         self.last: tuple[float, float] | None = None
 
     def describeNextReport(self, simulation: app.Simulation) -> dict[str, Any]:
-        """Ask for energies at the next multiple of the report interval.
-
-        :param simulation: The simulation.
-        :return: OpenMM's report request."""
+        """Ask for energies at the next multiple of the report interval."""
         steps = self.report_interval - simulation.currentStep % self.report_interval
         return {"steps": steps, "periodic": None, "include": ["energy"]}
 
     def report(self, simulation: app.Simulation, state: openmm.State) -> None:
-        """Log the state at the current step.
-
-        :param simulation: The simulation.
-        :param state: The state with energies."""
+        """Log the state at the current step."""
         if self.dof is None:
             self.dof = degrees_of_freedom(simulation.system)
         potential = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)

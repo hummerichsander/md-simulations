@@ -1,24 +1,11 @@
 #!/usr/bin/env python3
 """Fine-tuning helpers for the CGSchNet transferable checkpoint.
 
-mlcg trains the *trainable* part of the model against ``cg_delta_forces`` and only later
-merges the result back with the fixed priors (``mlcg-combine_model``). The shipped
-checkpoint is a ``SumOut`` over 52 terms of which exactly one, ``SchNet``, carries
-parameters — the other 51 are analytic priors whose tensors are buffers, not parameters.
-Two things follow, and this module provides both:
-
-* Training should start from the *pretrained* ``SchNet`` term rather than a fresh one, so
-  :func:`pretrained_schnet` hands ``PLModel`` that exact submodule. Referencing it from a
-  training YAML by ``class_path`` is what makes the run a fine-tune instead of a restart.
-* The merge step afterwards needs the priors on their own, so :func:`write_prior_model`
-  saves the checkpoint with ``SchNet`` dropped.
-
-Splitting train from validation deserves a note. Frames 5 ps apart are far closer than the
-~10 ns correlation time, so a random frame split leaves near-duplicates on both sides and
-reports a validation loss that merely echoes the training loss. :func:`write_multi_h5`
-therefore re-emits a dataset with one molecule group per source run, letting a whole
-trajectory be held out — a split that actually measures generalisation.
-"""
+The checkpoint is a ``SumOut`` whose only trainable term is ``SchNet``; the other 51 are analytic
+priors. :func:`pretrained_schnet` hands ``PLModel`` the pretrained term, :func:`write_prior_model`
+saves the priors alone for the merge, and :func:`write_multi_h5` re-emits a dataset with one group
+per source run so a whole trajectory can be held out (frames 5 ps apart are far closer than the
+~10 ns correlation time, so a random frame split leaks)."""
 
 import argparse
 import logging
@@ -33,11 +20,7 @@ SCHNET_KEY = "SchNet"
 
 
 def load_model(model_file: Path | str, device: str = "cpu"):
-    """Load a re-exported CGSchNet checkpoint.
-
-    :param model_file: Path to the re-exported ``.pt`` (see ``md-sim-cgschnet-reexport``).
-    :param device: Device to map tensors onto.
-    :return: The ``SumOut`` model."""
+    """Load a re-exported CGSchNet checkpoint (``md-sim-cgschnet-reexport``) as its ``SumOut`` model."""
 
     return torch.load(str(model_file), map_location=device, weights_only=False)
 
@@ -45,13 +28,9 @@ def load_model(model_file: Path | str, device: str = "cpu"):
 def pretrained_schnet(model_file: str, device: str = "cpu") -> torch.nn.Module:
     """The pretrained ``SchNet`` term, ready to hand to ``mlcg.pl.PLModel`` as ``model``.
 
-    Returns the term with its ``GradientsOut`` wrapper intact — that wrapper is what turns
-    the energy into the ``forces`` prediction the force-matching loss compares against, so
-    unlike the *evaluation* path (which strips it) training needs it kept.
+    The ``GradientsOut`` wrapper is kept: it turns the energy into the ``forces`` the
+    force-matching loss compares against, unlike the evaluation path, which strips it.
 
-    :param model_file: Path to the re-exported checkpoint.
-    :param device: Device to map tensors onto.
-    :return: The ``GradientsOut``-wrapped SchNet, with pretrained weights.
     :raises KeyError: If the checkpoint has no ``SchNet`` term."""
 
     model = load_model(model_file, device)
@@ -66,15 +45,9 @@ def pretrained_schnet(model_file: str, device: str = "cpu") -> torch.nn.Module:
 class PretrainedSchNet(torch.nn.Module):
     """YAML-referenceable handle on the pretrained ``SchNet`` term.
 
-    ``mlcg.pl.PLModel`` declares ``model: torch.nn.Module``, so a training YAML can only
-    supply it through a ``class_path`` naming an ``nn.Module`` subclass — a plain factory
-    function is rejected. Constructing this class therefore *returns the checkpoint's own
-    submodule* rather than a wrapper around it: ``PLModel.get_model()`` and
-    ``merge_priors_and_checkpoint`` both expect the genuine ``GradientsOut``, and an extra
-    level of nesting would prefix every state-dict key and break the merge.
-
-    :param model_file: Path to the re-exported checkpoint.
-    :param device: Device to map tensors onto."""
+    ``PLModel`` only accepts an ``nn.Module`` ``class_path``, so constructing this *returns the
+    checkpoint's own submodule*, not a wrapper: nesting would prefix every state-dict key and
+    break the merge."""
 
     def __new__(cls, model_file: str, device: str = "cpu") -> torch.nn.Module:  # type: ignore[misc]
         return pretrained_schnet(model_file, device)
@@ -83,9 +56,6 @@ class PretrainedSchNet(torch.nn.Module):
 def write_prior_model(model_file: Path | str, out_file: Path | str) -> int:
     """Save the checkpoint's fixed priors alone, for the post-training merge.
 
-    :param model_file: Path to the re-exported checkpoint.
-    :param out_file: Destination ``.pt``.
-    :return: The number of prior terms written.
     :raises KeyError: If the checkpoint has no ``SchNet`` term to drop."""
 
     model = load_model(model_file)
@@ -108,21 +78,14 @@ def write_multi_h5(
 ) -> list[str]:
     """Write one molecule group per source run under a single metaset.
 
-    Same per-molecule contract as
-    :func:`~md_simulations.prep.cgschnet_dataset.write_h5` — ``cg_coords``,
-    ``cg_delta_forces``, and the mandatory ``cg_embeds`` / ``N_frames`` attributes — but
-    with the frames split back into their originating trajectories. That is what lets
-    ``partition_options`` hold out an entire run for validation instead of interleaved
-    frames, which at this frame spacing would leak almost completely.
+    The per-molecule contract of :func:`~md_simulations.prep.cgschnet_dataset.write_h5`, with the
+    frames split back into their trajectories so ``partition_options`` can hold out a whole run.
 
-    :param path: Output ``.h5`` path.
     :param metaset: Outer group name (the mlcg "metaset").
     :param cg_coords: CG coordinates (frames, n_beads, 3) in Angstrom.
     :param cg_delta_forces: Delta forces (frames, n_beads, 3) in kcal/mol/Angstrom.
-    :param cg_embeds: Per-bead embedding types, shared by every molecule group.
     :param segment_lengths: Frames contributed by each source run, in order.
-    :param names: Molecule group names; defaults to ``seg00``, ``seg01``, ….
-    :return: The molecule names written, in order.
+    :param names: Molecule group names; defaults to ``seg00``, ``seg01``, ....
     :raises ValueError: If the segment lengths do not sum to the frame count."""
 
     import h5py

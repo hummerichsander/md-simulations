@@ -9,13 +9,7 @@ from md_simulations.engines.base import Engine
 
 
 def _parse_mdp(path: Path) -> dict[str, str]:
-    """Parse a GROMACS ``.mdp`` file into a lower-cased key/value dict.
-
-    Comments (``;``) are stripped; keys keep their original ``-``/``_`` form
-    lower-cased.
-
-    :param path: Path to the mdp file.
-    :return: Mapping of option name to value string."""
+    """Parse a GROMACS ``.mdp`` file into a lower-cased key/value dict, dropping ``;`` comments."""
     params: dict[str, str] = {}
     for line in path.read_text().splitlines():
         line = line.split(";", 1)[0].strip()
@@ -27,22 +21,13 @@ def _parse_mdp(path: Path) -> dict[str, str]:
 
 
 class GromacsNativeEngine(Engine):
-    """Native GROMACS MD via ``gmx grompp`` + ``gmx mdrun``.
-
-    Wraps the standard two-step GROMACS flow: preprocess (mdp + gro + top →
-    tpr) then run. Requires a ``gmx`` binary on PATH (e.g. ``module load
-    gromacs/...`` in the SLURM job). Trajectories are written in GROMACS
-    formats (``.xtc``/``.trr``/``.edr``) inside the output directory."""
+    """Native GROMACS MD via ``gmx grompp`` + ``gmx mdrun``; needs a ``gmx`` binary on PATH."""
 
     config: GromacsNativeConfig
 
     def _save_initial_frame(self, gro: Path, output_dir: Path) -> int | None:
-        """Write the input GRO's starting frame to ``initial_structure.pdb``.
+        """Write the input GRO's starting frame to ``initial_structure.pdb`` with mdtraj (no ``gmx`` call).
 
-        Uses mdtraj so no ``gmx`` call is needed for the conversion.
-
-        :param gro: Path to the input GRO coordinate file.
-        :param output_dir: Run output directory.
         :return: The atom count, or None if the conversion failed."""
         import mdtraj as md
 
@@ -56,18 +41,13 @@ class GromacsNativeEngine(Engine):
             return None
 
     def _gmx(self, *cmd: str, cwd: Path) -> None:
-        """Run a ``gmx`` subcommand, streaming output and raising on failure.
-
-        :param cmd: The ``gmx`` subcommand and its arguments.
-        :param cwd: Working directory for the call."""
+        """Run a ``gmx`` subcommand, streaming output and raising on failure."""
         full = [self.config.gmx, *cmd]
         self.logger.info(f"$ {' '.join(full)}  (cwd={cwd})")
         subprocess.run(full, cwd=cwd, check=True)
 
     def run(self) -> Path:
-        """Run grompp and mdrun as one Beamtime run, which captures their output.
-
-        :return: The output directory containing the results."""
+        """Run grompp and mdrun as one Beamtime run, which captures their output."""
         cfg = self.config
         if shutil.which(cfg.gmx) is None:
             raise RuntimeError(
@@ -84,9 +64,7 @@ class GromacsNativeEngine(Engine):
         return output_dir
 
     def simulate(self, output_dir: Path) -> None:
-        """Preprocess and run the simulation with ``gmx``.
-
-        :param output_dir: The directory to write into."""
+        """Preprocess and run the simulation with ``gmx``."""
         cfg = self.config
         gro = cfg.resolve(self.data_root, cfg.input_gro)
         top = cfg.resolve(self.data_root, cfg.top)

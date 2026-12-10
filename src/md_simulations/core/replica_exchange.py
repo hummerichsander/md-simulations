@@ -1,20 +1,8 @@
 """Pure bookkeeping of temperature replica exchange: ladder, swap criterion, statistics.
 
-Nothing here touches OpenMM; :mod:`md_simulations.core.remd` drives the simulations with it.
-
-Swap criterion
---------------
-Two neighbouring temperatures ``i`` and ``j`` (inverse temperatures ``beta_i``, ``beta_j``) hold
-configurations with potential energies ``u_i`` and ``u_j``. Exchanging them changes the joint
-Boltzmann weight by ``exp((beta_i - beta_j) * (u_i - u_j))``, so the swap is accepted with
-probability ``min(1, exp((beta_i - beta_j) * (u_i - u_j)))``. This satisfies detailed balance for
-the product ensemble, provided the velocities are rescaled by ``sqrt(T_new / T_old)`` with the
-move.
-
-Exchanges alternate between the even pairs ``(0, 1), (2, 3), ...`` and the odd pairs
-``(1, 2), (3, 4), ...``; the pairs of one parity are disjoint, so they can all be attempted at
-once.
-"""
+Nothing here touches OpenMM. Neighbours swap with probability
+``min(1, exp((beta_i - beta_j) * (u_i - u_j)))``, which keeps detailed balance if velocities are
+rescaled by ``sqrt(T_new / T_old)``. Even and odd pairs are attempted alternately."""
 
 import math
 from dataclasses import dataclass, field
@@ -26,11 +14,8 @@ Label = Literal["up", "down"] | None
 
 
 def geometric_ladder(t_min: float, t_max: float, n: int) -> list[float]:
-    """Build a geometric temperature ladder, which gives a roughly constant swap rate.
+    """Build a geometric temperature ladder (roughly constant swap rate) of ``n >= 2`` temperatures.
 
-    :param t_min: Lowest temperature in Kelvin.
-    :param t_max: Highest temperature in Kelvin.
-    :param n: Number of temperatures, at least 2.
     :return: The ladder, with exactly ``t_min`` and ``t_max`` as its ends."""
     if n < 2:
         raise ValueError("a ladder needs at least 2 temperatures")
@@ -40,24 +25,14 @@ def geometric_ladder(t_min: float, t_max: float, n: int) -> list[float]:
 
 
 def swap_probability(beta_i: float, beta_j: float, u_i: float, u_j: float) -> float:
-    """Metropolis probability of exchanging the configurations at two temperatures.
-
-    :param beta_i: Inverse temperature of the first slot.
-    :param beta_j: Inverse temperature of the second slot.
-    :param u_i: Potential energy of the configuration currently at ``beta_i``.
-    :param u_j: Potential energy of the configuration currently at ``beta_j``.
-    :return: ``min(1, exp((beta_i - beta_j) * (u_i - u_j)))``."""
+    """Metropolis probability of exchanging the configurations at two temperatures."""
     log_p = (beta_i - beta_j) * (u_i - u_j)
     # exp of a non-positive number cannot overflow, and underflows to 0.
     return 1.0 if log_p >= 0.0 else math.exp(log_p)
 
 
 def attempted_pairs(parity: int, n: int) -> list[int]:
-    """List the lower index ``k`` of every pair ``(k, k + 1)`` attempted at a parity.
-
-    :param parity: 0 for the even pairs, 1 for the odd ones.
-    :param n: Number of temperatures.
-    :return: The lower indices."""
+    """List the lower index ``k`` of every pair ``(k, k + 1)`` attempted at a parity (0 even, 1 odd)."""
     return list(range(parity, n - 1, 2))
 
 
@@ -70,17 +45,12 @@ def attempt_swaps(
 ) -> tuple[list[int], list[int]]:
     """Attempt the neighbour swaps of one parity.
 
-    One uniform number is drawn per attempted pair, whether or not the swap is certain, so a seeded
-    run consumes the same random stream whatever the energies are.
+    One uniform number is drawn per attempted pair, so a seeded run consumes the same random
+    stream whatever the energies are.
 
-    :param energies: ``energies[k]`` is the potential energy of the configuration at temperature
-        ``k``.
-    :param betas: Inverse temperature of every slot, ascending in temperature.
+    :param energies: ``energies[k]`` is the potential energy of the configuration at temperature ``k``.
     :param replica_at: ``replica_at[k]`` is the replica currently at temperature ``k``.
-    :param parity: 0 to attempt the even pairs, 1 for the odd ones.
-    :param rng: The exchange random number generator.
-    :return: The new ``replica_at`` (a permutation of the old one) and the accepted pairs, each
-        given by its lower index ``k``."""
+    :return: The new ``replica_at`` and the accepted pairs, each by its lower index ``k``."""
     new_replica_at = list(replica_at)
     accepted = []
     for k in attempted_pairs(parity, len(betas)):
@@ -95,11 +65,8 @@ def attempt_swaps(
 class ExchangeStats:
     """Swap acceptance per neighbour pair and replica round trips.
 
-    A replica is labelled ``"up"`` when it last touched the lowest temperature and ``"down"`` when
-    it last touched the highest after that. A round trip is a replica labelled ``"down"`` arriving
-    at the lowest temperature again: lowest → highest → lowest.
-
-    :param n: Number of temperatures."""
+    A round trip is a replica that touched the lowest temperature, then the highest, reaching the
+    lowest again."""
 
     n: int
     attempts: list[int] = field(default_factory=list)
@@ -113,12 +80,7 @@ class ExchangeStats:
             self.accepted = [0] * (self.n - 1)
 
     def touch_ends(self, replica_at: list[int]) -> None:
-        """Update labels and the round-trip count from the replicas at the two ends.
-
-        A replica only turns ``"down"`` if it came from the lowest temperature, so one that starts
-        in the middle or on top does not count a round trip it never made.
-
-        :param replica_at: ``replica_at[k]`` is the replica currently at temperature ``k``."""
+        """Update labels and the round-trip count from the replicas at the two ends."""
         if self.labels.get(replica_at[-1]) == "up":
             self.labels[replica_at[-1]] = "down"
         lowest = replica_at[0]
@@ -127,11 +89,7 @@ class ExchangeStats:
         self.labels[lowest] = "up"
 
     def record(self, parity: int, accepted: list[int], replica_at: list[int]) -> None:
-        """Record one exchange attempt.
-
-        :param parity: The parity attempted.
-        :param accepted: Lower indices of the accepted pairs.
-        :param replica_at: The arrangement after the exchange."""
+        """Record one exchange attempt."""
         for k in attempted_pairs(parity, self.n):
             self.attempts[k] += 1
         for k in accepted:
@@ -139,16 +97,11 @@ class ExchangeStats:
         self.touch_ends(replica_at)
 
     def acceptance(self, k: int) -> float:
-        """Running acceptance of the pair ``(k, k + 1)``.
-
-        :param k: Lower index of the pair.
-        :return: Accepted over attempted, 0 before any attempt."""
+        """Running acceptance of the pair ``(k, k + 1)``; 0 before any attempt."""
         return self.accepted[k] / self.attempts[k] if self.attempts[k] else 0.0
 
     def to_dict(self) -> dict:
-        """Serialise to JSON-compatible types.
-
-        :return: The state."""
+        """Serialise to JSON-compatible types."""
         return {
             "n": self.n,
             "attempts": self.attempts,
@@ -159,10 +112,7 @@ class ExchangeStats:
 
     @classmethod
     def from_dict(cls, state: dict) -> "ExchangeStats":
-        """Restore from :meth:`to_dict`.
-
-        :param state: The serialised state.
-        :return: The statistics."""
+        """Restore from :meth:`to_dict`."""
         return cls(
             n=state["n"],
             attempts=list(state["attempts"]),

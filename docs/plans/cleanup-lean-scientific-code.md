@@ -721,7 +721,7 @@ it.
    also delete the blank line before it and move the closing `"""` up to the summary line.
 2. Do not touch any other `:return:` line.
 
-### D5. Trim the redundant `:param` lines and the essay docstrings in `src/` (sonnet) — reproduced
+### D5. Trim the redundant `:param` lines and the essay docstrings in `src/` (sonnet) — reproduced — **done**
 
 - **Touches:** `src/` — expected to touch most modules; in particular
   `src/md_simulations/torch_potentials/build.py` (the `See :func:` blocks),

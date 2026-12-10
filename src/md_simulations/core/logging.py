@@ -5,12 +5,7 @@ from pathlib import Path
 
 
 class RelativeTimeFormatter(logging.Formatter):
-    """Log formatter that prefixes each message with HH:MM:SS elapsed time.
-
-    The clock starts when the formatter is instantiated (i.e. when
-    :func:`setup_logger` is first called), so all timestamps are relative
-    to the start of the simulation process.
-    """
+    """Log formatter that prefixes each message with HH:MM:SS elapsed since it was created."""
 
     def __init__(self, fmt: str | None = None, datefmt: str | None = None) -> None:
         super().__init__(fmt, datefmt)
@@ -31,15 +26,9 @@ def setup_logger(
 ) -> logging.Logger:
     """Create (or retrieve) a named logger with a relative-time console handler.
 
-    Calling this function a second time with the same *name* is safe: existing
-    handlers are cleared before the new one is attached, so log lines are never
-    duplicated.
+    A second call with the same *name* clears the old handlers, so log lines are never duplicated.
 
-    :param name: Logger name, e.g. ``"OpenMM_MD"`` or ``"OpenAWSEM_MD"``.
-    :param output_dir: Output directory (accepted for API symmetry; not used
-        for a file handler here, but callers may extend this).
-    :param log_level: Logging level (default :data:`logging.INFO`).
-    :return: Configured :class:`logging.Logger`."""
+    :param output_dir: Accepted for API symmetry; unused here."""
     logger = logging.getLogger(name)
     logger.setLevel(log_level)
     logger.handlers.clear()

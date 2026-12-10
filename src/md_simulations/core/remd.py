@@ -1,52 +1,20 @@
 """Temperature replica exchange MD (T-REMD) for OpenMM systems.
 
-One :class:`openmm.app.Simulation` per replica runs at a rung of a temperature ladder; every
-``exchange_interval`` steps neighbouring temperatures attempt to swap, with the Metropolis
-criterion of :mod:`md_simulations.core.replica_exchange`. The point is equilibrium sampling at
-the lowest (target) temperature, where barriers are too high for plain MD: configurations
-diffuse up the ladder, cross the barriers hot, and come back down.
+One simulation per replica runs at a rung of a temperature ladder; every ``exchange_interval``
+steps neighbouring temperatures attempt to swap (Metropolis criterion of
+:mod:`md_simulations.core.replica_exchange`). A swap exchanges the *temperatures* of two replicas
+(``integrator.setTemperature``) and rescales their velocities by ``sqrt(T_new / T_old)``; no
+coordinates move and ``replica_at[k]`` is all the bookkeeping. Frames are written before the swap
+of the same step. The system must be NVT: the criterion uses the potential energy only.
 
-Swapping temperatures, not coordinates
---------------------------------------
-Each context is one continuous replica: its positions never jump. A swap changes the
-temperature of two replicas (``integrator.setTemperature``) and rescales their velocities by
-``sqrt(T_new / T_old)`` so the kinetic energy matches the new temperature. This is equivalent to
-exchanging the configurations, but moves no coordinates, and ``replica_at[k]`` (the replica
-currently at temperature ``k``) is all the bookkeeping there is. Frames are written *before* the
-swap of the same step, so a frame belongs to the temperature it was sampled at. The system must
-be NVT: the criterion uses the potential energy only, and a barostat would need the enthalpy.
+Outputs at the target temperature are the plain-MD files plus ``exchanges.csv`` (one row per
+attempt); the other temperatures write into ``T{k:02d}_{T:.0f}K/`` as ``other_output`` says.
 
-Replicas run one after another in one process; :meth:`ReplicaExchange._advance` is the only place
-that steps them, so a thread pool can be added there.
-
-Outputs
--------
-At the target temperature, in the output directory, in the plain-MD file formats (frames every
-``output_freq`` steps): ``trajectory.dcd``, ``energies.csv``, ``forces.npy``,
-``initial_structure.pdb``, ``final_structure.pdb`` (the last sampled frame at the target) and
-``simulation_summary.txt`` with a replica-exchange section. The other temperatures write into
-``T{k:02d}_{T:.0f}K/`` as ``other_output`` says: ``energies.csv`` only, or all three files. Step
-numbers are global, and identical across files. ``exchanges.csv`` has one row per exchange
-attempt: ``step``, ``parity``, ``replica_at_T00, ...`` (who sits at each temperature *after* the
-swap) and ``accepted_T00_T01, ...`` (``1``/``0``, empty for pairs not attempted at that parity).
-
-Restart
--------
-Every ``checkpoint_interval`` steps, after the exchange, ``checkpoint/`` receives each replica's
-``context.createCheckpoint()`` bytes and ``state.json`` (step, ``replica_at``, parity, exchange
-RNG state, statistics, up/down labels, Beamtime run ids). Files are written to a temporary name
-and renamed, and ``state.json`` goes last and names the step of the ``.chk`` files it belongs to,
-so a kill never leaves a mixed checkpoint. Every open output is fsynced before the checkpoint is
-written, so even a node crash cannot leave the checkpoint ahead of its files. Resuming (``md-sim run --resume``) restores the
-contexts, re-applies each integrator's temperature from ``replica_at`` (a checkpoint does not
-carry it), cuts every text output and the DCDs back to the checkpointed step and appends from
-there. Every file must hold exactly the rows or frames the checkpointed step implies, and the output
-intervals must be unchanged (``num_steps`` may grow); otherwise the resume stops. A checkpoint
-without ``--resume`` is an error; nothing is overwritten. OpenMM checkpoints
-are platform- and device-specific: resume on the same platform (CUDA, CPU, ...) and OpenMM
-version the run started on. The integrators' random streams are restored by the platform where it
-supports that, so a resumed run is a valid continuation, not bitwise identical.
-"""
+Every ``checkpoint_interval`` steps ``checkpoint/`` receives each replica's context checkpoint and
+``state.json``, written last and atomically, after every open output is fsynced. ``md-sim run
+--resume`` cuts every output back to the checkpointed step and appends; the output intervals must
+be unchanged and the platform and OpenMM version the same, and a checkpoint without ``--resume``
+is an error. The resumed run is a valid continuation, not bitwise identical."""
 
 import json
 import logging
@@ -96,12 +64,8 @@ _BAROSTATS = (
 def _complete_rows(path: Path, step: int, rows: int) -> None:
     """Cut a CSV with a header and a ``step`` first column back to the rows up to *step*.
 
-    A trailing line a kill cut short is dropped as well.
-
-    :param path: The file, replaced in place.
-    :param step: The last step to keep.
-    :param rows: The number of rows the checkpoint implies; fewer is an error, since appending
-        after missing rows would shift this file against the others."""
+    A trailing line a kill cut short is dropped as well. Fewer than *rows* rows is an error, since
+    appending after missing rows would shift this file against the others."""
     kept = _rewrite_lines(
         path, lambda i, line: i == 0 or (line.endswith("\n") and int(line.split(",")[0]) <= step)
     )
@@ -112,10 +76,7 @@ def _complete_rows(path: Path, step: int, rows: int) -> None:
 
 
 def resolve_ladder(config: Any) -> list[float]:
-    """Resolve the temperature ladder of a simulation config.
-
-    :param config: A simulation config with a ``replica_exchange`` block.
-    :return: The temperatures in Kelvin, ascending, starting at ``config.temperature``."""
+    """Resolve the temperature ladder of a simulation config, in Kelvin, ascending, from ``config.temperature``."""
     rex = config.replica_exchange
     if rex.temperatures is not None:
         return list(rex.temperatures)
@@ -123,36 +84,24 @@ def resolve_ladder(config: Any) -> list[float]:
 
 
 def temperature_names(temperatures: list[float]) -> list[str]:
-    """Name every temperature, for its output folder and Beamtime run.
-
-    :param temperatures: The ladder.
-    :return: ``T{k:02d}_{T:.0f}K`` for each rung."""
+    """Name every temperature as ``T{k:02d}_{T:.0f}K``, for its output folder and Beamtime run."""
     return [f"T{k:02d}_{t:.0f}K" for k, t in enumerate(temperatures)]
 
 
 def rescale_velocities(simulation: app.Simulation, factor: float) -> None:
-    """Scale the velocities of a simulation, which scales its kinetic energy by ``factor**2``.
-
-    :param simulation: The simulation.
-    :param factor: The velocity factor."""
+    """Scale the velocities of a simulation, which scales its kinetic energy by ``factor**2``."""
     velocities = simulation.context.getState(getVelocities=True).getVelocities(asNumpy=True)
     simulation.context.setVelocities(velocities * factor)
 
 
 def read_checkpoint(output_dir: Path) -> dict | None:
-    """Read the state of the checkpoint in an output directory.
-
-    :param output_dir: The output directory of a replica-exchange run.
-    :return: The content of ``checkpoint/state.json``, or ``None`` without a checkpoint."""
+    """Read ``checkpoint/state.json`` of an output directory, or ``None`` without a checkpoint."""
     path = output_dir / CHECKPOINT_DIR / CHECKPOINT_STATE
     return json.loads(path.read_text()) if path.exists() else None
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
-    """Write a file so that readers see the old or the new content, never a part.
-
-    :param path: Destination.
-    :param data: The content."""
+    """Write a file so that readers see the old or the new content, never a part."""
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "wb") as f:
         f.write(data)
@@ -162,11 +111,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 def _rewrite_lines(path: Path, keep: Callable[[int, str], bool]) -> int:
-    """Keep only some lines of a text file, streaming.
-
-    :param path: The file, replaced in place.
-    :param keep: Called with the line index and the line; the line is kept if it returns true.
-    :return: The number of lines kept."""
+    """Keep only some lines of a text file, streaming; the file is replaced in place."""
     tmp = path.with_name(path.name + ".tmp")
     kept = 0
     with open(path) as src, open(tmp, "w") as dst:
@@ -179,10 +124,7 @@ def _rewrite_lines(path: Path, keep: Callable[[int, str], bool]) -> int:
 
 
 def truncate_dcd(path: Path, frames: int) -> None:
-    """Cut a DCD back to its first frames and fix its header, so it can be appended to.
-
-    :param path: The DCD file written by :class:`openmm.app.DCDFile`.
-    :param frames: The number of frames to keep."""
+    """Cut a DCD back to its first frames and fix its header, so it can be appended to."""
     with open(path, "r+b") as f:
         header = f.read(276)
         first_step, interval = struct.unpack_from("<ii", header, 12)
@@ -200,16 +142,7 @@ def truncate_dcd(path: Path, frames: int) -> None:
 
 
 class FrameWriter:
-    """The files of one temperature: ``energies.csv``, plus trajectory and forces when ``full``.
-
-    Writes the formats of :func:`md_simulations.core.reporters.add_standard_reporters`.
-
-    :param directory: Where the files go.
-    :param topology: Topology for the DCD.
-    :param timestep: Integrator step size, for the DCD header.
-    :param interval: Steps between frames.
-    :param full: Also write ``trajectory.dcd`` and ``forces.npy``.
-    :param resume_step: When given, reopen the files of an earlier run, cut back to this step."""
+    """The files of one temperature: ``energies.csv``, plus trajectory and forces when ``full``."""
 
     def __init__(
         self,
@@ -250,17 +183,11 @@ class FrameWriter:
             )
 
     def due(self, step: int) -> bool:
-        """Whether a frame is written at *step*.
-
-        :param step: The global step.
-        :return: ``True`` on a multiple of the interval."""
+        """Whether a frame is written at *step*."""
         return step % self.interval == 0
 
     def write(self, step: int, state: openmm.State) -> None:
-        """Write one frame.
-
-        :param step: The global step.
-        :param state: A state with the energy, and positions and forces if ``full``."""
+        """Write one frame; *state* carries positions and forces if ``full``."""
         self._energies.write(f"{step},{state.getPotentialEnergy().value_in_unit(_KJ)}\n")
         self._energies.flush()
         if self._dcd is not None and self._forces is not None:
@@ -287,15 +214,8 @@ class FrameWriter:
 class ReplicaExchange:
     """Run T-REMD on one system, see the module docstring.
 
-    :param topology: Topology of the system.
-    :param system: The OpenMM system, shared by all replicas.
-    :param positions: Initial positions, the same for all replicas.
     :param box_vectors: Periodic box vectors to set on every context, or ``None``.
-    :param config: The simulation config, with a ``replica_exchange`` block.
-    :param output_dir: The directory to write into.
-    :param runs: One Beamtime run per temperature, in ladder order.
-    :param logger: Logger for progress messages.
-    :param initialize_velocities: Draw velocities at each replica's temperature at the start."""
+    :param runs: One Beamtime run per temperature, in ladder order."""
 
     def __init__(
         self,
@@ -352,18 +272,11 @@ class ReplicaExchange:
 
     @property
     def indices(self) -> range:
-        """The replica indices, which are also the starting temperature indices.
-
-        :return: ``range(n_temperatures)``."""
+        """The replica indices, which are also the starting temperature indices."""
         return range(len(self.temperatures))
 
     def _create_simulation(self, r: int, positions: Any, box_vectors: Any | None) -> app.Simulation:
-        """Build the simulation of replica *r*, starting at temperature ``r``.
-
-        :param r: The replica index.
-        :param positions: Initial positions.
-        :param box_vectors: Periodic box vectors, or ``None``.
-        :return: The simulation."""
+        """Build the simulation of replica *r*, starting at temperature ``r``."""
         cfg = self.config
         integrator = create_integrator(
             self.temperatures[r], cfg.friction, cfg.timestep, kind=cfg.integrator
@@ -377,9 +290,7 @@ class ReplicaExchange:
         return simulation
 
     def run(self, resume: dict | None = None) -> None:
-        """Run to ``num_steps``, from the start or from a checkpoint.
-
-        :param resume: The state of a checkpoint (:func:`read_checkpoint`), or ``None`` to start."""
+        """Run to ``num_steps``, from the start or from a checkpoint state (:func:`read_checkpoint`)."""
         cfg = self.config
         if resume is None:
             self._initialise()
@@ -426,9 +337,7 @@ class ReplicaExchange:
         self.stats.touch_ends(self.replica_at)
 
     def _restore(self, state: dict) -> None:
-        """Restore the contexts and the exchange state of a checkpoint.
-
-        :param state: The content of ``state.json``."""
+        """Restore the contexts and the exchange state of a checkpoint."""
         saved = state["temperatures"]
         if len(saved) != len(self.temperatures) or not np.allclose(saved, self.temperatures):
             raise ValueError(f"the checkpoint ladder {saved} differs from {self.temperatures}")
@@ -457,9 +366,7 @@ class ReplicaExchange:
         self.logger.info(f"Restored the checkpoint at step {self.step:,}.")
 
     def _open_outputs(self, resume: dict | None) -> None:
-        """Open every output file, fresh or cut back to the checkpoint.
-
-        :param resume: The checkpoint state, or ``None`` for a fresh run."""
+        """Open every output file, fresh or cut back to the checkpoint."""
         cfg, rex = self.config, self.rex
         resume_step = None if resume is None else resume["step"]
         timestep = self.simulations[0].integrator.getStepSize()
@@ -504,9 +411,7 @@ class ReplicaExchange:
             self._exchanges.close()
 
     def _advance(self, n_steps: int) -> None:
-        """Step every replica, the only place that does.
-
-        :param n_steps: Steps to take."""
+        """Step every replica, the only place that does."""
         for simulation in self.simulations:
             simulation.step(n_steps)
 
@@ -533,9 +438,7 @@ class ReplicaExchange:
             self._checkpoint()
 
     def _sample(self) -> list[openmm.State]:
-        """Read the state of the replica at every temperature.
-
-        :return: The states in ladder order, with positions and forces where a writer wants them."""
+        """Read the states in ladder order, with positions and forces where a writer wants them."""
         states = []
         for k, r in enumerate(self.replica_at):
             writer = self.writers[k]
@@ -552,9 +455,7 @@ class ReplicaExchange:
         return states
 
     def _exchange(self, states: list[openmm.State]) -> None:
-        """Attempt the swaps of the current parity and move the temperatures.
-
-        :param states: The states at every temperature, from before the swap."""
+        """Attempt the swaps of the current parity and move the temperatures."""
         energies = [s.getPotentialEnergy().value_in_unit(_KJ) for s in states]
         new_replica_at, accepted = attempt_swaps(
             energies, self.betas, self.replica_at, self.parity, self.rng
@@ -580,9 +481,7 @@ class ReplicaExchange:
         self.parity = 1 - self.parity
 
     def _log_runs(self, states: list[openmm.State]) -> None:
-        """Log every temperature's state, and the exchange statistics, to its Beamtime run.
-
-        :param states: The states at every temperature, from before the last swap."""
+        """Log every temperature's state, and the exchange statistics, to its Beamtime run."""
         now = time.time()
         ps = states[0].getTime().value_in_unit(unit.picosecond)
         speed = None
@@ -606,9 +505,7 @@ class ReplicaExchange:
             run.log(values, step=self.step)
 
     def _grid(self) -> dict:
-        """Describe what the output files are cut by, which a resume must not change.
-
-        :return: The intervals, and the atom count."""
+        """Describe what the output files are cut by, which a resume must not change."""
         other = None if self.rex.other_output == "none" else self.other_freq
         return {
             "output_freq": self.config.output_freq,

@@ -1,33 +1,14 @@
 """Give an existing trajectory's constrained bond lengths their thermal width, analytically.
 
-A trajectory produced with ``constraints: hbonds`` has every bond to hydrogen frozen at exactly its
-equilibrium length, so those coordinates carry no thermal variance at all -- measured std 0.40 pm
-against an XTC quantization floor of 0.41. That is fatal for anything that reweights a generative
-model against the all-atom potential: the model still generates them, while the constrained
-Hamiltonian OpenMM builds has no bond term on them and so scores them not at all. A subspace where
-the proposal is narrow and the target flat contributes ``d / 2`` nats squared to the variance of the
-log-weights -- 8.1 nats for trp-cage's 136 bonds -- and no amount of training removes it.
+Under ``constraints: hbonds`` every X-H bond sits at exactly its equilibrium length, which breaks
+reweighting a generative model against the all-atom potential (the model generates them, the
+constrained Hamiltonian scores them not at all; 8.1 nats of log-weight variance for trp-cage).
+Each bond length is drawn independently from ``N(r0, sqrt(kT / k))``, exact to ~0.2%, by sliding
+the hydrogen along its bond axis, so angles and torsions are preserved.
+``sampling/equilibrate_h_bonds.py`` samples the conditional by dynamics instead.
 
-``sampling/equilibrate_h_bonds.py`` repairs this by integrating each frame's constrained bonds in
-the unconstrained potential at frozen heavy atoms, which samples the conditional
-``p(x_H | x_heavy)`` exactly. But the distribution that conditional is close to is known in closed
-form. The bond term OpenMM deleted is separable, and the
-residual coupling of a bond length to everything else measures 650 against the bond's own
-285000 kJ/mol/nm^2 -- 0.2% -- so
-
-    d_i ~ N(r0_i, sqrt(kT / k_i))    independently per bond
-
-to that accuracy. Drawing it directly is exact by construction rather than by convergence, costs no
-dynamics at all, and moves nothing except the one coordinate that was broken: the hydrogen slides
-along its existing bond axis, so every bond angle and torsion it participates in is preserved
-exactly. The residual is not nothing, though -- the two widths differ by a few percent -- so an
-ensemble that is itself a reference is better equilibrated than drawn.
-
-``r0`` and ``k`` are read off the ``HarmonicBondForce`` of the system built with
-``constraints: none``, which is the only build that has them -- under ``hbonds`` those terms are
-deleted. Which bonds to resample is taken from the *constrained* twin of the same config rather than
-assumed to be "the hydrogens", so the set is exactly what the reference simulation froze.
-"""
+``r0`` and ``k`` come from the ``constraints: none`` build; the bonds to resample come from the
+*constrained* twin of the same config, so the set is what the reference simulation froze."""
 
 import argparse
 import logging
@@ -48,12 +29,7 @@ BOLTZMANN = 8.314462618e-3  # kJ/mol/K
 
 
 def _build(config: SimulationConfig, data_root: Path, logger: logging.Logger) -> openmm.System:
-    """Build the OpenMM system for a configuration.
-
-    :param config: The simulation configuration.
-    :param data_root: Root the configuration's paths resolve against.
-    :param logger: Logger handed to the engine.
-    :return: The built OpenMM system."""
+    """Build the OpenMM system for a configuration."""
     engine = build_engine(config, data_root, logger)
     if not isinstance(engine, OpenMMEngine):
         raise NotImplementedError(f"resampling needs an OpenMM engine, got {config.engine!r}")
@@ -69,15 +45,7 @@ def constrained_bond_parameters(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Find the bonds a reference simulation constrained, and their harmonic parameters.
 
-    The set is read from the *constrained* twin of ``config`` rather than inferred from element
-    names, so it is exactly what the reference simulation froze -- including under
-    ``allbonds``. The force constants come from the unconstrained build, the only one that has
-    them.
-
     :param config: An unconstrained configuration (``constraints: none``).
-    :param data_root: Root the configuration's paths resolve against.
-    :param constrained_as: The constraint scheme the reference trajectory was produced with.
-    :param logger: Logger for progress messages.
     :return: The moving atom indices, their anchor atom indices, the equilibrium lengths in nm,
         and the Gaussian widths ``sqrt(kT / k)`` in nm."""
     if getattr(config, "constraints", None) != "none":
@@ -149,15 +117,11 @@ def resample_bond_lengths(
 ) -> np.ndarray:
     """Redraw each named bond length from its Boltzmann distribution, keeping its direction.
 
-    A pure radial move: only the moving atom's distance from its anchor changes, so every bond
-    angle and torsion the pair takes part in survives exactly, and no other atom is touched.
-
     :param positions: Input coordinates, ``(F, N, 3)`` in nanometre.
     :param movers: Index of the atom to move, per bond.
     :param anchors: Index of the atom it is measured from, per bond.
     :param r0: Equilibrium length per bond, in nanometre.
     :param sigma: Gaussian width per bond, in nanometre.
-    :param rng: Random generator for the draws.
     :return: The resampled coordinates, ``(F, N, 3)`` in nanometre."""
     out = positions.copy()
 
@@ -185,21 +149,8 @@ def resample_trajectory(
 ) -> tuple[int, np.ndarray, np.ndarray]:
     """Resample a trajectory file chunk by chunk, so memory stays flat in the trajectory length.
 
-    Frames are drawn independently and a generator's draws do not depend on how they are split, so
-    the output is bit-identical to resampling the whole trajectory at once.
-
-    :param trajectory: Input trajectory path.
-    :param topology: Topology of the input trajectory.
-    :param out: Output trajectory path; the format follows its extension.
-    :param movers: Index of the atom to move, per bond.
-    :param anchors: Index of the atom it is measured from, per bond.
-    :param r0: Equilibrium length per bond, in nanometre.
-    :param sigma: Gaussian width per bond, in nanometre.
-    :param rng: Random generator for the draws.
-    :param start: First input frame to take.
     :param stop: Stop before this input frame, or ``None`` for the end.
     :param stride: Take every ``stride``-th input frame.
-    :param chunk: Number of frames held in memory at once.
     :return: The number of frames written, and the per-bond length std before and after, in nm."""
     import mdtraj as md
     from mdtraj.formats import TRRTrajectoryFile, XTCTrajectoryFile

@@ -1,20 +1,13 @@
 #!/usr/bin/env python3
 """Write individual frames of a trajectory out as PDB files, one per frame.
 
-Turns selected frames of an existing trajectory into starting structures for new simulations,
-which the engines take as ``input_pdb``. Provenance (source trajectory, topology, frame index)
-goes into REMARK lines of each PDB, so a run's ``initial_structure.pdb`` can always be traced back
-to the frame it came from.
-
-Note that a PDB stores coordinates to three decimals in Angstrom, i.e. 0.001 A = 1e-4 nm. That is
-far below the scale of any structural observable, but it does mean the written frame is not
-bit-identical to the source frame.
+Provenance (source trajectory, topology, frame index) goes into REMARK lines. A PDB stores
+coordinates to 0.001 A, so a written frame is not bit-identical to its source.
 
 Usage::
 
     md-sim-extract-frames --trajectory traj.trr --topology top.pdb \\
-        --frames 0 1 2 3 4 5 -o <data-root>/pdbs/<system>-rep
-"""
+        --frames 0 1 2 3 4 5 -o <data-root>/pdbs/<system>-rep"""
 
 import argparse
 from pathlib import Path
@@ -28,13 +21,8 @@ def extract_frames(
     frames: list[int],
     out_prefix: str | Path,
 ) -> list[Path]:
-    """Write each of *frames* to ``<out_prefix><index>.pdb``.
+    """Write each of *frames* to ``<out_prefix><index>.pdb`` and return the paths, in order.
 
-    :param trajectory: Trajectory file, any format mdtraj reads.
-    :param topology: Topology file the trajectory is read against.
-    :param frames: Zero-based frame indices.
-    :param out_prefix: Output path prefix; the frame's position in *frames* is appended.
-    :return: The paths written, in the order of *frames*.
     :raises ValueError: If a requested frame is out of range."""
     traj = md.load(str(trajectory), top=str(topology))
     out_of_range = [f for f in frames if f >= traj.n_frames or f < -traj.n_frames]

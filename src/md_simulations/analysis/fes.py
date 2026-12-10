@@ -1,9 +1,4 @@
-"""Shared trajectory loading and free-energy-surface helpers.
-
-Engine-agnostic building blocks reused by the analysis scripts (TICA and
-collective variables): trajectory loading, periodic-image sanitising, and the
-smoothed 2-D free-energy histogram. Depends only on ``mdtraj``/``numpy``/``scipy``.
-"""
+"""Shared trajectory loading and free-energy-surface helpers for the TICA and CV scripts."""
 
 from pathlib import Path
 
@@ -13,13 +8,8 @@ import numpy as np
 def drop_spurious_box(traj):
     """Drop an unphysical unit cell smaller than the molecule it contains.
 
-    Implicit-solvent runs still write a placeholder unit cell to the trajectory,
-    which would wrap the whole molecule onto a point. A real periodic box must be
-    able to contain the molecule, so any box smaller than the molecule's span is
-    dropped (leaving the trajectory non-periodic).
-
-    :param traj: An ``mdtraj.Trajectory``.
-    :return: The trajectory, modified in place (box cleared if spurious)."""
+    Implicit-solvent runs write a placeholder cell that would wrap the molecule onto a point; the
+    trajectory is left non-periodic. Modifies *traj* in place."""
     if traj.unitcell_lengths is None:
         return traj
     span = np.linalg.norm(traj.xyz.max(axis=1) - traj.xyz.min(axis=1), axis=1).max()
@@ -29,15 +19,10 @@ def drop_spurious_box(traj):
 
 
 def make_ca_whole(traj):
-    """Make a sliced Cα chain whole across periodic boundaries.
+    """Make a sliced Cα chain whole across periodic boundaries, in place.
 
-    Bonds consecutive Cα atoms so mdtraj can walk the chain and apply the
-    minimum-image convention bond-by-bond (consecutive Cαs are ~0.38 nm apart,
-    well within L/2, so this is robust even for extended states). Spurious
-    implicit-solvent boxes are dropped first via :func:`drop_spurious_box`.
-
-    :param traj: Cα-only ``mdtraj.Trajectory``.
-    :return: The trajectory made whole, modified in place."""
+    Consecutive Cα atoms are bonded so mdtraj can apply the minimum image bond-by-bond; spurious
+    boxes are dropped first via :func:`drop_spurious_box`."""
     drop_spurious_box(traj)
     if traj.unitcell_lengths is None:
         return traj
@@ -51,12 +36,9 @@ def make_ca_whole(traj):
 def load_segments(pdb: str | Path, frames: list[str | Path], stride: int = 1) -> list:
     """Load trajectory files as separate segments, one per file.
 
-    Keeping the files apart matters wherever consecutive frames are assumed to be
-    consecutive in *time*: independent replicas concatenated into one series would
-    contribute a spurious jump at every seam (a fake transition when counting basin
-    crossings, a bogus lagged pair when fitting TICA).
+    Keeping files apart avoids a spurious jump at every seam of concatenated replicas (a fake
+    transition, a bogus lagged pair in TICA).
 
-    :param pdb: Path to a PDB providing the topology.
     :param frames: One or more trajectory files (any mdtraj-readable format).
     :param stride: Keep every ``stride``-th frame.
     :return: One ``mdtraj.Trajectory`` per input file, in order."""
@@ -66,12 +48,9 @@ def load_segments(pdb: str | Path, frames: list[str | Path], stride: int = 1) ->
 
 
 def load_trajectory(pdb: str | Path, frames: list[str | Path], stride: int = 1):
-    """Load one or more trajectory files against a PDB topology.
+    """Load one or more trajectory files against a PDB topology, concatenated.
 
-    :param pdb: Path to a PDB providing the topology.
-    :param frames: One or more trajectory files (any mdtraj-readable format).
-    :param stride: Keep every ``stride``-th frame.
-    :return: A single concatenated ``mdtraj.Trajectory``."""
+    :param stride: Keep every ``stride``-th frame."""
     import mdtraj as md
 
     parts = load_segments(pdb, frames, stride)
@@ -87,12 +66,8 @@ def free_energy_1d(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Smoothed 1-D free energy ``-kT ln p`` (kT = 1) on a histogram grid.
 
-    :param x: The coordinate.
-    :param bins: Number of histogram bins.
-    :param sigma: Gaussian smoothing width in bins.
-    :param f_max: Free-energy ceiling; higher values are set to NaN. Pass ``np.inf``
-        to keep the whole surface, which basin location needs — a rarely visited
-        well can sit far above any plotting ceiling.
+    :param f_max: Free-energy ceiling; higher values are set to NaN. Pass ``np.inf`` to keep the
+        whole surface, which basin location needs.
     :param x_range: Optional ``(min, max)`` histogram span; defaults to the data extent.
     :return: ``(centres, F)``, both of shape ``(bins,)``."""
     from scipy.ndimage import gaussian_filter
@@ -119,15 +94,9 @@ def free_energy_2d(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Smoothed 2-D free energy ``-kT ln p`` (kT = 1) on a histogram grid.
 
-    :param x: First coordinate.
-    :param y: Second coordinate.
-    :param bins: Histogram bins per axis.
-    :param sigma: Gaussian smoothing width in bins.
     :param f_max: Free-energy ceiling; higher values are set to NaN.
-    :param x_range: Optional ``(min, max)`` histogram span for x; defaults to the
-        data extent. Set it to the plot limits so the surface fills the axes.
-    :param y_range: Optional ``(min, max)`` histogram span for y.
-    :return: ``(x_centres, y_centres, F)`` with ``F`` of shape ``(bins, bins)``."""
+    :param x_range: Optional ``(min, max)`` histogram span for x; defaults to the data extent.
+    :param y_range: Optional ``(min, max)`` histogram span for y."""
     from scipy.ndimage import gaussian_filter
 
     hist_range = None if x_range is None and y_range is None else [x_range, y_range]

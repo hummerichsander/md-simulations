@@ -1,19 +1,10 @@
 """Hold a subset of atoms immobile, so a run samples the conditional of the rest.
 
-Freezing sets the mass of the selected atoms to zero. OpenMM reads a zero mass as an inverse mass
-of zero, i.e. the particle is left out of the equations of motion entirely rather than made
-infinitely heavy, so the remaining atoms sample the Boltzmann distribution conditioned on the
-frozen coordinates *exactly*. A stiff positional restraint would instead leave a thermal smear of
-width ``sqrt(kT/k)`` on the conditioning coordinates, and would add its energy to the total force
-that ``ForceReporter`` writes.
-
-The one restriction is constraints: OpenMM refuses, at context creation, any constraint that
-involves a massless particle, because SHAKE/CCMA/SETTLE enforce a constraint by splitting the
-correction between two mobile partners in proportion to inverse mass, and a frozen partner can
-absorb none of it. :func:`freeze_atoms` therefore checks the constraints up front and raises a
-message that names the offending bond, instead of letting a cryptic OpenMM exception surface once
-the job is already on a GPU.
-"""
+Freezing sets the mass to zero: OpenMM then leaves the particle out of the equations of motion,
+so the rest sample the conditioned Boltzmann distribution exactly (a stiff restraint would leave a
+thermal smear and add its energy to the forces ``ForceReporter`` writes). OpenMM refuses any
+constraint involving a massless particle, so :func:`freeze_atoms` checks up front and names the
+offending bond instead of failing cryptically on the GPU."""
 
 import logging
 
@@ -27,9 +18,6 @@ from md_simulations.config import FrozenAtomsConfig
 def resolve_frozen_atoms(topology: app.Topology, spec: FrozenAtomsConfig) -> list[int]:
     """Resolve a frozen-atom selection against a built topology.
 
-    :param topology: The topology the system was built from.
-    :param spec: The selection, by atom name or by index.
-    :return: The selected atom indices, ascending.
     :raises ValueError: If the selection is empty, out of range, or of an unexpected size."""
     n_atoms = topology.getNumAtoms()
     if spec.indices is not None:
@@ -58,11 +46,7 @@ def resolve_frozen_atoms(topology: app.Topology, spec: FrozenAtomsConfig) -> lis
 
 
 def _constraints_touching(system: openmm.System, frozen: set[int]) -> list[tuple[int, int]]:
-    """List the constraints of *system* that involve a frozen atom.
-
-    :param system: The system.
-    :param frozen: Indices to be frozen.
-    :return: The ``(p1, p2)`` pairs of the offending constraints."""
+    """List the ``(p1, p2)`` pairs of the constraints of *system* that involve a frozen atom."""
     pairs = []
     for i in range(system.getNumConstraints()):
         p1, p2, _ = system.getConstraintParameters(i)
@@ -79,16 +63,10 @@ def freeze_atoms(
 ) -> list[int]:
     """Freeze the selected atoms of *system* in place, by setting their mass to zero.
 
-    Also removes the centre-of-mass motion remover: with atoms frozen there is no centre-of-mass
-    motion to remove, and leaving it in makes both OpenMM's ``StateDataReporter`` and
-    :func:`md_simulations.core.tracking.degrees_of_freedom` subtract three degrees of freedom that
-    the system does not have.
+    Also removes the centre-of-mass motion remover, whose three degrees of freedom the frozen system
+    no longer has (``StateDataReporter`` and :func:`md_simulations.core.tracking.degrees_of_freedom`
+    would otherwise subtract them).
 
-    :param system: The system to modify in place.
-    :param topology: The topology the system was built from.
-    :param spec: The selection, by atom name or by index.
-    :param logger: Optional logger.
-    :return: The frozen atom indices, ascending.
     :raises ValueError: If a constraint involves a frozen atom, or the selection is invalid."""
     log = logger or logging.getLogger(__name__)
     indices = resolve_frozen_atoms(topology, spec)

@@ -19,16 +19,9 @@ __all__ = ["EXTRA_HINT", "BuiltSystem", "Engine", "OpenMMEngine", "build_engine"
 def build_engine(
     config: SimulationConfig, data_root: Path, logger: logging.Logger, resume: bool = False
 ) -> Engine:
-    """Instantiate the engine matching ``config.engine``.
+    """Instantiate the engine matching ``config.engine``; AWSEM and native GROMACS are imported lazily.
 
-    Engines with optional/heavy dependencies (AWSEM, native GROMACS) are
-    imported lazily so the core install stays light.
-
-    :param config: A validated engine-specific config model.
-    :param data_root: Root directory for resolving input/output paths.
-    :param logger: Logger for progress messages.
-    :param resume: Continue from a checkpoint (replica exchange only).
-    :return: The instantiated :class:`Engine`."""
+    :param resume: Continue from a checkpoint (replica exchange only)."""
     match config.engine:
         case "amber":
             from md_simulations.engines.amber import AmberEngine

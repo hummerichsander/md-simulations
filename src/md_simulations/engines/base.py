@@ -48,11 +48,7 @@ OUTPUT_FILES = (
 class BuiltSystem:
     """The pieces an OpenMM engine produces before simulation starts.
 
-    :param topology: OpenMM topology describing the (possibly solvated) system.
-    :param system: The parameterised OpenMM system (forces added).
-    :param positions: Initial atomic/bead positions.
-    :param box_vectors: Optional periodic box vectors to set on the context
-        (needed for systems loaded from GRO files)."""
+    :param box_vectors: Periodic box vectors to set on the context, if any (needed for GRO systems)."""
 
     topology: app.Topology
     system: openmm.System
@@ -63,9 +59,6 @@ class BuiltSystem:
 class Engine(ABC):
     """Base class for all simulation engines.
 
-    :param config: The engine-specific configuration model.
-    :param data_root: Root directory for resolving input/output paths.
-    :param logger: Logger for progress messages.
     :param resume: Continue from the checkpoint of an earlier run (replica exchange only)."""
 
     def __init__(
@@ -78,31 +71,22 @@ class Engine(ABC):
 
     @abstractmethod
     def run(self) -> Path:
-        """Run the simulation end-to-end.
-
-        :return: The output directory containing the results."""
+        """Run the simulation end-to-end."""
         raise NotImplementedError
 
 
 class OpenMMEngine(Engine):
-    """Shared OpenMM flow: build → integrate → minimise/equilibrate → run.
-
-    Concrete engines implement :meth:`build_system`; velocity initialisation
-    can be toggled via :attr:`initialize_velocities`."""
+    """Shared OpenMM flow: build, integrate, minimise/equilibrate, run."""
 
     initialize_velocities: bool = True
 
     @abstractmethod
     def build_system(self) -> BuiltSystem:
-        """Build the OpenMM system for this engine.
-
-        :return: A :class:`BuiltSystem` with topology, system, and positions."""
+        """Build the OpenMM system for this engine."""
         raise NotImplementedError
 
     def run(self) -> Path:
-        """Run the simulation as one Beamtime run, or as a group of runs for replica exchange.
-
-        :return: The output directory containing the results."""
+        """Run the simulation as one Beamtime run, or as a group of runs for replica exchange."""
         output_dir = self.config.output_dir(self.data_root)
         output_dir.mkdir(parents=True, exist_ok=True)
         if self.config.replica_exchange is not None:
@@ -116,10 +100,7 @@ class OpenMMEngine(Engine):
         return output_dir
 
     def simulate(self, output_dir: Path, run: Run) -> None:
-        """Build, minimise, equilibrate and run the simulation, logging to *run*.
-
-        :param output_dir: The directory to write into.
-        :param run: The Beamtime run."""
+        """Build, minimise, equilibrate and run the simulation, logging to *run*."""
         cfg = self.config
         built = self.build_system()
         if cfg.frozen_atoms is not None:
@@ -178,11 +159,8 @@ class OpenMMEngine(Engine):
     def run_replica_exchange(self, output_dir: Path) -> None:
         """Run T-REMD with one Beamtime run per temperature, resuming from a checkpoint if asked.
 
-        On resume the runs of the checkpointed attempt are continued as new attempts, so the logs
-        of one simulation stay in one run per temperature; see
-        :func:`md_simulations.core.tracking.resume_replica_runs`.
-
-        :param output_dir: The directory to write into."""
+        On resume the checkpointed attempt's runs continue as new attempts, so one simulation's logs
+        stay in one run per temperature."""
         cfg = self.config
         state = read_checkpoint(output_dir)
         if state is not None and not self.resume:

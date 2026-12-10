@@ -42,13 +42,9 @@ def place_atom(
 ) -> np.ndarray:
     """Place a fourth atom from internal coordinates relative to three known atoms.
 
-    :param a: Position of the first reference atom (defines the torsion).
-    :param b: Position of the second reference atom (defines the angle).
-    :param c: Position of the third reference atom (the new atom bonds to it).
     :param bond: c-d bond length in angstrom.
     :param angle: b-c-d angle in degrees.
-    :param torsion: a-b-c-d dihedral in degrees.
-    :return: Position of the new atom d."""
+    :param torsion: a-b-c-d dihedral in degrees."""
     angle_rad, torsion_rad = np.radians(angle), np.radians(torsion)
 
     bc = c - b
@@ -75,15 +71,10 @@ def build_polyalanine(
 ) -> list[tuple[str, str, int, np.ndarray]]:
     """Build ACE-(ALA)n-NME with a uniform backbone conformation.
 
-    The first alanine is placed in the canonical PeptideBuilder frame (CA at the
-    origin, C on +x, N in the xy-plane) so output is identical for every chain
-    length. Caps are grown from that residue's backbone with idealized amide
-    geometry; only heavy atoms are emitted.
+    The first alanine sits in the canonical PeptideBuilder frame (CA at the origin, C on +x, N in
+    the xy-plane), so output is identical for every chain length.
 
-    :param n_residues: Number of alanine residues between the caps.
-    :param phi: Backbone phi dihedral in degrees.
-    :param psi: Backbone psi dihedral in degrees.
-    :param omega: Backbone omega dihedral in degrees.
+    :param phi: Backbone phi dihedral in degrees (likewise ``psi``, ``omega``).
     :return: List of (atom_name, residue_name, residue_seq, position) in output order."""
     if n_residues < 1:
         raise ValueError(f"n_residues must be >= 1, got {n_residues}")
@@ -139,15 +130,7 @@ def format_pdb(
     omega: float = OMEGA,
     chain: str = "A",
 ) -> str:
-    """Render built atoms as a PDB file with provenance REMARKs.
-
-    :param atoms: Output of :func:`build_polyalanine`.
-    :param n_residues: Number of alanine residues, used in the REMARK header.
-    :param phi: Backbone phi dihedral in degrees, used in the REMARK header.
-    :param psi: Backbone psi dihedral in degrees, used in the REMARK header.
-    :param omega: Backbone omega dihedral in degrees, used in the REMARK header.
-    :param chain: Chain identifier.
-    :return: The complete PDB text."""
+    """Render built atoms as a PDB file with provenance REMARKs (phi, psi, omega in degrees)."""
     lines = [
         f"REMARK   1 CAPPED POLYALANINE, {n_residues} ALA RESIDUES, IDEAL BACKBONE GEOMETRY",
         f"REMARK   1 SEQUENCE: ACE-(ALA){n_residues}-NME",

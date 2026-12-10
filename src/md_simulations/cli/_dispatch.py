@@ -1,7 +1,6 @@
 """Lazy dispatch of ``md-sim <group> <verb>`` to the standalone ``md-sim-<verb>`` mains.
 
-The table holds ``module:function`` strings only; a module is imported when its verb is
-chosen, so ``md-sim --help`` and a group listing never load torch, openmm or mdtraj."""
+The table holds ``module:function`` strings only, so listing verbs never loads torch or openmm."""
 
 import importlib
 import sys
@@ -93,27 +92,19 @@ GROUP_SUMMARIES: dict[str, str] = {
 
 
 def verbs_of(group: str) -> dict[str, tuple[str, str, str]]:
-    """Return the rows of one group, in table order.
-
-    :param group: A group name, e.g. ``"prep"``.
-    :return: The :data:`VERBS` rows whose group is ``group``."""
+    """Return the :data:`VERBS` rows of one group, in table order."""
     return {verb: row for verb, row in VERBS.items() if row[0] == group}
 
 
 def alias(verb: str) -> str:
-    """Return the standalone command name for a verb.
-
-    :param verb: A verb of any group, e.g. ``"cgschnet-priors"``.
-    :return: The ``md-sim-<verb>`` entry-point name, also the ``prog`` its usage line shows."""
+    """Return the ``md-sim-<verb>`` entry-point name, also the ``prog`` its usage line shows."""
     return f"md-sim-{verb}"
 
 
 def exit_code(code: object) -> int:
     """Translate a ``SystemExit`` code as the interpreter would.
 
-    :param code: ``SystemExit.code``.
-    :return: ``0`` for ``None``, the int itself, and ``1`` after printing any other value
-        to stderr."""
+    :return: ``0`` for ``None``, the int itself, and ``1`` after printing any other value to stderr."""
     if code is None:
         return 0
     if isinstance(code, int):
@@ -125,12 +116,8 @@ def exit_code(code: object) -> int:
 def dispatch(group: str, verb: str, argv: list[str]) -> int:
     """Run a verb's ``main()`` as its standalone command would.
 
-    ``sys.argv`` is set to the alias name plus ``argv`` untouched, so the script's own argparse
-    shows ``md-sim-<verb>`` in its usage and sees exactly the arguments the alias would.
+    ``sys.argv`` is the alias name plus ``argv`` untouched, so the script's usage shows ``md-sim-<verb>``.
 
-    :param group: The group the verb belongs to in :data:`VERBS`.
-    :param verb: A verb of that group.
-    :param argv: Every argument after the verb, passed through unparsed.
     :return: The process exit code (0 when ``main()`` returns or exits with ``None``)."""
     _, target, _ = VERBS[verb]
     module_name, _, func_name = target.partition(":")

@@ -1,36 +1,13 @@
 #!/usr/bin/env python3
 """Build a CGSchNet force-matching dataset from an all-atom OpenMM run.
 
-Projects an all-atom trajectory and its forces onto the CG bead set and writes the
-``.npy`` arrays ``mlcg``'s training scripts consume. This is the piece
-:mod:`~md_simulations.prep.cgschnet_map` deliberately leaves out — that tool handles
-coordinates and embeddings only, and says force mapping is out of scope.
+Projects the trajectory and forces onto the CG bead set and writes the ``.npy`` arrays (and
+optionally an mlcg ``.h5``) that ``mlcg``'s training scripts consume. Everything here is in
+Angstrom and kcal/mol, as ``aggforce``/``mlcg`` expect; OpenMM is nm and kJ/mol/nm.
+``guess_pairwise_constraints`` thresholds a distance variance, so feeding it nm over-detects
+(602 instead of 136 constraints on trp-cage); the detected count is always logged as a check.
 
-Two conventions matter and both are easy to get silently wrong:
-
-**Units.** ``aggforce``/``mlcg`` work in Angstrom and kcal/mol; OpenMM writes nm and
-kJ/mol/nm. ``guess_pairwise_constraints`` thresholds a *distance variance*, so feeding it
-nm over-detects badly — on trp-cage it finds 602 "constraints" instead of the 136 OpenMM
-actually applies. The detected count matching the run summary is the cheapest correctness
-check available, so it is always logged.
-
-**Force map.** Every map satisfying Noid's consistency condition is an unbiased estimator
-of the same mean force, so the choice cannot bias the fit — only the variance of the
-training signal. Measured on trp-cage against the transferable model, ``slice_optimize``
-carries ~32% less variance than ``slice_aggregate`` (residual std 6.40 vs 7.75 kcal/mol/A,
-both unbiased), so it is the default.
-
-Usage::
-
-    md-sim-cgschnet-dataset --run <data-root>/<system>/AMBER14_implicit_scan_360K \\
-        --bead-pdb <data-root>/pdbs/<system>-CG.pdb --out <data-root>/<system>/fm_360K \\
-        --cgschnet-config <config>.yaml --name <system>
-
-With ``--cgschnet-config`` the fixed prior's forces are subtracted and an mlcg-ready
-``.h5`` is written in the layout of ``examples/h5_pl/single_molecule/1L2Y_prior_tag.h5``:
-``<name>/<name>/{cg_coords,cg_delta_forces}``. SchNet is the only trainable term, so it
-trains on that residual and the prior is added back at simulation time.
-"""
+Usage: ``md-sim-cgschnet-dataset --run RUN --bead-pdb CG.pdb --out DIR [--cgschnet-config CFG]``."""
 
 import argparse
 import json
@@ -57,13 +34,9 @@ CONSTRAINT_THRESHOLD = 5e-3
 def bead_indices(aa_topology: md.Topology, cg_topology: md.Topology) -> np.ndarray:
     """Map each CG bead to its all-atom index, in the CG topology's own order.
 
-    The CG topology fixes the order, so the caller controls whether the output is in
-    mlcg's bead order (``N, CA, CB, C, O``) or AMBER's (``N, CA, C, O, CB``). These differ
-    and the mismatch is silent — same bead count, permuted coordinates.
+    The topology fixes the order (mlcg's ``N, CA, CB, C, O`` vs AMBER's ``N, CA, C, O, CB``); a
+    mismatch is silent, with permuted coordinates.
 
-    :param aa_topology: All-atom topology of the source trajectory.
-    :param cg_topology: CG topology defining the bead set and their order.
-    :return: Array of all-atom indices, one per bead.
     :raises ValueError: If a bead has no matching all-atom atom."""
 
     indices = []
@@ -80,14 +53,8 @@ def bead_indices(aa_topology: md.Topology, cg_topology: md.Topology) -> np.ndarr
 
 
 def iter_force_frames(path: Path, n_atoms: int, chunk: int) -> Iterator[np.ndarray]:
-    """Stream ``forces.npy`` in chunks of frames.
+    """Stream ``forces.npy`` in chunks of frames, memory-mapped, as float64 copies.
 
-    The file is memory-mapped rather than loaded, so a multi-GB run costs nothing to
-    open; each yielded block is a float64 copy of its slice.
-
-    :param path: Path to the force file written by ``ForceReporter``.
-    :param n_atoms: Number of all-atom sites per frame.
-    :param chunk: Frames per yielded block.
     :return: Iterator over arrays of shape (frames, n_atoms, 3) in kJ/mol/nm.
     :raises ValueError: If the file does not hold *n_atoms* sites per frame."""
 
@@ -107,20 +74,11 @@ def frame_selection(
 ) -> np.ndarray:
     """Resolve which frames to keep, as absolute indices into the source trajectory.
 
-    Selection is resolved up front and applied by masking inside each already-paired
-    block — never by striding the readers. ``mdtraj.iterload(chunk=c, stride=s)`` yields
-    blocks of ``c`` frames spanning ``c * s`` *file* frames, so striding the trajectory
-    reader while taking every ``s``-th frame of ``forces.npy`` silently misaligns
-    coordinates and forces by a factor of ``s``.
+    Selection is applied by masking inside each paired block, never by striding the readers:
+    ``mdtraj.iterload(chunk=c, stride=s)`` spans ``c * s`` file frames per block, so striding one
+    reader and not ``forces.npy`` misaligns coordinates and forces. Selecting by collective-variable
+    value would reshape the sampling distribution; only ``--start`` (equilibration) is legitimate.
 
-    ``--start`` is an equilibration correction and is legitimate. Selecting frames by
-    *collective-variable value* would not be: it reshapes the sampling distribution in a
-    way that is not a time-translation, and while force matching tolerates a reweighted
-    configuration distribution, it must remain one the dynamics actually produced.
-
-    :param n_frames: Frames available in the source trajectory.
-    :param stride: Keep every ``stride``-th frame of the ``[start, stop)`` window.
-    :param start: First frame to consider.
     :param stop: One past the last frame to consider; ``None`` means to the end.
     :param frame_indices: ``.npy`` file of explicit indices; excludes the other options.
     :return: Sorted array of unique frame indices.
@@ -153,16 +111,9 @@ def frame_selection(
 
 
 def cg_trajectory(cg_coords_angstrom: np.ndarray, bead_pdb: Path) -> md.Trajectory:
-    """Wrap CG coordinates as an ``mdtraj.Trajectory`` on the bead topology.
+    """Wrap CG coordinates (Angstrom) as an ``mdtraj.Trajectory`` in nm.
 
-    The unit conversion is the point: this module stores Angstrom for aggforce and mlcg,
-    while mdtraj is nm throughout. Skipping the division inflates every distance tenfold,
-    which drives ``Q`` to zero and the radius of gyration to nonsense — with nothing
-    raising.
-
-    :param cg_coords_angstrom: CG coordinates (frames, n_beads, 3) in Angstrom.
-    :param bead_pdb: CG topology matching the bead order of the coordinates.
-    :return: A trajectory in nm."""
+    Skipping the Angstrom-to-nm division inflates every distance tenfold, with nothing raising."""
 
     topology = md.load(str(bead_pdb)).topology
     return md.Trajectory(
@@ -171,16 +122,9 @@ def cg_trajectory(cg_coords_angstrom: np.ndarray, bead_pdb: Path) -> md.Trajecto
 
 
 def cg_native(aa_native_pdb: Path, indices: np.ndarray, bead_pdb: Path) -> md.Trajectory:
-    """Project an all-atom reference structure onto the bead set.
+    """Project an all-atom reference structure onto the bead set, as a single-frame CG trajectory in nm.
 
-    CG-space collective variables need a CG-space reference: the all-atom native's heavy
-    atoms are indexed against a 284-atom topology, and those indices mean nothing on a
-    97-bead one. Contact sets must be rebuilt here, not carried over.
-
-    :param aa_native_pdb: All-atom reference structure.
-    :param indices: All-atom index per bead, from :func:`bead_indices`.
-    :param bead_pdb: CG topology defining the bead order.
-    :return: A single-frame CG trajectory in nm."""
+    All-atom contact sets mean nothing on the bead topology, so they must be rebuilt here."""
 
     native = md.load(str(aa_native_pdb))[0]
     topology = md.load(str(bead_pdb)).topology
@@ -198,9 +142,7 @@ def build_force_map(
 
     :param coords: All-atom coordinates (frames, n_atoms, 3) in Angstrom.
     :param forces: All-atom forces (frames, n_atoms, 3) in kcal/mol/Angstrom.
-    :param cg_matrix: Configurational slice map (n_beads, n_atoms).
     :param kind: ``slice_optimize`` (lower variance) or ``slice_aggregate``.
-    :param expected_constraints: Constraint count from the run summary, warned against.
     :return: The force map (n_beads, n_atoms) and the detected constraint count."""
 
     from aggforce import (
@@ -241,15 +183,7 @@ def iter_paired_blocks(
 ):
     """Yield selected all-atom coordinate/force blocks, in Angstrom and kcal/mol/Angstrom.
 
-    Both readers advance unstrided and in lockstep; the selection is applied as a mask
-    *within* each paired block, so coordinates and forces can never drift apart.
-
-    :param run_dir: Simulation output directory.
-    :param aa_pdb: All-atom topology.
-    :param n_atoms: All-atom site count per frame.
-    :param chunk: Frames per block.
-    :param selection: Absolute frame indices to keep, sorted.
-    :return: Iterator of ``(positions, forces)`` float64 blocks."""
+    Both readers advance unstrided in lockstep; the selection masks each paired block."""
 
     dcd = run_dir / "trajectory.dcd"
     force_blocks = iter_force_frames(run_dir / FORCES_FILE, n_atoms, chunk)
@@ -276,14 +210,6 @@ def read_all_atom(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Read selected all-atom coordinates and forces, unprojected, in float64.
 
-    Used for the force-map fit, which runs a quadratic program and wants full precision.
-
-    :param run_dir: Simulation output directory.
-    :param aa_pdb: All-atom topology.
-    :param n_atoms: All-atom site count per frame.
-    :param chunk: Frames per block.
-    :param selection: Absolute frame indices to keep, sorted.
-    :return: ``(coords, forces)`` in Angstrom and kcal/mol/Angstrom.
     :raises ValueError: If no frame survived the selection."""
 
     coords, forces = [], []
@@ -306,13 +232,6 @@ def project_run(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Project one run's selected frames onto the CG beads.
 
-    :param run_dir: Simulation output directory.
-    :param aa_pdb: All-atom topology.
-    :param cg_matrix: One-hot slicing map (n_beads, n_atoms) for coordinates.
-    :param projection: aggforce force map (n_beads, n_atoms).
-    :param n_atoms: All-atom site count per frame.
-    :param chunk: Frames per block.
-    :param selection: Absolute frame indices to keep, sorted.
     :return: ``(cg_coords, cg_forces)`` in Angstrom and kcal/mol/Angstrom.
     :raises ValueError: If no frame survived the selection."""
 
@@ -347,31 +266,14 @@ def build_dataset(
 ) -> dict[str, object]:
     """Project one or more all-atom runs onto their CG beads and write the training arrays.
 
-    Several runs pool into a single dataset so independent replicas at the *same*
-    temperature can be combined. They must share a temperature: force matching targets
-    the conditional mean force, which is itself temperature-dependent, so pooling two
-    temperatures averages two different targets at the same configuration.
+    Pooled runs must share a temperature: the conditional mean force is temperature-dependent.
 
-    :param run_dirs: One or more simulation output directories
-        (``trajectory.dcd``, ``forces.npy``).
-    :param bead_pdb: CG topology fixing the bead set and order.
-    :param out_dir: Directory the ``.npy`` arrays and metadata are written to.
-    :param force_map: Which aggforce map to fit.
-    :param fit_frames: Frames used to fit the map and detect constraints.
-    :param chunk: Frames held in memory per block.
     :param topology: All-atom topology; defaults to the first run's ``initial_structure.pdb``.
     :param cgschnet_config: cgschnet config; when given, prior forces are subtracted and an
         mlcg-ready ``.h5`` is written alongside the arrays.
-    :param data_root: Data root the cgschnet config's paths resolve against.
     :param name: Molecule name for the h5 groups; defaults to the first run's name.
-    :param stride: Keep every ``stride``-th selected frame of each run.
-    :param start: First frame of each run to consider.
-    :param stop: One past the last frame of each run to consider.
     :param frame_indices: ``.npy`` of explicit indices, applied to every run.
-    :param prior_device: Device for prior-force evaluation (``"cpu"`` or ``"cuda"``).
-    :param write_cg_dcd: Also write ``cg_trajectory.dcd`` for CG-space analysis.
-    :param native_pdb: All-atom reference for the CG-space coverage check.
-    :return: Metadata describing the written dataset."""
+    :param prior_device: Device for prior-force evaluation (``"cpu"`` or ``"cuda"``)."""
 
     runs = [run_dirs] if isinstance(run_dirs, Path) else list(run_dirs)
     if not runs:
@@ -517,18 +419,12 @@ def build_dataset(
 def cg_coverage(
     cg_traj: md.Trajectory, native_pdb: Path, indices: np.ndarray, bead_pdb: Path
 ) -> dict[str, float]:
-    """Basin coverage of a CG dataset, measured in CG space.
+    """Basin coverage of a CG dataset, measured in CG space and recorded in ``dataset.json``.
 
-    Recorded in ``dataset.json`` so "does the training set contain both basins" is a
-    property of the dataset rather than something a human remembers to check. ``Q`` is
-    recomputed against a bead-projected reference; the all-atom contact set does not
-    transfer, and CG ``Rg`` is mass-weighted over bead masses so it is a bimodality
-    probe rather than a number comparable to the all-atom value.
+    ``Q`` is recomputed against a bead-projected reference, and CG ``Rg`` is mass-weighted over bead
+    masses, so it is a bimodality probe rather than comparable to the all-atom value.
 
     :param cg_traj: CG trajectory in nm.
-    :param native_pdb: All-atom reference structure.
-    :param indices: All-atom index per bead, from :func:`bead_indices`.
-    :param bead_pdb: CG topology defining the bead order.
     :return: Summary statistics of ``Q`` and the radius of gyration."""
 
     from md_simulations.analysis.cvs import fraction_native_contacts, radius_of_gyration
@@ -549,10 +445,7 @@ def cg_coverage(
 
 
 def _summary_temperature(run_dir: Path) -> float | None:
-    """Read the temperature out of ``simulation_summary.txt`` if present.
-
-    :param run_dir: Simulation output directory.
-    :return: The temperature in K, or None if unavailable."""
+    """Read the temperature (K) out of ``simulation_summary.txt``, or None if unavailable."""
 
     summary = run_dir / "simulation_summary.txt"
     if not summary.exists():
@@ -576,18 +469,11 @@ def prior_forces(
 ) -> np.ndarray:
     """Evaluate the fixed prior's forces on CG coordinates.
 
-    SchNet is trained on *delta* forces — the CG force minus the prior's — because at
-    simulation time the prior is added back. mlcg's own example stores exactly
-    ``cg_delta_forces``, so the subtraction has to happen here. The prior-only potential is
-    the shipped model with its single trainable term (``SchNet``) dropped; every other term
-    carries zero parameters and is a fixed analytic potential.
+    SchNet trains on *delta* forces (CG force minus prior), as the prior is added back at
+    simulation time. The prior-only potential is the shipped model without its trainable ``SchNet``.
 
     :param cg_coords_angstrom: CG coordinates (frames, n_beads, 3) in Angstrom.
-    :param cgschnet_config: Path to the cgschnet simulation config.
     :param data_root: Data root the config's relative paths resolve against.
-    :param bead_pdb: CG topology in the same bead order as ``cg_coords_angstrom``.
-    :param device: Device to evaluate on.
-    :param chunk: Frames per forward pass.
     :return: Prior forces (frames, n_beads, 3) in kcal/mol/Angstrom."""
 
     import torch
@@ -652,18 +538,11 @@ def write_h5(
 ) -> None:
     """Write a single-molecule H5 dataset in the layout mlcg's training scripts expect.
 
-    Layout is ``<partition>/<molecule>/`` — here both named ``name`` — with the datasets
-    on the molecule group and two **attributes** alongside them. Both attributes are
-    mandatory: ``mlcg.datasets.h5_dataset`` reads ``attrs:N_frames`` unconditionally in
-    ``MetaSet.grab_n_frames``, and ``attrs:cg_embeds`` is the default
-    ``hdf_key_mapping["embeds"]``. A file without them raises on load rather than
-    training, so omitting them makes the dataset silently unusable.
+    Layout is ``<name>/<name>/``. The attributes ``N_frames`` and ``cg_embeds`` are mandatory:
+    ``mlcg.datasets.h5_dataset`` reads both unconditionally, and a file without them raises on load.
 
-    :param path: Output ``.h5`` path.
-    :param name: Molecule name used for both group levels.
     :param cg_coords: CG coordinates (frames, n_beads, 3) in Angstrom.
     :param cg_delta_forces: Delta forces (frames, n_beads, 3) in kcal/mol/Angstrom.
-    :param cg_embeds: Per-bead embedding types (n_beads,), in ``cg_coords`` bead order.
     :raises ValueError: If the embedding length does not match the bead count."""
 
     import h5py
@@ -685,16 +564,10 @@ def write_h5(
 def cg_embeddings(cgschnet_config: Path, data_root: Path, bead_pdb: Path) -> np.ndarray:
     """Per-bead embedding types for a CG topology, taken from the model's configurations.
 
-    The types live in ``configurations_file`` in the *model's* bead order, while the
-    dataset is written in ``bead_pdb`` order. ``bead_permutation`` gives ``perm`` with
-    ``perm[j]`` the caller-bead index at model slot ``j``, so recovering caller order is
-    a scatter (``embeds[perm] = types``) and *not* a gather. When the two
-    topologies are the same file and ``perm`` is the identity, the wrong direction
-    would go unnoticed here and silently corrupt the next system.
+    ``bead_permutation`` gives ``perm`` with ``perm[j]`` the caller-bead index at model slot ``j``,
+    so recovering caller order is a scatter (``embeds[perm] = types``), not a gather.
 
-    :param cgschnet_config: Path to the cgschnet simulation config.
     :param data_root: Data root the config's relative paths resolve against.
-    :param bead_pdb: CG topology defining the output bead order.
     :return: 1-D ``np.int64`` array of length ``n_beads``."""
 
     import torch
@@ -726,10 +599,7 @@ def cg_embeddings(cgschnet_config: Path, data_root: Path, bead_pdb: Path) -> np.
 
 
 def _summary_constraints(run_dir: Path) -> int | None:
-    """Read the constraint count out of ``simulation_summary.txt`` if present.
-
-    :param run_dir: Simulation output directory.
-    :return: The applied constraint count, or None if unavailable."""
+    """Read the applied constraint count out of ``simulation_summary.txt``, or None if unavailable."""
 
     summary = run_dir / "simulation_summary.txt"
     if not summary.exists():

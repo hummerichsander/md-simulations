@@ -6,16 +6,9 @@ _FF_DIR = Path(__file__).parent
 
 
 def resolve_forcefield_files(files: list[str]) -> list[str]:
-    """Resolve force-field entries, mapping bundled names to their real paths.
+    """Resolve force-field entries, rewriting names bundled in ``forcefields/`` to absolute paths.
 
-    OpenMM's :class:`~openmm.app.ForceField` resolves built-in names (e.g.
-    ``amber14-all.xml``) against its own search path. Any entry that instead
-    matches a file bundled in this package's ``forcefields/`` directory (e.g.
-    ``charmm36_hexadecane.xml``) is rewritten to its absolute path; everything
-    else passes through unchanged.
-
-    :param files: Force-field entries from a config.
-    :return: The resolved list, safe to pass to ``ForceField(*files)``."""
+    OpenMM built-in names (e.g. ``amber14-all.xml``) pass through unchanged."""
     resolved = []
     for f in files:
         bundled = _FF_DIR / f

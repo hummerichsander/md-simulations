@@ -1,9 +1,7 @@
 """The ``md-sim`` dispatcher: ``md-sim <noun> <verb>`` with ``--json`` on its own commands.
 
-``run`` and ``check-job`` are parsed here. ``prep``, ``analysis`` and ``sampling`` hand
-everything after the verb to the standalone script untouched, so a script's own options
-(including one named ``--json``) never meet this parser. ``config`` is the group for config
-introspection; its verbs register in :data:`CONFIG_VERBS` (from ``config_cmds``)."""
+``run`` and ``check-job`` are parsed here; ``prep``, ``analysis`` and ``sampling`` pass everything
+after the verb to the standalone script untouched; ``config`` verbs register in :data:`CONFIG_VERBS`."""
 
 import argparse
 import contextlib
@@ -49,21 +47,15 @@ class _RunError(Exception):
     """A failed ``md-sim run`` whose cause was already logged (or needs no traceback)."""
 
     def __init__(self, message: str, *, cause: BaseException | None = None, silent: bool = False):
-        """Build the error.
-
-        :param message: What went wrong; printed to stderr in human mode unless ``silent``.
-        :param cause: The underlying exception, whose class names the JSON ``error.type``.
-        :param silent: Exit 1 without printing in human mode (the logger already said it)."""
+        """Build the error; ``silent`` exits 1 without printing in human mode (the logger already said it)."""
         super().__init__(message)
         self.error_type = type(cause).__name__ if cause is not None else "RunError"
         self.silent = silent
 
 
 def _execute_run(args: argparse.Namespace) -> dict:
-    """Load a config, resolve the data root, and run the simulation.
+    """Load a config, resolve the data root, and run the simulation; returns the ``--json`` payload.
 
-    :param args: Parsed CLI arguments.
-    :return: The ``--json`` payload of a finished run.
     :raises _RunError: If a dependency is missing, ``--resume`` does not apply, or the run fails."""
     # Deferred: core and engines need the ``simulate`` extra, but ``md-sim check-job``
     # and the other config-only commands must run without it.
@@ -114,11 +106,7 @@ def _execute_run(args: argparse.Namespace) -> dict:
 def _cmd_run(args: argparse.Namespace) -> int:
     """Run a simulation; under ``--json`` print one JSON object on stdout and nothing else.
 
-    In JSON mode everything the run prints to stdout (the logger's console handler, the
-    state reporters) goes to stderr instead.
-
-    :param args: Parsed CLI arguments.
-    :return: The exit code (0 ok, 1 failure)."""
+    In JSON mode everything the run prints to stdout goes to stderr instead. Returns 0 ok, 1 failure."""
     if not args.json:
         try:
             _execute_run(args)
@@ -147,10 +135,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def _cmd_check_job(args: argparse.Namespace) -> int:
     """Preflight an sbatch script: 0 if no check failed, 1 if one did, 2 on a usage error.
 
-    The workspace is found from the cwd (or ``$MD_WORKSPACE``), then from the script's directory.
-
-    :param args: Parsed CLI arguments.
-    :return: The exit code."""
+    The workspace is found from the cwd (or ``$MD_WORKSPACE``), then from the script's directory."""
     script = Path(args.script)
     try:
         try:
@@ -176,12 +161,8 @@ def _cmd_check_job(args: argparse.Namespace) -> int:
 def _cmd_mcp(args: argparse.Namespace) -> int:
     """Serve the config surface over MCP on stdio until the client disconnects.
 
-    The server module is imported here, and the ``mcp`` SDK only inside it, so no other command
-    (and no torch consumer) needs the ``mcp`` extra. ``--json`` shapes a startup failure; stdout
-    is the protocol once the server runs.
-
-    :param args: Parsed CLI arguments.
-    :return: The exit code (1 if the ``mcp`` extra is missing, 2 if there is no usable workspace)."""
+    The ``mcp`` SDK is imported only here, so no other command needs the ``mcp`` extra. Returns 1 if
+    the extra is missing, 2 if there is no usable workspace."""
     from md_simulations.mcp_server import McpUnavailable, serve
 
     try:
@@ -194,11 +175,8 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def _group_entries(group: str) -> list[dict]:
-    """Describe a group's verbs, so a listing needs no per-group special case.
-
-    :param group: ``config``, ``prep``, ``analysis`` or ``sampling``.
-    :return: ``{"name", "command", "summary"}`` per verb, plus ``"alias"`` for the verbs that
-        are also a standalone ``md-sim-*`` script (every one but ``config``'s)."""
+    """Describe a group's verbs as ``{"name", "command", "summary"}``, plus ``"alias"`` for the verbs
+    that are also a standalone ``md-sim-*`` script (every one but ``config``'s)."""
     if group in GROUP_SUMMARIES:
         summaries = {verb: row[2] for verb, row in verbs_of(group).items()}
     else:
@@ -211,10 +189,7 @@ def _group_entries(group: str) -> list[dict]:
 
 
 def _verb_lines(group: str) -> str:
-    """Render a group's verbs for ``--help`` and the human listing.
-
-    :param group: The group.
-    :return: One ``  verb  summary`` line per verb, or a note when it has none yet."""
+    """Render a group's verbs, one ``  verb  summary`` line each, for ``--help`` and the listing."""
     entries = _group_entries(group)
     if not entries:
         return "  (no commands yet)"
@@ -223,9 +198,7 @@ def _verb_lines(group: str) -> str:
 
 
 def _surface() -> dict:
-    """Describe every command, so an agent can enumerate the CLI without reading source.
-
-    :return: ``{"commands": [...], "groups": [...]}`` with each group's verbs."""
+    """Describe every command and group, so an agent can enumerate the CLI without reading source."""
     return {
         "commands": [
             {"name": n, "command": f"md-sim {n}", "summary": s} for n, s in TOP_COMMANDS.items()
@@ -242,10 +215,7 @@ def _surface() -> dict:
 
 
 def _cmd_group(args: argparse.Namespace) -> int:
-    """List a group's verbs.
-
-    :param args: Parsed CLI arguments.
-    :return: 0."""
+    """List a group's verbs."""
     group = args.group
     payload = {
         "group": group,
@@ -258,9 +228,7 @@ def _cmd_group(args: argparse.Namespace) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    """Build the ``md-sim`` parser.
-
-    :return: The top-level parser, with a subparser per command and group."""
+    """Build the ``md-sim`` parser, with a subparser per command and group."""
     parser = argparse.ArgumentParser(
         prog="md-sim",
         description="Config-driven MD simulations: md-sim <command> or md-sim <group> <verb>.",
@@ -333,12 +301,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _route_verb(group: str, verb: str, rest: list[str]) -> int:
-    """Run ``md-sim <group> <verb> ...rest``, with ``rest`` untouched.
-
-    :param group: A group name.
-    :param verb: The word after the group.
-    :param rest: Every argument after the verb.
-    :return: The exit code."""
+    """Run ``md-sim <group> <verb> ...rest``, with ``rest`` untouched."""
     if verb in verbs_of(group):
         return dispatch(group, verb, rest)
     if group == "config" and verb in CONFIG_VERBS:
@@ -349,10 +312,7 @@ def _route_verb(group: str, verb: str, rest: list[str]) -> int:
 
 
 def run_cli(argv: Sequence[str]) -> int:
-    """Run ``md-sim`` on an argument list.
-
-    :param argv: The arguments after ``md-sim``.
-    :return: The process exit code; nothing is raised for ``SystemExit``."""
+    """Run ``md-sim`` on the arguments after ``md-sim`` and return the exit code; ``SystemExit`` is not raised."""
     args_in = list(argv)
     try:
         if len(args_in) >= 2 and args_in[0] in GROUP_ORDER and not args_in[1].startswith("-"):

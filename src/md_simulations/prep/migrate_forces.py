@@ -1,11 +1,8 @@
 """Convert legacy ``forces.txt`` runs to the float32 ``forces.npy`` the code now writes.
 
-The text held six significant digits per component, which float32 carries exactly, so the
-rewrite is lossless in the values that were actually stored while costing 2.1x less space.
-
-Each run is converted to a temporary file, verified against the text it came from, and only
-then swapped in; the original is removed only after that check passes. A run whose
-``forces.npy`` already exists is skipped, so an interrupted migration can simply be rerun."""
+Lossless (the text held six significant digits per component). Each run is converted to a
+temporary file, verified against its text and only then swapped in; a run whose ``forces.npy``
+exists is skipped, so an interrupted migration can be rerun."""
 
 import argparse
 import logging
@@ -22,10 +19,8 @@ LEGACY_FILE = "forces.txt"
 
 
 def parse_block(lines: list[str]) -> np.ndarray:
-    """Parse a block of force lines into an array.
+    """Parse a block of whitespace-delimited force lines into a ``(frames, components)`` array.
 
-    :param lines: Whitespace-delimited lines, one per frame.
-    :return: Array of shape (frames, components).
     :raises ValueError: If the lines do not all carry the same number of components."""
 
     rows = [np.fromstring(line, sep=" ") for line in lines]
@@ -37,11 +32,7 @@ def parse_block(lines: list[str]) -> np.ndarray:
 
 
 def iter_blocks(path: Path, chunk: int) -> Iterator[list[str]]:
-    """Yield blocks of lines from a text file.
-
-    :param path: The file.
-    :param chunk: Lines per block.
-    :return: Iterator over lists of lines."""
+    """Yield blocks of ``chunk`` lines from a text file."""
 
     with path.open() as handle:
         block: list[str] = []
@@ -58,8 +49,6 @@ def iter_blocks(path: Path, chunk: int) -> Iterator[list[str]]:
 def convert_run(run: Path, chunk: int = 2000, keep: bool = False) -> int:
     """Convert one run's ``forces.txt`` to ``forces.npy``, verify it, and drop the text.
 
-    :param run: Directory holding the legacy file.
-    :param chunk: Frames converted per block.
     :param keep: Leave the text file in place after a successful verification.
     :return: Bytes freed, or 0 if the run was skipped.
     :raises ValueError: If the written array does not reproduce the text."""
@@ -99,9 +88,6 @@ def convert_run(run: Path, chunk: int = 2000, keep: bool = False) -> int:
 def verify(legacy: Path, converted: Path, chunk: int) -> None:
     """Check that the converted array reproduces every value of the text file.
 
-    :param legacy: The original text file.
-    :param converted: The ``.npy`` written from it.
-    :param chunk: Frames compared per block.
     :raises ValueError: On any difference in frame count or values."""
 
     forces = read_forces(converted)
@@ -121,10 +107,7 @@ def verify(legacy: Path, converted: Path, chunk: int) -> None:
 
 
 def find_runs(root: Path) -> list[Path]:
-    """Find every run directory still holding a legacy force file.
-
-    :param root: Directory to search.
-    :return: The run directories, largest legacy file first."""
+    """Find every run directory still holding a legacy force file."""
 
     runs = [p.parent for p in root.rglob(LEGACY_FILE)]
 

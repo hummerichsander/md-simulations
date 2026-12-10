@@ -22,11 +22,7 @@ _NONBONDED_METHODS = {
 
 
 def _render(title: str, sections: dict[str, list[tuple[str, str]]]) -> str:
-    """Render titled key/value sections into a fixed-width text block.
-
-    :param title: Title shown in the header banner.
-    :param sections: Mapping of section name to a list of (key, value) pairs.
-    :return: The formatted summary text."""
+    """Render titled key/value sections into a fixed-width text block."""
     bar = "=" * 62
     lines = [bar, f" Simulation summary — {title}", bar]
     for section, rows in sections.items():
@@ -45,17 +41,12 @@ def _render(title: str, sections: dict[str, list[tuple[str, str]]]) -> str:
 
 
 def _now() -> str:
-    """Return the current UTC time as an ISO-8601 string.
-
-    :return: Timestamp like ``2026-07-15T13:20:00Z``."""
+    """Return the current UTC time as an ISO-8601 string like ``2026-07-15T13:20:00Z``."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _inspect_system(simulation: app.Simulation) -> dict:
-    """Read ensemble/nonbonded facts back from a built OpenMM simulation.
-
-    :param simulation: The simulation to introspect.
-    :return: Dict of discovered facts (best-effort; missing keys omitted)."""
+    """Read ensemble/nonbonded facts back from a built OpenMM simulation (best-effort; missing keys omitted)."""
     system = simulation.system
     info: dict = {
         "n_particles": system.getNumParticles(),
@@ -110,18 +101,11 @@ def write_simulation_summary(
     logger: logging.Logger | None = None,
     extra_sections: dict[str, list[tuple[str, str | None]]] | None = None,
 ) -> Path:
-    """Write a concise, publication-oriented parameter summary for an OpenMM run.
+    """Write a concise parameter summary for an OpenMM run, early so it exists as soon as the job starts.
 
-    Combines the declared config with facts read back from the built system
-    (particle count, ensemble, nonbonded method, box). Written early in the run
-    so it is available as soon as the job starts.
+    Combines the declared config with facts read back from the built system.
 
-    :param output_dir: Run output directory.
-    :param config: The engine-specific config model.
-    :param simulation: The built simulation (positions/box already set).
-    :param logger: Optional logger for a confirmation message.
-    :param extra_sections: Further titled key/value sections appended after the standard ones.
-    :return: Path to the written summary file."""
+    :param extra_sections: Further titled key/value sections appended after the standard ones."""
     _log = logger or logging.getLogger(__name__)
     info = _inspect_system(simulation)
     declared = config.summary_sections()
@@ -181,17 +165,9 @@ def write_gromacs_native_summary(
     n_atoms: int | None,
     logger: logging.Logger | None = None,
 ) -> Path:
-    """Write a parameter summary for a native GROMACS run.
+    """Write a parameter summary for a native GROMACS run from the parsed ``.mdp`` file.
 
-    Pulls run parameters from the parsed ``.mdp`` file rather than an OpenMM
-    system, since GROMACS owns the integration.
-
-    :param output_dir: Run output directory.
-    :param config: The gromacs_native config model.
-    :param mdp_params: Parsed mdp key/value pairs (lower-cased keys).
-    :param n_atoms: Atom count of the input structure, if known.
-    :param logger: Optional logger for a confirmation message.
-    :return: Path to the written summary file."""
+    :param mdp_params: Parsed mdp key/value pairs (lower-cased keys)."""
     _log = logger or logging.getLogger(__name__)
 
     def mdp(*keys: str) -> str | None:

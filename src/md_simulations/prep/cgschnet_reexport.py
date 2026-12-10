@@ -1,19 +1,9 @@
 """Re-export a legacy CGSchNet/mlcg checkpoint so the current stack can load it.
 
-The Clementi-group transferable checkpoints were pickled as full module graphs
-against a **pre-2.5 torch-geometric**, whose ``MessagePassing`` stored an
-``Inspector`` at ``torch_geometric.nn.conv.utils.inspector`` with internals that
-no longer exist (the class moved to ``torch_geometric.inspector`` and was
-rewritten in PyG 2.5). Such a checkpoint cannot be unpickled under the PyG that
-``mlcg`` now requires (>=2.6.1).
-
-This tool loads the legacy checkpoint by (1) registering a permissive stand-in at
-the old module path so unpickling can materialise the dead ``Inspector`` objects,
-and (2) rebuilding a *current* PyG inspector for every ``MessagePassing`` module
-instead of trusting the pickled one. The repaired model is re-saved with
-current-PyG internals and afterwards loads with a plain ``torch.load`` — no
-scaffolding needed. Only the framework plumbing is touched; parameters, buffers
-and submodules are preserved untouched (verify checksums are printed)."""
+The Clementi-group checkpoints were pickled against a pre-2.5 torch-geometric whose
+``MessagePassing`` ``Inspector`` was rewritten in PyG 2.5, so they cannot be unpickled under the
+PyG >=2.6.1 mlcg requires. This tool unpickles via a stand-in ``Inspector``, rebuilds a current one
+per module and re-saves; parameters and buffers are untouched (checksums are printed)."""
 
 import argparse
 import sys
@@ -23,10 +13,7 @@ import torch
 
 
 def _install_legacy_pyg_shims() -> None:
-    """Make a pre-2.5 checkpoint unpickle under current torch-geometric.
-
-    Registers a stand-in ``Inspector`` at the removed module path and patches
-    ``MessagePassing.__setstate__`` to rebuild a current inspector per module."""
+    """Make a pre-2.5 checkpoint unpickle: stand in for the removed ``Inspector`` and rebuild a current one in ``MessagePassing.__setstate__``."""
     from torch_geometric.nn import MessagePassing
 
     shim = types.ModuleType("torch_geometric.nn.conv.utils.inspector")
@@ -72,10 +59,7 @@ def _install_legacy_pyg_shims() -> None:
 
 
 def reexport(model_file: str, out_file: str) -> None:
-    """Load a legacy checkpoint via shims and re-save it for the current stack.
-
-    :param model_file: Path to the legacy (pre-2.5-PyG) ``.pt`` checkpoint.
-    :param out_file: Path to write the re-exported, natively-loadable checkpoint."""
+    """Load a legacy (pre-2.5-PyG) checkpoint via shims and re-save it, natively loadable, for the current stack."""
     _install_legacy_pyg_shims()
     from torch_geometric.nn import MessagePassing
 

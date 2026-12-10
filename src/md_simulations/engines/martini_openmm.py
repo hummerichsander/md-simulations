@@ -9,15 +9,10 @@ from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
 
 class MartiniTopFile(app.GromacsTopFile):
-    """GromacsTopFile subclass that adds support for MARTINI3-specific potentials.
+    """GromacsTopFile subclass adding MARTINI3 restricted bending (angle type 10).
 
-    Handles restricted bending (GROMACS angle function type 10):
-        V(θ) = k/2 · (cos θ − cos θ₀)² / sin²θ
-
-    OpenMM's built-in GromacsTopFile only accepts angle types 1, 2, and 5.
-    Type 10 is stored separately during parsing so the parent __init__ does not
-    raise, then added as a CustomAngleForce in createSystem().
-    """
+    V(θ) = k/2 · (cos θ − cos θ₀)² / sin²θ. OpenMM's parser only accepts types 1, 2 and 5, so type 10
+    is stored separately during parsing and added as a CustomAngleForce in createSystem()."""
 
     def _processDefaults(self, line: str) -> None:
         # MARTINI3 [ defaults ] has only 2 fields (nbfunc comb-rule); OpenMM

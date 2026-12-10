@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Grid umbrella sampling of the alanine-dipeptide Ramachandran (phi, psi) plane.
 
-Runs one harmonic-biased window per (phi, psi) grid point to explore the
-Ramachandran surface. Standalone CLI (not YAML-config driven): the grid/biasing
-parameters are specific to this workflow. Shares logging and the integrator with
-:mod:`md_simulations.core`."""
+One harmonic-biased window per grid point. Standalone CLI, not YAML-config driven."""
 
 import argparse
 import logging
@@ -26,12 +23,7 @@ logger = logging.getLogger("md_simulations.umbrella")
 
 
 class DihedralReporter:
-    """Reporter that records phi and psi dihedral angles during simulation.
-
-    :param file: Path to the output text file.
-    :param reportInterval: Steps between successive dihedral writes.
-    :param phi_atoms: Atom indices defining the phi torsion.
-    :param psi_atoms: Atom indices defining the psi torsion."""
+    """Reporter that records phi and psi dihedral angles every ``reportInterval`` steps."""
 
     def __init__(
         self,
@@ -64,11 +56,7 @@ class DihedralReporter:
 
     @staticmethod
     def _calculate_dihedral(positions: np.ndarray, atoms: tuple[int, ...]) -> float:
-        """Compute a dihedral angle (radians) from four atom positions.
-
-        :param positions: Atomic positions in nanometres.
-        :param atoms: The four atom indices defining the dihedral.
-        :return: The dihedral angle in radians."""
+        """Compute a dihedral angle (radians) from four atom positions."""
         b1 = positions[atoms[1]] - positions[atoms[0]]
         b2 = positions[atoms[2]] - positions[atoms[1]]
         b3 = positions[atoms[3]] - positions[atoms[2]]
@@ -87,12 +75,8 @@ class DihedralReporter:
 def identify_dihedral_atoms(
     topology: app.Topology,
 ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-    """Identify phi/psi dihedral atom indices for the central residue.
+    """Identify phi/psi atom indices (two 4-tuples) of the first residue with a previous and a next residue.
 
-    Uses the first residue that has both a previous and a next residue.
-
-    :param topology: OpenMM topology of the solvated system.
-    :return: A pair (phi_atoms, psi_atoms), each a 4-tuple of atom indices.
     :raises RuntimeError: If no suitable phi/psi atoms are found."""
 
     def get_atom_index(residue, name: str) -> int:
@@ -140,15 +124,11 @@ def add_umbrella_potential(
     psi_0_deg: float,
     force_constant: float,
 ) -> openmm.System:
-    """Add harmonic umbrella biases on the phi and psi Ramachandran angles.
+    """Add harmonic umbrella biases on the phi and psi angles to *system* in place.
 
-    :param system: System to modify in place (forces are appended).
-    :param phi_atoms: Atom indices for the phi torsion.
-    :param psi_atoms: Atom indices for the psi torsion.
     :param phi_0_deg: Centre of the phi umbrella in degrees.
     :param psi_0_deg: Centre of the psi umbrella in degrees.
-    :param force_constant: Force constant k in kJ/mol/rad².
-    :return: The same system object, for convenience."""
+    :param force_constant: Force constant k in kJ/mol/rad²."""
     phi_0 = math.radians(phi_0_deg)
     psi_0 = math.radians(psi_0_deg)
     k = force_constant * unit.kilojoule_per_mole
@@ -178,11 +158,7 @@ def setup_system(
 ) -> tuple[app.Modeller, openmm.System, app.ForceField]:
     """Set up a solvated all-atom system for umbrella sampling.
 
-    :param pdb_file: Path to the input PDB file.
-    :param forcefield_files: OpenMM force-field XML files.
-    :param ph: pH used when adding hydrogens.
     :param padding: Water-box padding around the solute (nm).
-    :param water_model: Water model name recognised by OpenMM.
     :return: A tuple (Modeller, System, ForceField)."""
     logger.info(f"Loading PDB structure: {pdb_file}")
     pdb = app.PDBFile(pdb_file)
@@ -219,22 +195,9 @@ def run_single_umbrella_window(
     output_dir: Path,
     args: argparse.Namespace,
 ) -> bool:
-    """Run a single umbrella-sampling window at a target (phi, psi).
+    """Run a single umbrella-sampling window at a target (phi, psi), in degrees.
 
-    Guards against NaN/exploding energies at every stage (minimisation,
-    optional gradual heating, equilibration, production) and skips the window
-    on failure rather than aborting the whole grid.
-
-    :param modeller: The base modeller (shared across windows).
-    :param system: The per-window system with umbrella forces added.
-    :param integrator: A fresh integrator for this window.
-    :param phi_atoms: Atom indices for the phi torsion.
-    :param psi_atoms: Atom indices for the psi torsion.
-    :param phi_target: Target phi angle in degrees.
-    :param psi_target: Target psi angle in degrees.
-    :param output_dir: Directory for this window's output files.
-    :param args: Parsed CLI arguments.
-    :return: True on success, False if the window was skipped."""
+    NaN or exploding energies at any stage skip the window rather than abort the whole grid."""
     window_name = f"phi_{phi_target:+07.2f}_psi_{psi_target:+07.2f}"
     logger.info(f"Starting umbrella window: φ={phi_target:.1f}°, ψ={psi_target:.1f}°")
 
@@ -354,9 +317,7 @@ def run_single_umbrella_window(
 
 
 def run_grid_umbrella_sampling(args: argparse.Namespace) -> None:
-    """Run umbrella sampling over a grid of (phi, psi) target angles.
-
-    :param args: Parsed CLI arguments."""
+    """Run umbrella sampling over a grid of (phi, psi) target angles."""
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 

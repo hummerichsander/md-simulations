@@ -1,23 +1,9 @@
 """The exact density of a trajectory whose constrained bonds were redrawn by ``resample_h_bonds``.
 
-``sampling/resample_h_bonds.py`` takes frames of a constrained simulation and slides each
-constrained bond's free atom along its axis to a length ``d ~ N(r0, sigma^2)``, ``sigma =
-sqrt(kT / k)``. The result is not the unconstrained force field's Boltzmann distribution -- that
-would shift each length by the other forces along the bond (~0.7 sigma for polar hydrogens) and by
-the ``d^2`` Jacobian -- but it is an exactly known density. With ``pi`` sliding every free atom back
-to ``r0``, which recovers the constrained frame,
-
-    -log p(x) = beta U(pi(x)) + sum_bonds [ (d - r0)^2 / (2 sigma^2) + 2 log d ] + const,
-
-since the constrained ensemble puts the free atom's direction on the sphere of radius ``r0`` and
-the draw spreads it radially with density ``N(d) / d^2`` per unit volume. ``U`` is the
-unconstrained potential: at ``d = r0`` its constrained bond terms vanish, so it equals the
-constrained one there. Integrating out the lengths returns the constrained ensemble exactly.
-
-:class:`ResampledBondPotential` returns ``kT`` times that, in kJ/mol, so it drops in wherever a
-potential is scored (reweighting, energy distributions, forces). The mass-metric (Fixman) factor
-of the constrained dynamics, which depends only on the angles between constraints sharing an atom,
-is left out."""
+Free atoms are slid along their bond to ``d ~ N(r0, sigma^2)``; with ``pi`` sliding them back,
+``-log p(x) = beta U(pi(x)) + sum_bonds [ (d - r0)^2 / (2 sigma^2) + 2 log d ] + const`` for the
+unconstrained potential ``U``. :class:`ResampledBondPotential` returns ``kT`` times that, in
+kJ/mol, without the mass-metric (Fixman) factor of the constrained dynamics."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -46,14 +32,9 @@ class ResampledBondPotential:
         sigma: np.ndarray,
         temperature: float,
     ) -> None:
-        """Wrap a potential with the resampled bonds' projection and density.
+        """Wrap an unconstrained potential (nm in, kJ/mol out) with the resampled bonds' density.
 
-        :param potential: The unconstrained potential of the system, nm in, kJ/mol out.
-        :param movers: Index of the atom each resampled bond moves.
-        :param anchors: Index of the atom its length is measured from.
-        :param r0: Equilibrium length per bond, in nm.
-        :param sigma: Gaussian width per bond, in nm.
-        :param temperature: Temperature the widths were drawn at, in K."""
+        ``r0`` and ``sigma`` are per-bond lengths and widths in nm; ``temperature`` is in K."""
         self.potential = potential
         self.movers = torch.as_tensor(movers, dtype=torch.long)
         self.anchors = torch.as_tensor(anchors, dtype=torch.long)
@@ -70,8 +51,6 @@ class ResampledBondPotential:
         """Return ``-kT log p`` of the resampled ensemble, up to a constant.
 
         :param positions: ``(N, 3)`` or ``(F, N, 3)`` positions in nm.
-        :param unitcell_lengths: Box edge lengths in nm, passed to the wrapped potential.
-        :param unitcell_angles: Box angles in degrees, passed to the wrapped potential.
         :return: Energy in kJ/mol, a scalar or ``(F,)``, differentiable w.r.t. ``positions``."""
         r0 = self.r0.to(positions)
         sigma = self.sigma.to(positions)
@@ -101,18 +80,12 @@ def build_resampled_bond_potential(
 ) -> ResampledBondPotential:
     """Build the resampled ensemble's potential from the unconstrained config the draw used.
 
-    The bond set, ``r0`` and ``sigma`` come from
-    :func:`~md_simulations.sampling.resample_h_bonds.constrained_bond_parameters`, the same call
-    the resampler makes, so the density matches the draw exactly.
+    The bond set, ``r0`` and ``sigma`` come from the same call the resampler makes, so the density
+    matches the draw exactly.
 
-    :param topology: mdtraj ``Topology`` whose atoms match the config's system.
     :param config: The ``constraints: none`` config the trajectory was resampled with, or the
         path of its YAML file.
-    :param data_root: Root the config's paths resolve against.
-    :param constrained_as: The constraint scheme the reference trajectory was produced with.
-    :param platform: OpenMM platform name, or ``None`` for the default.
-    :param quiet: Suppress the verbose build output.
-    :return: The potential."""
+    :param platform: OpenMM platform name, or ``None`` for the default."""
     from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
 
     config = load_config(config) if isinstance(config, (str, Path)) else config

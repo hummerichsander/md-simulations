@@ -8,20 +8,14 @@ from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
 
 class AwsemEngine(OpenMMEngine):
-    """OpenAWSEM coarse-grained MD.
+    """OpenAWSEM coarse-grained MD on a 3-bead (Cα, Cβ, O) CG PDB, in implicit solvent.
 
-    The input PDB must be (or be prepared into) 3-bead CG format (Cα, Cβ, O
-    per residue). AWSEM uses implicit solvent: water-mediated interactions are
-    encoded analytically in the contact-term gamma matrices. Requires the
-    ``awsem`` optional dependency (``openawsem``)."""
+    Requires the ``awsem`` optional dependency (``openawsem``)."""
 
     config: AwsemConfig
 
     def _prepare_cg_pdb(self, input_pdb: str) -> str:
-        """Convert an all-atom PDB to the 3-bead CG PDB required by AWSEM.
-
-        :param input_pdb: Path to the all-atom input PDB.
-        :return: Path to the 3-bead CG PDB."""
+        """Convert an all-atom PDB to the 3-bead CG PDB required by AWSEM."""
         from openawsem.openAWSEM import prepare_pdb
 
         cfg = self.config
@@ -40,12 +34,8 @@ class AwsemEngine(OpenMMEngine):
     def _build_memories(self, nres: int) -> list[tuple]:
         """Assemble the memories list consumed by ``associative_memory_term``.
 
-        Each entry is a tuple ``(pdb_file, chain, target_start, fragment_start,
-        length, weight)``. Missing per-memory options fall back to defaults
-        (chain A, weight 0.5, start 1, full length).
-
-        :param nres: Number of residues in the simulated protein.
-        :return: List of memory tuples."""
+        Each entry is ``(pdb_file, chain, target_start, fragment_start, length, weight)``; missing
+        options default to chain A, weight 0.5, start 1, full length."""
         cfg = self.config
         n = len(cfg.memory_pdbs)
 

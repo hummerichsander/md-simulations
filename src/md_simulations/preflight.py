@@ -1,16 +1,7 @@
 """Preflight an sbatch script against the workspace, the site profile and the configs it runs.
 
-The mistakes this catches are the ones an author cannot see from the script: a partition the
-cluster does not have queues forever, a data root that points at the wrong tree writes a long
-trajectory somewhere nobody looks, and an output directory that does not exist makes the job die
-before its first line. ``check_job`` never runs, submits or modifies anything.
-
-A check is ``skipped`` rather than guessed whenever the script does not state the fact statically
-(a config path built from a shell variable, a ``--partition=$PART``): a preflight that passes a
-broken script is worse than none. Relative paths in the script resolve against the directory the job
-starts in, which is the workspace root (the submit directory) unless ``#SBATCH --chdir`` says otherwise.
-
-Importing this module needs only the core dependencies (pydantic, pyyaml)."""
+``check_job`` never runs, submits or modifies anything; a fact the script does not state statically
+(a config path built from a shell variable) makes its check ``skipped``, never a pass."""
 
 import os
 import re
@@ -63,12 +54,7 @@ _INPUT_FIELDS = ("input_pdb", "input_gro", "top", "model_file")
 
 @dataclass(frozen=True)
 class Check:
-    """The outcome of one preflight check.
-
-    :param name: ``directives``, ``config``, ``inputs``, ``partition``, ``gres``, ``output`` or
-        ``venv``.
-    :param status: ``ok``, ``fail``, ``skipped`` (not determinable, not a pass) or ``warn``.
-    :param detail: One line saying what was checked or why it failed."""
+    """The outcome of one preflight check; ``status`` is ``ok``, ``fail``, ``warn`` or ``skipped`` (not determinable)."""
 
     name: str
     status: Status
@@ -82,12 +68,7 @@ class Check:
 
 @dataclass(frozen=True)
 class RunInvocation:
-    """One ``md-sim run`` command found in a script.
-
-    :param config: The config path as written, or ``None`` when it is not statically determinable.
-    :param data_root: The command's own ``--data-root`` value, if it has a static one.
-    :param line: The 1-based line number of the command.
-    :param data_root_dynamic: Whether the command passes a ``--data-root`` built at run time."""
+    """One ``md-sim run`` command found in a script; ``config`` is ``None`` when its path is not static."""
 
     config: str | None
     data_root: str | None
@@ -97,13 +78,7 @@ class RunInvocation:
 
 @dataclass
 class ScriptFacts:
-    """What a script states statically.
-
-    :param directives: ``#SBATCH`` options by long name (last one wins), values without quotes.
-    :param late_sbatch: Line numbers of ``#SBATCH`` lines after the first command; slurm ignores them.
-    :param runs: Every ``md-sim run`` invocation, including those with a dynamic config path.
-    :param data_root_export: The last static ``export MD_DATA_ROOT=`` value.
-    :param data_root_dynamic: Whether ``MD_DATA_ROOT`` is also exported with a value built at run time."""
+    """What a script states statically: ``#SBATCH`` options (last one wins), late ``#SBATCH`` line numbers, runs and exports."""
 
     directives: dict[str, str] = field(default_factory=dict)
     late_sbatch: list[int] = field(default_factory=list)
@@ -113,18 +88,12 @@ class ScriptFacts:
 
 
 def _is_static(value: str) -> bool:
-    """Whether a shell word has no expansion in it.
-
-    :param value: The word with its quotes already removed.
-    :return: ``True`` if it contains none of ``$``, a backtick, a glob character or ``~``."""
+    """Whether a shell word has no expansion in it (``$``, backtick, glob character or ``~``)."""
     return not (_DYNAMIC & set(value))
 
 
 def _parse_directive(rest: str, directives: dict[str, str]) -> None:
-    """Add the options of one ``#SBATCH`` line to ``directives``.
-
-    :param rest: The line after ``#SBATCH``.
-    :param directives: The mapping to update; short options are stored under their long name."""
+    """Add the options of one ``#SBATCH`` line to ``directives``."""
     try:
         tokens = shlex.split(rest, comments=True)
     except ValueError:
@@ -150,10 +119,7 @@ def _parse_directive(rest: str, directives: dict[str, str]) -> None:
 
 
 def _commands(tokens: list[str]) -> list[list[str]]:
-    """Split a tokenised shell line into commands and drop leading keywords and assignments.
-
-    :param tokens: Tokens from ``shlex`` with ``punctuation_chars`` set.
-    :return: The commands, each starting at its program name."""
+    """Split a tokenised shell line into commands and drop leading keywords and assignments."""
     commands: list[list[str]] = [[]]
     for tok in tokens:
         if tok and set(tok) <= _PUNCTUATION:
@@ -170,10 +136,7 @@ def _commands(tokens: list[str]) -> list[list[str]]:
 
 
 def _run_args(command: list[str]) -> list[str] | None:
-    """Return the arguments after ``run`` if the command is ``md-sim run``.
-
-    :param command: One command, from its program name on.
-    :return: The arguments, or ``None`` for any other command."""
+    """Return the arguments after ``run`` if the command is ``md-sim run``, else ``None``."""
     program = Path(command[0]).name
     if program == "md-sim" and command[1:2] == ["run"]:
         return command[2:]
@@ -183,11 +146,7 @@ def _run_args(command: list[str]) -> list[str] | None:
 
 
 def _invocation(args: list[str], line: int) -> RunInvocation | None:
-    """Read the config path and data root out of the arguments of ``md-sim run``.
-
-    :param args: The arguments after ``run``.
-    :param line: The line number, for the result.
-    :return: The invocation, or ``None`` for ``--help`` (it runs nothing)."""
+    """Read the config path and data root out of the arguments of ``md-sim run``; ``None`` for ``--help``."""
     config: str | None = None
     positional = False
     data_root: str | None = None
@@ -216,10 +175,7 @@ def _invocation(args: list[str], line: int) -> RunInvocation | None:
 
 
 def _logical_lines(text: str) -> list[tuple[int, str]]:
-    """Join backslash continuations and drop comments and heredoc bodies.
-
-    :param text: The script.
-    :return: ``(line number, logical line)`` pairs, for lines that can hold a command."""
+    """Join backslash continuations and drop comments and heredoc bodies."""
     lines: list[tuple[int, str]] = []
     pending: tuple[int, str] | None = None
     heredoc: str | None = None
@@ -245,11 +201,7 @@ def _logical_lines(text: str) -> list[tuple[int, str]]:
 def parse_script(text: str) -> ScriptFacts:
     """Read the ``#SBATCH`` directives, ``md-sim run`` invocations and data-root exports of a script.
 
-    Directives stop at the first line that is neither blank nor a comment, as in slurm; later
-    ``#SBATCH`` lines are only recorded in ``late_sbatch``.
-
-    :param text: The script text.
-    :return: The facts the script states statically."""
+    Directives stop at the first line that is neither blank nor a comment, as in slurm."""
     facts = ScriptFacts()
     in_header = True
     for number, raw in enumerate(text.splitlines(), start=1):
@@ -286,10 +238,7 @@ def parse_script(text: str) -> ScriptFacts:
 
 
 def _worst(statuses: list[Status]) -> Status:
-    """Combine sub-results: any fail, else any warn, else any skipped, else ok.
-
-    :param statuses: The sub-results.
-    :return: The combined status."""
+    """Combine sub-results: any fail, else any warn, else any skipped, else ok."""
     for status in ("fail", "warn", "skipped"):
         if status in statuses:
             return status  # type: ignore[return-value]
@@ -297,11 +246,7 @@ def _worst(statuses: list[Status]) -> Status:
 
 
 def _base_dir(facts: ScriptFacts, workspace: Workspace) -> Path | None:
-    """The directory relative paths in the script resolve against.
-
-    :param facts: The parsed script.
-    :param workspace: The workspace; its root is the submit directory.
-    :return: The workspace root, the static ``--chdir`` if given, or ``None`` if ``--chdir`` is dynamic."""
+    """The directory relative paths resolve against: the workspace root, or the static ``--chdir``."""
     chdir = facts.directives.get("chdir")
     if chdir is None:
         return workspace.root
@@ -309,11 +254,7 @@ def _base_dir(facts: ScriptFacts, workspace: Workspace) -> Path | None:
 
 
 def _in_base(base: Path | None, value: str) -> Path | None:
-    """Resolve a script path, or ``None`` if the base directory is unknown.
-
-    :param base: From ``_base_dir``.
-    :param value: A static path from the script.
-    :return: The absolute path, or ``None`` when a relative path cannot be placed."""
+    """Resolve a script path, or ``None`` if the base directory is unknown."""
     path = Path(value).expanduser()
     if path.is_absolute():
         return path
@@ -321,10 +262,7 @@ def _in_base(base: Path | None, value: str) -> Path | None:
 
 
 def _check_directives(facts: ScriptFacts) -> Check:
-    """Report ``#SBATCH`` lines that slurm ignores.
-
-    :param facts: The parsed script.
-    :return: ``warn`` if any directive follows the first command, else ``ok``."""
+    """Report ``#SBATCH`` lines that slurm ignores."""
     if facts.late_sbatch:
         lines = ", ".join(str(n) for n in facts.late_sbatch)
         return Check(
@@ -341,8 +279,6 @@ def _check_config(
 ) -> tuple[Check, dict[int, SimulationConfig]]:
     """Check that each statically named config exists and validates.
 
-    :param facts: The parsed script.
-    :param base: Directory relative config paths resolve against.
     :return: The check and the loaded configs by index into ``facts.runs``."""
     loaded: dict[int, SimulationConfig] = {}
     if not facts.runs:
@@ -395,11 +331,6 @@ def _data_root(
     Precedence: the command's ``--data-root``, the ``data_root`` argument of the check, a static
     ``export MD_DATA_ROOT=`` in the script, then the order of ``resolve_data_root``.
 
-    :param run: The invocation.
-    :param config: Its loaded config.
-    :param facts: The parsed script.
-    :param workspace: The workspace.
-    :param data_root: The ``--data-root`` given to ``check-job``.
     :return: The absolute root (``None`` if undeterminable) and a short description of why."""
     if run.data_root_dynamic and not data_root:
         return None, "the command passes a --data-root built at run time"
@@ -419,13 +350,7 @@ def _check_inputs(
     workspace: Workspace,
     data_root: str | None,
 ) -> Check:
-    """Check that each config's input files exist under the data root.
-
-    :param facts: The parsed script.
-    :param loaded: The configs that loaded, by index into ``facts.runs``.
-    :param workspace: The workspace.
-    :param data_root: The ``--data-root`` given to ``check-job``.
-    :return: The check."""
+    """Check that each config's input files exist under the data root."""
     if not loaded:
         return Check("inputs", "skipped", "no config could be loaded")
     statuses: list[Status] = []
@@ -459,7 +384,6 @@ def _check_inputs(
 def _load_site(workspace: Workspace) -> tuple[Site | None, str | None]:
     """Load the site profile without raising.
 
-    :param workspace: The workspace.
     :return: ``(site, None)``, ``(None, None)`` if the workspace sets no site, or ``(None, error)``
         if the profile is set but unusable."""
     if not workspace.site:
@@ -471,15 +395,7 @@ def _load_site(workspace: Workspace) -> tuple[Site | None, str | None]:
 
 
 def _check_partition(facts: ScriptFacts, site: Site | None, site_error: str | None) -> Check:
-    """Check ``--partition`` against the site's partitions.
-
-    A workspace without a site, or a site with no ``partitions``, means "do not check" and is
-    ``skipped``; a site that is set but cannot be loaded fails, since it cannot be verified against.
-
-    :param facts: The parsed script.
-    :param site: The site profile, if any.
-    :param site_error: Why the profile could not be loaded.
-    :return: The check."""
+    """Check ``--partition`` against the site's partitions; ``skipped`` without a site or its ``partitions``."""
     if site_error:
         return Check("partition", "fail", f"cannot verify: {site_error}")
     if site is None:
@@ -509,10 +425,7 @@ def _check_partition(facts: ScriptFacts, site: Site | None, site_error: str | No
 
 
 def _gres_gpus(facts: ScriptFacts) -> str | None:
-    """Describe the GPU request in the directives.
-
-    :param facts: The parsed script.
-    :return: The directive that requests a GPU (``--gres=gpu:1``), or ``None`` if there is none."""
+    """Return the directive that requests a GPU (``--gres=gpu:1``), or ``None``."""
     gres = facts.directives.get("gres", "")
     if _GPU_GRES.search(gres) and not _ZERO_GPU.search(gres):
         return f"--gres={gres}"
@@ -526,12 +439,7 @@ def _gres_gpus(facts: ScriptFacts) -> str | None:
 def _check_gres(facts: ScriptFacts, require_gpu: bool = False) -> Check:
     """Report whether the script requests a GPU.
 
-    A config does not state its platform, so whether the job *needs* a GPU is not determinable from
-    it. Without ``require_gpu`` this check never fails; the author or agent states the need with it.
-
-    :param facts: The parsed script.
-    :param require_gpu: Fail if no GPU is requested.
-    :return: ``ok`` if a GPU is requested; else ``fail`` with ``require_gpu`` and ``skipped`` without."""
+    A config does not state its platform, so without ``require_gpu`` this check never fails."""
     if found := _gres_gpus(facts):
         return Check("gres", "ok", f"{found} requests a GPU")
     if require_gpu:
@@ -540,14 +448,9 @@ def _check_gres(facts: ScriptFacts, require_gpu: bool = False) -> Check:
 
 
 def _check_output(facts: ScriptFacts, base: Path | None) -> Check:
-    """Check the directories of ``--output`` and ``--error``.
+    """Check the directories of ``--output`` and ``--error``, which slurm does not create.
 
-    Slurm does not create them, so a missing one makes the job fail before its first line; that is a
-    ``warn`` if it could still be created, a ``fail`` if no writable parent exists.
-
-    :param facts: The parsed script.
-    :param base: Directory relative paths resolve against.
-    :return: The check."""
+    ``warn`` if one could still be created, ``fail`` if no writable parent exists."""
     targets = [(k, facts.directives[k]) for k in ("output", "error") if k in facts.directives]
     if not targets:
         return Check("output", "skipped", "no --output/--error; slurm writes slurm-<jobid>.out")
@@ -583,12 +486,7 @@ def _check_output(facts: ScriptFacts, base: Path | None) -> Check:
 
 
 def _check_venv(workspace: Workspace, site: Site | None, site_error: str | None) -> Check:
-    """Check that the site's ``venv_activate`` script exists.
-
-    :param workspace: The workspace, for resolving a relative path.
-    :param site: The site profile, if any.
-    :param site_error: Why the profile could not be loaded.
-    :return: The check; ``skipped`` without a site or when the site sets no ``venv_activate``."""
+    """Check that the site's ``venv_activate`` script exists; ``skipped`` without a site or that setting."""
     if site_error:
         return Check("venv", "fail", f"cannot verify: {site_error}")
     if site is None:
@@ -608,13 +506,8 @@ def check_job(
     data_root: str | None = None,
     require_gpu: bool = False,
 ) -> list[Check]:
-    """Preflight one sbatch script.
+    """Preflight one sbatch script; nothing is created, submitted or run.
 
-    Checks, in order: ``directives``, ``config``, ``inputs``, ``partition``, ``gres``, ``output``,
-    ``venv``. Nothing is created, submitted or run.
-
-    :param path: The script.
-    :param workspace: The workspace the job will run in.
     :param data_root: A data root to check as if passed to ``md-sim run --data-root``; it takes
         precedence over a static ``export MD_DATA_ROOT=`` in the script, ``MD_DATA_ROOT`` and the
         workspace.
@@ -637,9 +530,6 @@ def check_job(
 
 
 def format_checks(checks: list[Check]) -> str:
-    """Render checks as one aligned line each.
-
-    :param checks: The results of ``check_job``.
-    :return: The text, without a trailing newline."""
+    """Render checks as one aligned line each."""
     width = max((len(c.name) for c in checks), default=0)
     return "\n".join(f"{c.status.upper():<8}{c.name:<{width}}  {c.detail}" for c in checks)

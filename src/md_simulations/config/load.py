@@ -11,12 +11,7 @@ _ADAPTER: TypeAdapter = TypeAdapter(SimulationConfig)
 
 
 def load_config(path: str | Path) -> SimulationConfig:
-    """Load and validate a simulation config from a YAML file.
-
-    The concrete config type is selected by the ``engine`` discriminator field.
-
-    :param path: Path to the YAML config file.
-    :return: A validated engine-specific config model."""
+    """Load and validate a simulation config from a YAML file, selecting the type by ``engine``."""
     data = yaml.safe_load(Path(path).read_text())
     return _ADAPTER.validate_python(data)
 
@@ -28,10 +23,6 @@ def resolve_data_root(
 ) -> Path:
     """Resolve the data root by precedence: CLI > ``MD_DATA_ROOT`` > workspace > config.
 
-    :param config: The loaded simulation config.
-    :param cli_data_root: Value passed on the command line (highest priority).
-    :param workspace: The loaded workspace descriptor, if the caller has one.
-    :return: The resolved data-root directory.
     :raises ValueError: If no data root is provided by any source."""
     if cli_data_root:
         return Path(cli_data_root).expanduser()

@@ -7,10 +7,7 @@ from pathlib import Path
 
 
 def parse_pdb(pdb_path: str) -> tuple[list[str], list[int]]:
-    """Return (all_lines, serial_numbers) from a PDB.
-
-    :param pdb_path: Path to the input PDB file.
-    :return: All lines verbatim, and the ordered list of atom serial numbers."""
+    """Return all lines verbatim and the ordered list of atom serial numbers from a PDB."""
     lines = Path(pdb_path).read_text().splitlines(keepends=True)
     serials = []
     for line in lines:
@@ -20,12 +17,8 @@ def parse_pdb(pdb_path: str) -> tuple[list[str], list[int]]:
 
 
 def parse_itp_bonds(itp_path: str) -> list[tuple[int, int]]:
-    """Parse [ bonds ] and [ constraints ] from an ITP file.
+    """Parse [ bonds ] and [ constraints ] from an ITP file, ignoring #ifdef guards.
 
-    Preprocessor guards (#ifdef / #ifndef / #endif) are ignored — all entries
-    in the two sections are collected regardless of compile-time flags.
-
-    :param itp_path: Path to the GROMACS ITP file.
     :return: Deduplicated list of (i, j) pairs, 1-indexed as in the ITP."""
     seen: set[tuple[int, int]] = set()
     pairs: list[tuple[int, int]] = []
@@ -57,13 +50,8 @@ def build_conect_records(
 ) -> list[str]:
     """Build PDB CONECT records from ITP atom indices and PDB serial numbers.
 
-    ITP indices are 1-based positions into the atom list for a single molecule.
-    The bond pattern is replicated for every molecule in the PDB by detecting
-    atoms_per_mol as the maximum atom index that appears in the ITP bonds.
-
-    :param itp_pairs: List of (i, j) pairs, 1-indexed (single-molecule numbering).
-    :param serial_numbers: Ordered list of PDB serial numbers, one per ATOM record.
-    :return: List of CONECT record strings (with newlines)."""
+    The single-molecule bond pattern is replicated per molecule, taking ``atoms_per_mol`` as the
+    largest atom index in the ITP bonds."""
     if not itp_pairs:
         return []
 
@@ -107,11 +95,7 @@ def write_pdb_with_conect(
     conect_records: list[str],
     output_path: str,
 ) -> None:
-    """Write the input PDB with CONECT records inserted before END.
-
-    :param input_lines: Lines of the original PDB.
-    :param conect_records: CONECT lines to insert.
-    :param output_path: Destination path."""
+    """Write the input PDB with CONECT records inserted before END."""
     # Drop any existing CONECT / END lines; we'll append fresh ones
     kept = [line for line in input_lines if not line.startswith(("CONECT", "END"))]
     with open(output_path, "w") as f:

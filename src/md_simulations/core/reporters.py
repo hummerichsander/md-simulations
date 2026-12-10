@@ -13,18 +13,10 @@ from md_simulations.core.forces import FORCES_FILE, ForceWriter
 class ForceReporter:
     """Write per-atom (or per-bead) forces to a float32 ``.npy`` file.
 
-    The array has shape (frames, atoms, 3): one frame per report interval, holding
-    the x, y, z force components (kJ mol⁻¹ nm⁻¹) of every atom in *atomSubset*
-    (or of all atoms when *atomSubset* is ``None``).
+    The array has shape (frames, atoms, 3), in kJ mol⁻¹ nm⁻¹, for every atom in *atomSubset*
+    (all atoms when ``None``).
 
-    Compatible with both all-atom OpenMM topologies and the 3-bead CG
-    topologies produced by OpenAWSEM.
-
-    :param file: Path to the output force file.
-    :param reportInterval: Steps between successive force writes.
-    :param atomSubset: Optional list of atom indices to write. When ``None``
-        all atoms are written.
-    """
+    :param reportInterval: Steps between successive force writes."""
 
     def __init__(
         self,
@@ -69,23 +61,13 @@ def add_standard_reporters(
     logger: logging.Logger | None = None,
     write_forces: bool = True,
 ) -> None:
-    """Attach the standard set of reporters to *simulation* in-place.
+    """Attach the standard reporters to *simulation* in-place.
 
-    Reporters added:
-    - :class:`openmm.app.StateDataReporter` → stdout (energy, temperature,
-      progress, speed, remaining time).
-    - :class:`openmm.app.DCDReporter` → ``<output_dir>/trajectory.dcd``.
-    - :class:`openmm.app.StateDataReporter` → ``<output_dir>/energies.csv``
-      (step + configurational potential energy, one row per trajectory frame).
-    - :class:`ForceReporter` → ``<output_dir>/forces.npy``, unless *write_forces* is false.
+    Adds a stdout ``StateDataReporter``, ``<output_dir>/trajectory.dcd``, ``energies.csv`` (step and
+    configurational potential energy per frame) and, unless *write_forces* is false, ``forces.npy``.
 
-    :param simulation: The simulation object to attach reporters to.
-    :param output_dir: Directory where trajectory and force files are written.
-    :param report_interval: Steps between stdout state-data reports.
     :param output_freq: Steps between DCD frame and force writes.
-    :param num_steps: Total number of steps (used by the progress reporter).
-    :param logger: Optional logger for path-confirmation messages.
-    :param write_forces: Whether to write ``forces.npy``."""
+    :param num_steps: Total number of steps (used by the progress reporter)."""
     _log = logger or logging.getLogger(__name__)
 
     trajectory_dcd = output_dir / "trajectory.dcd"

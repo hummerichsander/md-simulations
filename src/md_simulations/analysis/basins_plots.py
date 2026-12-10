@@ -20,18 +20,9 @@ def plot_basins(
     sigma: float = 2.0,
     f_max: float = 7.0,
 ) -> None:
-    """Three diagnostic panels per temperature into one PDF.
+    """Three diagnostic panels per temperature into one PDF: the CV trace with the cores marked,
+    the 1-D free energy and the reverse-cumulative folded fraction.
 
-    Columns: the CV trace with the cores marked, the 1-D free energy, and the
-    reverse-cumulative folded fraction. Read together they say whether both basins are
-    visited, whether they are separated, and whether the populations have settled.
-
-    :param results: Per-temperature dicts from :func:`analyse_run`.
-    :param cv_by_temperature: The CV segments each result was computed from.
-    :param out_file: Output ``.pdf`` path.
-    :param cv_label: Axis label for the collective variable.
-    :param bins: Histogram bins for the FES panel.
-    :param sigma: Gaussian smoothing width in bins.
     :param f_max: Free-energy ceiling in kT for the FES panel."""
     import matplotlib.pyplot as plt
 
@@ -91,11 +82,7 @@ def plot_basins(
 
 
 def plot_melting_curve(results: list[dict], fit: dict, out_file: Path) -> None:
-    """Folded fraction against temperature with the two-state fit overlaid.
-
-    :param results: Per-temperature dicts from :func:`analyse_run`.
-    :param fit: Output of :func:`melting_curve`.
-    :param out_file: Output ``.pdf`` path."""
+    """Folded fraction against temperature with the two-state fit overlaid."""
     import matplotlib.pyplot as plt
 
     try:

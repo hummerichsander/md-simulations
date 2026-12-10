@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
 """Recover CGSchNet bead embeddings (atom types) from a distributed artifact.
 
-The released transferable model (e.g. ``pingzhili/cg-schnet``) ships per-protein
-``configurations/*.pt`` objects that already carry the CG ``atom_types`` — the
-exact embedding indices the model was trained with. This tool reads those out so
-you never hand-guess them:
-
-- write the atom types to a ``.npy`` the ``cgschnet`` engine consumes directly, and
-- (optionally, with ``--pdb``) recover the residue → type-index table and write a
-  ``cgschnet_map``-compatible mapping JSON, so you can map *new* proteins with the
-  model's real embedding scheme.
-
-Only the checkpoint loading needs PyTorch; the extraction logic is pure so it can
-be reasoned about and tested without torch.
-"""
+Reads the CG ``atom_types`` out of a released model's ``configurations/*.pt`` into a ``.npy`` the
+``cgschnet`` engine consumes, and with ``--pdb`` also writes a ``cgschnet_map``-compatible
+residue -> type mapping JSON. Only the checkpoint loading needs PyTorch."""
 
 import argparse
 import json
@@ -27,8 +17,6 @@ _ATOM_TYPE_KEYS = ("atom_types", "embeddings", "types", "z", "atomic_numbers")
 def _to_int_array(x) -> np.ndarray:
     """Coerce a tensor/array-like of per-bead types to a 1-D int64 array.
 
-    :param x: A torch tensor, numpy array, or nested sequence.
-    :return: 1-D ``np.int64`` array.
     :raises ValueError: If the data is not 1-D after squeezing."""
     if hasattr(x, "detach"):  # torch tensor
         x = x.detach().cpu().numpy()
@@ -41,13 +29,9 @@ def _to_int_array(x) -> np.ndarray:
 def extract_atom_types(obj) -> np.ndarray:
     """Pull the per-bead embedding types out of a loaded configuration object.
 
-    Handles the common shapes a released config may take: a dict keyed by
-    ``atom_types``/``embeddings``/…, an mlcg ``AtomicData``-like object exposing
-    ``.atom_types``/``.z``, a list/tuple of such objects (first is used), or a
-    bare tensor/array.
+    Accepts a dict keyed by ``atom_types``/``embeddings``/..., an ``AtomicData``-like object, a
+    list/tuple of such objects (first is used), or a bare tensor/array.
 
-    :param obj: The loaded configuration object.
-    :return: 1-D ``np.int64`` array of bead types.
     :raises KeyError: If a dict carries none of the recognised keys."""
     if isinstance(obj, dict):
         for key in _ATOM_TYPE_KEYS:
@@ -95,10 +79,7 @@ def residue_type_table(
 
 
 def _load_config_object(path: str | Path):
-    """Load a configuration/checkpoint object with a lazy torch import.
-
-    :param path: Path to the ``.pt`` file.
-    :return: The unpickled object."""
+    """Load a configuration/checkpoint object with a lazy torch import."""
     try:
         import torch
     except ImportError as e:
@@ -111,10 +92,7 @@ def _load_config_object(path: str | Path):
 
 
 def _ca_residue_names(pdb_path: str | Path) -> list[str]:
-    """List residue names for residues containing a Cα, in topology order.
-
-    :param pdb_path: Path to a structure with Cα atoms.
-    :return: Residue names, one per Cα bead."""
+    """List residue names for residues containing a Cα, in topology order."""
     import mdtraj as md
 
     top = md.load(str(pdb_path)).topology

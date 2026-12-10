@@ -1,14 +1,8 @@
 """``md-sim mcp``: the config surface over MCP, for an agent working in a workspace.
 
-One surface, two front ends. Every tool runs the matching ``md-sim ... --json`` command in this
-process and returns the envelope it printed, so an agent and a terminal see the same answers;
-what the CLI learns later, the server gets for free. The tool set is read-and-author only
-(Decision 14 of the split plan): it lists, describes, validates and scaffolds configs, returns the
-JSON Schema and runs ``check-job``. It never starts a simulation and never calls ``sbatch``; run
-state is the beamtime server's.
-
-Core-only imports. The ``mcp`` SDK (the ``mcp`` extra) is imported inside :func:`serve`, so
-``import md_simulations`` and a torch consumer never meet it."""
+Every tool runs the matching ``md-sim ... --json`` command in this process and returns its envelope.
+The tools are read-and-author only: they never start a simulation or call ``sbatch``. The ``mcp``
+SDK is imported inside :func:`serve`."""
 
 import contextlib
 import io
@@ -78,12 +72,9 @@ class McpUnavailable(ImportError):
 def resolve_workspace(path: str | None = None) -> Workspace:
     """Find the workspace once and pin it for every later call.
 
-    ``path`` (a directory or the descriptor file) wins over ``$MD_WORKSPACE`` and the cwd. The
-    result is written back to ``$MD_WORKSPACE`` so the ``md-sim`` commands the tools run use this
-    tree whatever the process does afterwards.
+    ``path`` (a directory or the descriptor file) wins over ``$MD_WORKSPACE`` and the cwd, and is
+    written back to ``$MD_WORKSPACE`` so the ``md-sim`` commands the tools run use this tree.
 
-    :param path: The ``--workspace`` argument, or ``None`` for ``$MD_WORKSPACE`` or the cwd.
-    :return: The loaded workspace.
     :raises WorkspaceError: If none is found or the descriptor is invalid."""
     if path is not None:
         os.environ[WORKSPACE_ENV] = str(Path(path).expanduser())
@@ -93,11 +84,7 @@ def resolve_workspace(path: str | None = None) -> Workspace:
 
 
 def _failure(error_type: str, message: str) -> dict[str, Any]:
-    """Build a failure envelope.
-
-    :param error_type: ``error.type``.
-    :param message: ``error.message``.
-    :return: ``{"ok": False, "error": {...}}``."""
+    """Build a failure envelope ``{"ok": False, "error": {"type", "message"}}``."""
     return {"ok": False, "error": {"type": error_type, "message": message}}
 
 
@@ -111,10 +98,7 @@ def _invoke(argv: list[str]) -> dict[str, Any]:
     """Run ``md-sim <argv>`` in this process and return the envelope it printed.
 
     stdout is captured (on a stdio server it is the transport) under :data:`_INVOKE_LOCK`, and
-    neither an exception nor a usage error escapes: both become a failure envelope.
-
-    :param argv: The arguments after ``md-sim``, ``--json`` included.
-    :return: The parsed envelope."""
+    neither an exception nor a usage error escapes: both become a failure envelope."""
     out, err = io.StringIO(), io.StringIO()
     try:
         with _INVOKE_LOCK, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -130,11 +114,7 @@ def _invoke(argv: list[str]) -> dict[str, Any]:
 
 
 def make_tools(workspace: Workspace) -> dict[str, Callable[..., dict[str, Any]]]:
-    """Build the tool handlers, bound to one workspace.
-
-    :param workspace: The workspace every tool reports as ``"workspace"`` and resolves against.
-    :return: Tool name to handler; each returns the ``--json`` envelope of the matching command
-        with ``"workspace"`` added."""
+    """Build the tool handlers (name to handler) bound to one workspace, which each adds as ``"workspace"``."""
     root = str(workspace.root)
     config_dir = workspace.resolved_config_dir()
 
@@ -244,10 +224,8 @@ def make_tools(workspace: Workspace) -> dict[str, Callable[..., dict[str, Any]]]
 
 
 def build_server(workspace: Workspace) -> Any:
-    """Build the MCP server with the six tools registered.
+    """Build the MCP server with the six tools registered, not started.
 
-    :param workspace: The workspace to serve.
-    :return: The SDK's server object (not started).
     :raises McpUnavailable: If the ``mcp`` SDK is not installed."""
     try:
         from mcp.server.mcpserver import MCPServer
@@ -264,7 +242,6 @@ def build_server(workspace: Workspace) -> Any:
 def serve(workspace_path: str | None = None) -> None:
     """Resolve the workspace and serve over stdio until the client disconnects.
 
-    :param workspace_path: The ``--workspace`` argument, or ``None``.
     :raises McpUnavailable: If the ``mcp`` SDK is not installed.
     :raises WorkspaceError: If no usable workspace is found."""
     workspace = resolve_workspace(workspace_path)

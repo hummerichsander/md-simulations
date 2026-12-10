@@ -1,19 +1,10 @@
 """CGSchNet / mlcg machine-learned coarse-grained MD.
 
-The trained model (SchNet + prior, e.g. the Clementi-group transferable model
-from Charron et al., Nat. Chem. 2025) consumes ``mlcg.AtomicData`` and is not
-TorchScriptable, so it cannot be run through OpenMM-Torch (whose ``TorchForce``
-executes TorchScript in a Python-free C++ context). Instead this engine drives
-dynamics with mlcg's own Langevin integrator, then converts its output into the
-same ``trajectory.dcd`` / ``energies.csv`` / ``forces.npy`` / PDB / summary files
-every other engine produces.
-
-Two non-obvious requirements (see ``md-sim-cgschnet-reexport`` and the module
-notes): the distributed checkpoint must be re-exported for the current
-torch-geometric, and ``LangevinSimulation`` is constructed with
-``specialize_priors=True`` so zero-interaction prior terms are pruned. Runs in
-the model's native units (Ångström / kcal·mol⁻¹); positions and energies are
-converted to the OpenMM convention (nm, kJ·mol⁻¹) on output."""
+The model is not TorchScriptable, so it cannot run through OpenMM-Torch; this engine drives
+mlcg's own Langevin integrator and converts the output to the usual ``trajectory.dcd`` /
+``energies.csv`` / ``forces.npy`` / PDB / summary files. The checkpoint must be re-exported
+for the current torch-geometric (``md-sim-cgschnet-reexport``), and ``LangevinSimulation`` uses
+``specialize_priors=True``. Runs in Ångström / kcal·mol⁻¹; output is nm / kJ·mol⁻¹."""
 
 import copy
 import logging
@@ -40,8 +31,6 @@ _TIME_UNIT_PS = {"kcal/mol": 0.1 / math.sqrt(_KCAL_TO_KJ), "kJ/mol": 0.1}
 def mlcg_time_units(timestep: float, friction: float, energy_unit: str) -> tuple[float, float]:
     """Convert a timestep in ps and a friction in 1/ps to mlcg's internal time unit.
 
-    :param timestep: Integration step in ps.
-    :param friction: Langevin friction in 1/ps.
     :param energy_unit: The model's energy unit, which fixes mlcg's time unit.
     :return: ``(dt, friction)`` in mlcg's units."""
     unit = _TIME_UNIT_PS[energy_unit]
@@ -51,11 +40,8 @@ def mlcg_time_units(timestep: float, friction: float, energy_unit: str) -> tuple
 def _preload_nvrtc_libraries() -> None:
     """Globally preload the NVRTC libraries torch's JIT fuser dlopens at runtime.
 
-    torch's kernel fuser NVRTC-compiles kernels on the fly and needs
-    ``libnvrtc.so.13`` + ``libnvrtc-builtins.so.13.0``, which ship in pip's
-    ``nvidia-*`` packages but sit outside torch's RPATH, so load them with
-    ``RTLD_GLOBAL`` up front. A no-op when absent (e.g. a conda install that
-    links correctly)."""
+    They ship in pip's ``nvidia-*`` packages outside torch's RPATH, so load them with
+    ``RTLD_GLOBAL`` up front. A no-op when absent."""
     import ctypes
     import sysconfig
 
@@ -72,15 +58,7 @@ def _preload_nvrtc_libraries() -> None:
 
 
 def _build_output_topology(pdb_path: Path, n_beads: int, logger: logging.Logger):
-    """Return an mdtraj topology for trajectory output.
-
-    Uses *pdb_path* when its atom count matches the CG bead count; otherwise
-    synthesizes a generic single-chain topology of ``n_beads`` carbon beads.
-
-    :param pdb_path: Candidate CG PDB (one atom per bead).
-    :param n_beads: Number of CG beads in the simulation.
-    :param logger: Logger for a fallback warning.
-    :return: An :class:`mdtraj.Topology`."""
+    """Return an mdtraj topology from *pdb_path* if its atom count matches, else a generic chain."""
     import mdtraj as md
 
     if pdb_path.exists():
@@ -100,11 +78,7 @@ def _build_output_topology(pdb_path: Path, n_beads: int, logger: logging.Logger)
 
 
 def _replica_tag(index: int, n_replicas: int) -> str:
-    """Zero-padded replica index, e.g. ``03``.
-
-    :param index: The replica index.
-    :param n_replicas: The number of replicas.
-    :return: The index padded to at least two digits."""
+    """Zero-padded replica index, e.g. ``03``."""
     width = max(2, len(str(n_replicas - 1)))
     return f"{index:0{width}d}"
 
@@ -119,27 +93,13 @@ def _replica_suffix(index: int, n_replicas: int) -> str:
 class _IncrementalTrajectoryWriter:
     """Stream mlcg's export chunks into the standard output files during the run.
 
-    mlcg flushes its accumulated arrays to ``{prefix}_{kind}_NNNN.npy`` every
-    ``export_interval`` steps and then calls this as its ``save_subroutine``.
-    Each call appends any newly-written chunk to per-replica ``trajectory.dcd``
-    (via mdtraj's incremental DCD writer, in the model's native Ångström),
-    ``energies.csv`` and ``forces.npy`` — so output grows as the simulation
-    proceeds instead of only at the end. With multiple replicas each gets its own
-    suffixed files; a single replica keeps the plain names. mlcg's final remainder
-    ``write()`` does not trigger the hook, so :meth:`close` must be called
-    afterwards to flush it.
+    Called as mlcg's ``save_subroutine``; appends each new chunk to per-replica ``trajectory.dcd``
+    (Ångström), ``energies.csv`` and ``forces.npy``. mlcg's final remainder ``write()`` does not
+    trigger the hook, so :meth:`close` must be called afterwards. Its export buffer is fixed-size,
+    so the last chunk is truncated to ``n_saved`` total frames.
 
-    mlcg's ``write()`` always dumps the full fixed-size export buffer, so the
-    final chunk carries stale rows past the true frame count; chunks are therefore
-    truncated to ``n_saved`` total frames.
-
-    :param output_dir: Destination directory for the standard output files.
-    :param raw_dir: Directory mlcg writes its raw ``.npy`` chunks into.
-    :param prefix: Filename prefix passed to the simulation.
     :param output_freq: Steps between saved frames (for the energies step column).
     :param energy_to_kj: Factor converting the model energy unit to kJ·mol⁻¹.
-    :param n_saved: Total number of valid saved frames over the whole run.
-    :param n_replicas: Number of parallel replicas (first array dimension).
     :param runs: One Beamtime run per replica, logged at every saved frame."""
 
     def __init__(
@@ -249,9 +209,7 @@ class CGSchNetEngine(Engine):
     config: CGSchNetConfig
 
     def run(self) -> Path:
-        """Run the simulation as one Beamtime run, or batched replicas as a group of runs.
-
-        :return: The output directory containing the results."""
+        """Run the simulation as one Beamtime run, or batched replicas as a group of runs."""
         cfg = self.config
         output_dir = cfg.output_dir(self.data_root)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -278,10 +236,7 @@ class CGSchNetEngine(Engine):
         return output_dir
 
     def simulate(self, output_dir: Path, runs: list[Run]) -> None:
-        """Run all replicas batched in mlcg's Langevin integrator, logging to *runs*.
-
-        :param output_dir: The directory to write into.
-        :param runs: One Beamtime run per replica."""
+        """Run all replicas batched in mlcg's Langevin integrator, logging to *runs*."""
         _preload_nvrtc_libraries()
         import torch
         from mlcg.simulation import LangevinSimulation
@@ -389,11 +344,7 @@ class CGSchNetEngine(Engine):
         self.logger.info(f"Output files: {output_dir}")
 
     def _write_initial_structures(self, output_dir: Path, initial: list, topology) -> None:
-        """Write each replica's starting frame (step 0) as ``initial_structure*.pdb``.
-
-        :param output_dir: Destination directory.
-        :param initial: The per-replica starting ``AtomicData`` (positions in Ångström).
-        :param topology: The mdtraj output topology."""
+        """Write each replica's starting frame (step 0) as ``initial_structure*.pdb``."""
         import mdtraj as md
 
         n = len(initial)
@@ -406,9 +357,7 @@ class CGSchNetEngine(Engine):
     def _write_final_structures(self, output_dir: Path, xyz_ang: np.ndarray, topology) -> None:
         """Write each replica's last simulated frame as ``final_structure*.pdb``.
 
-        :param output_dir: Destination directory.
-        :param xyz_ang: Last-frame positions ``(n_replicas, N, 3)`` in Ångström.
-        :param topology: The mdtraj output topology."""
+        :param xyz_ang: Last-frame positions ``(n_replicas, N, 3)`` in Ångström."""
         import mdtraj as md
 
         n = len(xyz_ang)
