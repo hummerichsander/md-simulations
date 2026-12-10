@@ -40,8 +40,7 @@ def _tiny_simulation() -> app.Simulation:
 def test_core_reporters_and_loop(tmp_path: Path) -> None:
     """Reporters + run loop + final-structure write produce the standard outputs.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     simulation = _tiny_simulation()
     simulation.minimizeEnergy()
 
@@ -60,8 +59,7 @@ def test_core_reporters_and_loop(tmp_path: Path) -> None:
 def test_initial_structure_and_summary(tmp_path: Path) -> None:
     """Initial frame and parameter summary are written with expected content.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     simulation = _tiny_simulation()
     config = AmberConfig(system="ala2", output_subdir="x", input_pdb="a.pdb")
 
@@ -84,8 +82,7 @@ def test_initial_structure_and_summary(tmp_path: Path) -> None:
 def test_implicit_summary_omits_water_model(tmp_path: Path) -> None:
     """An implicit-solvent config reports GB, not a (meaningless) water model.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     simulation = _tiny_simulation()
     config = AmberConfig(
         system="cln",

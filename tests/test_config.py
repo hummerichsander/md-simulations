@@ -18,8 +18,7 @@ def test_load_dispatches_on_engine(
 
     :param engine: Engine name (parametrised).
     :param sample_configs: Per-engine sample payloads fixture.
-    :param write_yaml: YAML-writing factory fixture.
-    :return: None."""
+    :param write_yaml: YAML-writing factory fixture."""
     config = load_config(write_yaml(sample_configs[engine]))
     assert config.engine == engine
     assert config.system == "t"
@@ -30,8 +29,7 @@ def test_data_root_precedence(tmp_path: Path, monkeypatch) -> None:
     """CLI data root wins over MD_DATA_ROOT and the config value.
 
     :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: None."""
+    :param monkeypatch: Pytest monkeypatch fixture."""
     config = AmberConfig(system="t", output_subdir="t/run", input_pdb="a.pdb")
     monkeypatch.setenv("MD_DATA_ROOT", str(tmp_path / "env"))
     assert resolve_data_root(config, str(tmp_path / "cli")) == tmp_path / "cli"
@@ -42,8 +40,7 @@ def test_data_root_workspace_between_env_and_config(tmp_path: Path, monkeypatch)
     """The workspace data root sits below MD_DATA_ROOT and above the config value.
 
     :param tmp_path: Pytest temporary directory.
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: None."""
+    :param monkeypatch: Pytest monkeypatch fixture."""
     config = AmberConfig(
         system="t", output_subdir="t/run", input_pdb="a.pdb", data_root=str(tmp_path / "cfg")
     )
@@ -59,8 +56,7 @@ def test_data_root_workspace_between_env_and_config(tmp_path: Path, monkeypatch)
 def test_data_root_error_names_workspace(monkeypatch) -> None:
     """With no source at all the error mentions md-workspace.yaml.
 
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: None."""
+    :param monkeypatch: Pytest monkeypatch fixture."""
     monkeypatch.delenv("MD_DATA_ROOT", raising=False)
     config = AmberConfig(system="t", output_subdir="t/run", input_pdb="a.pdb")
     with pytest.raises(ValueError, match="md-workspace.yaml"):
@@ -70,16 +66,13 @@ def test_data_root_error_names_workspace(monkeypatch) -> None:
 def test_output_dir_resolution(tmp_path: Path) -> None:
     """output_dir joins the data root with the config's output_subdir.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     config = AmberConfig(system="t", output_subdir="t/run", input_pdb="a.pdb")
     assert config.output_dir(tmp_path) == tmp_path / "t" / "run"
 
 
 def test_constraints_defaults_to_hbonds() -> None:
-    """The constraints scheme defaults to the value every shipped trajectory used.
-
-    :return: None."""
+    """The constraints scheme defaults to the value every shipped trajectory used."""
     config = AmberConfig(system="t", output_subdir="t/run", input_pdb="a.pdb")
     assert config.constraints == "hbonds"
 
@@ -95,8 +88,7 @@ def test_constraints_round_trips(
 
     :param kind: Constraint scheme (parametrised).
     :param sample_configs: Per-engine sample payloads fixture.
-    :param write_yaml: YAML-writing factory fixture.
-    :return: None."""
+    :param write_yaml: YAML-writing factory fixture."""
     payload = sample_configs["amber"] | {"constraints": kind}
     assert load_config(write_yaml(payload)).constraints == kind
 
@@ -107,8 +99,7 @@ def test_constraints_rejects_an_unknown_scheme(
     """A misspelled constraints scheme fails at load rather than silently at build time.
 
     :param sample_configs: Per-engine sample payloads fixture.
-    :param write_yaml: YAML-writing factory fixture.
-    :return: None."""
+    :param write_yaml: YAML-writing factory fixture."""
     payload = sample_configs["amber"] | {"constraints": "hangles"}
     with pytest.raises(ValidationError):
         load_config(write_yaml(payload))
@@ -122,9 +113,7 @@ def test_fixture_config_loads() -> None:
 
     Pins the fixture against drift from the ``simulations`` repo's config: the engine, the
     replica count and the bead count of the vendored PDB are what the cgschnet regression
-    tests assume.
-
-    :return: None."""
+    tests assume."""
     config = load_config(FIXTURES / "trpcage-cgschnet.yaml")
     assert config.engine == "cgschnet"
     assert config.input_pdb == "pdbs/2JOF_5B-CG.pdb"

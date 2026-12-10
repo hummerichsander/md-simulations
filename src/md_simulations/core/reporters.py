@@ -85,8 +85,7 @@ def add_standard_reporters(
     :param output_freq: Steps between DCD frame and force writes.
     :param num_steps: Total number of steps (used by the progress reporter).
     :param logger: Optional logger for path-confirmation messages.
-    :param write_forces: Whether to write ``forces.npy``.
-    :return: None."""
+    :param write_forces: Whether to write ``forces.npy``."""
     _log = logger or logging.getLogger(__name__)
 
     trajectory_dcd = output_dir / "trajectory.dcd"

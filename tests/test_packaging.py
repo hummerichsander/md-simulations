@@ -55,9 +55,7 @@ def _loaded_forbidden(module: str) -> list[str]:
 
 
 def test_eager_imports() -> None:
-    """``import md_simulations`` imports none of the forbidden third-party packages.
-
-    :return: None."""
+    """``import md_simulations`` imports none of the forbidden third-party packages."""
     assert _loaded_forbidden("md_simulations") == []
 
 
@@ -65,16 +63,13 @@ def test_eager_imports() -> None:
 def test_core_layer_imports_are_clean(module: str) -> None:
     """The config, workspace, preflight and cli entry points import cleanly.
 
-    :param module: Module to import (parametrised).
-    :return: None."""
+    :param module: Module to import (parametrised)."""
     assert _loaded_forbidden(module) == []
 
 
 @needs_torch
 def test_annotations_do_not_import_engines() -> None:
-    """``build`` keeps the engine names under TYPE_CHECKING, so nothing evaluates them.
-
-    :return: None."""
+    """``build`` keeps the engine names under TYPE_CHECKING, so nothing evaluates them."""
     proc = _run(
         "import sys; import md_simulations.torch_potentials.build as b; "
         "assert 'md_simulations.engines' not in sys.modules; "
@@ -89,8 +84,7 @@ def test_annotations_do_not_import_engines() -> None:
 def test_import_order_both_ways(first: str) -> None:
     """Engines and torch_potentials import in either order without a circular import.
 
-    :param first: Module imported first (parametrised).
-    :return: None."""
+    :param first: Module imported first (parametrised)."""
     other = (
         "md_simulations.torch_potentials"
         if first == "md_simulations.engines"
@@ -107,8 +101,7 @@ def test_openmm_engine_dispatch_still_works(monkeypatch: pytest.MonkeyPatch) -> 
     A gromacs_native engine is no OpenMMEngine and is rejected; an OpenMMEngine subclass
     returned by the factory has its ``build_system`` called.
 
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: None."""
+    :param monkeypatch: Pytest monkeypatch fixture."""
     import md_simulations.engines as engines
     from md_simulations.torch_potentials.build import _build_openmm_system
 
@@ -145,9 +138,7 @@ _BLOCK_SIMULATE = (
 
 
 def test_engines_without_openmm_names_the_simulate_extra() -> None:
-    """With openmm unimportable, ``import md_simulations.engines`` raises with the hint.
-
-    :return: None."""
+    """With openmm unimportable, ``import md_simulations.engines`` raises with the hint."""
     proc = _run(
         _BLOCK_SIMULATE + "try:\n"
         "    import md_simulations.engines\n"
@@ -167,9 +158,7 @@ def test_core_numpy_submodules_import_without_openmm() -> None:
 
     ``prep/migrate_forces.py`` and ``prep/cgschnet_dataset.py`` import ``core.forces`` and
     belong to extras that carry no openmm, so the package ``__init__`` must not import it.
-    ``setup_logger`` is stdlib only and resolves too.
-
-    :return: None."""
+    ``setup_logger`` is stdlib only and resolves too."""
     proc = _run(
         _BLOCK_SIMULATE + "import md_simulations.core\n"
         "from md_simulations.core.forces import FORCES_FILE, ForceWriter, read_forces\n"

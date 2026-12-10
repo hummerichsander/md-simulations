@@ -19,8 +19,7 @@ def emit(data: dict, *, json_mode: bool, human: str | None = None) -> None:
     :param data: The payload. In JSON mode it follows ``"ok": true``, and an ``"ok"`` key in it
         wins, so a command that reports a failed check can say ``"ok": false``.
     :param json_mode: Print one JSON object instead of the human text.
-    :param human: The human rendering; ``None`` prints ``key: value`` lines, ``""`` prints nothing.
-    :return: None."""
+    :param human: The human rendering; ``None`` prints ``key: value`` lines, ``""`` prints nothing."""
     if json_mode:
         print(json.dumps({"ok": True, **data}, sort_keys=False))
     elif human is None:

@@ -23,9 +23,7 @@ def _make_item(sep: float, n: int = 2) -> tuple[Potential, torch.Tensor]:
 
 
 def test_batch_stacks_energies() -> None:
-    """Batched energies match per-item single evaluations.
-
-    :return: None."""
+    """Batched energies match per-item single evaluations."""
     items = [_make_item(0.24), _make_item(0.26, n=3), _make_item(0.28)]
     batched = batched_potential_energy(items)
 
@@ -35,9 +33,7 @@ def test_batch_stacks_energies() -> None:
 
 
 def test_batch_accepts_generator() -> None:
-    """An iterable input works whether it is a list or a generator.
-
-    :return: None."""
+    """An iterable input works whether it is a list or a generator."""
     items = [_make_item(0.24), _make_item(0.26)]
     from_list = batched_potential_energy(items)
     from_gen = batched_potential_energy(item for item in items)
@@ -45,9 +41,7 @@ def test_batch_accepts_generator() -> None:
 
 
 def test_batch_backward_routes_forces() -> None:
-    """A single backward routes the correct force into each item's positions.
-
-    :return: None."""
+    """A single backward routes the correct force into each item's positions."""
     items = [_make_item(0.24), _make_item(0.26, n=3)]
     batched_potential_energy(items).sum().backward()
 
@@ -57,9 +51,7 @@ def test_batch_backward_routes_forces() -> None:
 
 
 def test_batch_accepts_unitcell_lengths() -> None:
-    """A 3-tuple item passes ``unitcell_lengths`` through to the potential.
-
-    :return: None."""
+    """A 3-tuple item passes ``unitcell_lengths`` through to the potential."""
     pot, x = _make_item(0.25)
     lengths = torch.tensor([1.0, 1.0, 1.0], dtype=torch.float64)  # nm
 
@@ -69,9 +61,7 @@ def test_batch_accepts_unitcell_lengths() -> None:
 
 
 def test_batch_threaded_matches_sequential() -> None:
-    """Threaded evaluation (distinct potentials) matches sequential.
-
-    :return: None."""
+    """Threaded evaluation (distinct potentials) matches sequential."""
     items = [_make_item(0.24 + 0.01 * i) for i in range(4)]
     seq = batched_potential_energy(items, num_workers=1)
     par = batched_potential_energy(items, num_workers=4)

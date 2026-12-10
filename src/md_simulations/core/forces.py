@@ -95,8 +95,7 @@ class ForceWriter:
         """Append one frame or a block of frames.
 
         :param forces: Array of shape (n_atoms, 3) or (frames, n_atoms, 3), in
-            kJ mol⁻¹ nm⁻¹.
-        :return: None."""
+            kJ mol⁻¹ nm⁻¹."""
 
         block = np.ascontiguousarray(forces, dtype="<f4").reshape(-1, self._n_atoms, 3)
         self._out.write(block.tobytes())
@@ -107,7 +106,6 @@ class ForceWriter:
         """Cut the file back to its first *n_frames* frames.
 
         :param n_frames: Frames to keep.
-        :return: None.
         :raises ValueError: If the file holds fewer frames than that."""
 
         if n_frames > self._n_frames:
@@ -117,9 +115,7 @@ class ForceWriter:
         self._patch()
 
     def flush(self) -> None:
-        """Flush buffered writes to disk.
-
-        :return: None."""
+        """Flush buffered writes to disk."""
 
         self._out.flush()
 
@@ -131,17 +127,13 @@ class ForceWriter:
         return self._out.fileno()
 
     def close(self) -> None:
-        """Flush and close the file.
-
-        :return: None."""
+        """Flush and close the file."""
 
         if not self._out.closed:
             self._out.close()
 
     def _patch(self) -> None:
-        """Rewrite the header's frame count and leave the handle at the end of the data.
-
-        :return: None."""
+        """Rewrite the header's frame count and leave the handle at the end of the data."""
 
         self._out.seek(self._count_offset)
         self._out.write(str(self._n_frames).ljust(_COUNT_WIDTH).encode("latin1"))

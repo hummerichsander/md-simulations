@@ -72,9 +72,7 @@ def test_backend_swap_emt() -> None:
     """The same ``EnergyFn`` works against ASE's EMT with no code change.
 
     Proves the core references only ``get_potential_energy``/``get_forces`` --
-    it is engine-agnostic.
-
-    :return: None."""
+    it is engine-agnostic."""
     atoms = Atoms("Pt2", positions=[[0, 0, 0], [2.5, 0, 0]])
     atoms.calc = EMT()
 

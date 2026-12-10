@@ -63,8 +63,7 @@ def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
     """The OpenMM branch yields a calculator matching a plain OpenMM context.
 
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     import mdtraj as md
     import torch
 
@@ -123,8 +122,7 @@ def test_build_calculator_unsupported_engine(monkeypatch, tmp_path: Path) -> Non
     """A non-OpenMM engine raises a clear ``NotImplementedError``.
 
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     monkeypatch.setattr(
         engines,
         "build_engine",
@@ -141,8 +139,7 @@ def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path)
     """``build_potential`` equals ``Potential(top, build_calculator(...))``.
 
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     import mdtraj as md
     import torch
 
@@ -176,8 +173,7 @@ def test_build_potential_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml)
 
     :param monkeypatch: Pytest monkeypatch fixture.
     :param tmp_path: Pytest temporary directory (used as the data root).
-    :param write_yaml: Fixture writing a config dict to a YAML file.
-    :return: None."""
+    :param write_yaml: Fixture writing a config dict to a YAML file."""
     import mdtraj as md
 
     from md_simulations.torch_potentials import Potential
@@ -205,9 +201,7 @@ def test_build_potential_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml)
 
 
 def test_lazy_names_are_public_and_unknown_ones_raise() -> None:
-    """The lazy ``__getattr__`` resolves ``__all__`` and rejects anything else.
-
-    :return: None."""
+    """The lazy ``__getattr__`` resolves ``__all__`` and rejects anything else."""
     import md_simulations.torch_potentials as tp
 
     for name in tp.__all__:
@@ -250,8 +244,7 @@ def test_build_potential_terms_sum_to_the_total(monkeypatch, tmp_path: Path) -> 
     """Per-force potentials are named after their forces and sum to the total.
 
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     import mdtraj as md
     import torch
 
@@ -287,8 +280,7 @@ def test_build_potential_terms_are_not_stale_between_calls(monkeypatch, tmp_path
     ``groups`` were mutated would return the previous term here.
 
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     import mdtraj as md
     import torch
 
@@ -316,8 +308,7 @@ def test_build_potential_terms_accepts_a_path(monkeypatch, tmp_path: Path, write
 
     :param monkeypatch: Pytest monkeypatch fixture.
     :param tmp_path: Pytest temporary directory (used as the data root).
-    :param write_yaml: Fixture writing a config dict to a YAML file.
-    :return: None."""
+    :param write_yaml: Fixture writing a config dict to a YAML file."""
     import mdtraj as md
 
     from md_simulations.torch_potentials import Potential
@@ -344,8 +335,7 @@ def test_build_potential_terms_unsupported_engine(monkeypatch, tmp_path: Path) -
     """A non-OpenMM engine raises the same ``NotImplementedError`` as the total does.
 
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     import mdtraj as md
 
     monkeypatch.setattr(

@@ -70,9 +70,7 @@ def test_batched_backward_routes_per_frame_forces(cu_traj: md.Trajectory) -> Non
 
 
 def test_unitcell_lengths_match_periodic_reference() -> None:
-    """A periodic energy via ``unitcell_lengths`` matches a periodic ASE reference.
-
-    :return: None."""
+    """A periodic energy via ``unitcell_lengths`` matches a periodic ASE reference."""
     ref = bulk("Cu", "fcc", a=3.6, cubic=True)
     ref.rattle(stdev=0.05, seed=1)
     ref.calc = EMT()
@@ -102,9 +100,7 @@ def test_unitcell_changes_energy(cu_traj: md.Trajectory) -> None:
 
 
 def test_backend_swap() -> None:
-    """The same ``Potential`` code works with a calculator on a different system.
-
-    :return: None."""
+    """The same ``Potential`` code works with a calculator on a different system."""
     traj = make_traj(["Pt", "Pt"], np.array([[0.0, 0.0, 0.0], [0.25, 0.0, 0.0]]))
     pot = Potential(traj.topology, EMT())
 

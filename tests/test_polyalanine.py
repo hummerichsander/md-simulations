@@ -33,8 +33,7 @@ def test_reproduces_reference_pdbs(n: int, data_root: Path) -> None:
     """The builder reproduces the reference ala3-ala12 structures.
 
     :param n: Number of alanine residues.
-    :param data_root: The simulation data root (skips without ``MD_DATA_ROOT``).
-    :return: None."""
+    :param data_root: The simulation data root (skips without ``MD_DATA_ROOT``)."""
     reference = data_root / "pdbs" / f"ala{n}.pdb"
     if not reference.exists():
         pytest.skip(f"{reference} not present")
@@ -52,8 +51,7 @@ def test_reproduces_reference_pdbs(n: int, data_root: Path) -> None:
 def test_atom_count_and_residue_numbering(n: int) -> None:
     """Every chain length gets 3 + 5n + 2 heavy atoms and contiguous residue IDs.
 
-    :param n: Number of alanine residues.
-    :return: None."""
+    :param n: Number of alanine residues."""
     atoms = build_polyalanine(n)
     assert len(atoms) == 3 + 5 * n + 2
 
@@ -80,9 +78,7 @@ def _dihedral(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) ->
 
 
 def test_backbone_dihedrals_match_request() -> None:
-    """Every residue carries the requested phi/psi/omega, caps included.
-
-    :return: None."""
+    """Every residue carries the requested phi/psi/omega, caps included."""
     n = 16
     xyz = {(resseq, name): pos for name, _, resseq, pos in build_polyalanine(n, -60.0, -45.0)}
 
@@ -100,9 +96,7 @@ def test_backbone_dihedrals_match_request() -> None:
 
 
 def test_alpha_helix_hydrogen_bond_pattern() -> None:
-    """The default conformation shows i -> i+4 alpha-helical contacts.
-
-    :return: None."""
+    """The default conformation shows i -> i+4 alpha-helical contacts."""
     n = 24
     xyz = {(resseq, name): pos for name, _, resseq, pos in build_polyalanine(n)}
 
@@ -116,8 +110,6 @@ def test_alpha_helix_hydrogen_bond_pattern() -> None:
 
 
 def test_rejects_empty_chain() -> None:
-    """A chain with no alanine residues is an error.
-
-    :return: None."""
+    """A chain with no alanine residues is an error."""
     with pytest.raises(ValueError):
         build_polyalanine(0)

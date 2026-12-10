@@ -7,9 +7,7 @@ from md_simulations.torch_potentials.interop import atoms_from_topology
 
 
 def test_symbols_and_count_preserved() -> None:
-    """The converter carries the topology's element symbols and atom count.
-
-    :return: None."""
+    """The converter carries the topology's element symbols and atom count."""
     traj = make_traj(["O", "H", "H"], np.zeros((3, 3)))
     atoms = atoms_from_topology(traj.topology)
 

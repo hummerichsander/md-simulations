@@ -356,8 +356,7 @@ def run_single_umbrella_window(
 def run_grid_umbrella_sampling(args: argparse.Namespace) -> None:
     """Run umbrella sampling over a grid of (phi, psi) target angles.
 
-    :param args: Parsed CLI arguments.
-    :return: None."""
+    :param args: Parsed CLI arguments."""
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 

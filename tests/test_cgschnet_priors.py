@@ -61,24 +61,18 @@ def _alanine_dipeptide() -> "md.Topology":
 
 
 def test_bonds_follow_the_branch() -> None:
-    """CB hangs off CA, and C bonds to CA rather than to CB, its predecessor in bead order.
-
-    :return: None."""
+    """CB hangs off CA, and C bonds to CA rather than to CB, its predecessor in bead order."""
     assert cg_bonds(_alanine_dipeptide(), BEADS) == [(0, 1), (1, 2), (2, 3), (2, 4), (4, 5)]
 
 
 def test_bonds_route_through_non_bead_atoms_only() -> None:
-    """Dropping CA bonds N to CB and C through it, but never across a bead.
-
-    :return: None."""
+    """Dropping CA bonds N to CB and C through it, but never across a bead."""
     beads = np.array([1, 3, 5, 6, 8])
     assert cg_bonds(_alanine_dipeptide(), beads) == [(0, 1), (1, 2), (1, 3), (2, 3), (3, 4)]
 
 
 def test_ala2_interaction_lists() -> None:
-    """Angles, the four dihedrals (phi, psi and their CB twins) and one 1-5 repulsion pair.
-
-    :return: None."""
+    """Angles, the four dihedrals (phi, psi and their CB twins) and one 1-5 repulsion pair."""
     lists = prior_neighbor_lists(cg_topology(_alanine_dipeptide(), BEADS))
     as_sets = {k: {tuple(c) for c in v["index_mapping"].t().tolist()} for k, v in lists.items()}
 
@@ -127,9 +121,7 @@ def _polyalanine(n: int) -> tuple["md.Topology", np.ndarray]:
 
 
 def test_omega_is_its_own_term() -> None:
-    """Each peptide bond between two Ala gives one CA-C-N-CA omega, kept out of the dihedrals.
-
-    :return: None."""
+    """Each peptide bond between two Ala gives one CA-C-N-CA omega, kept out of the dihedrals."""
     topology, beads = _polyalanine(3)
     lists = _as_sets(prior_neighbor_lists(cg_topology(topology, beads)))
 
@@ -140,9 +132,7 @@ def test_omega_is_its_own_term() -> None:
 
 
 def test_graph_fit_is_finite_with_a_stiff_omega() -> None:
-    """A planar peptide bond, jittered by 0.02 A, fits to bounded forces.
-
-    :return: None."""
+    """A planar peptide bond, jittered by 0.02 A, fits to bounded forces."""
     topology, beads = _polyalanine(3)
     rng = np.random.default_rng(0)
     reference = 1.5 * np.cumsum(rng.standard_normal((len(beads), 3)), axis=0)
@@ -204,8 +194,7 @@ def _build_toy_dataset(tmp_path, run_lengths: list[int], n_blocks: int) -> dict:
 def test_build_priors_writes_consistent_outputs(tmp_path) -> None:
     """Delta forces are total minus prior, the h5 blocks cover every frame once.
 
-    :param tmp_path: pytest's temporary directory.
-    :return: None."""
+    :param tmp_path: pytest's temporary directory."""
     h5py = pytest.importorskip("h5py")
     summary = _build_toy_dataset(tmp_path, [400], n_blocks=4)
     forces = np.load(tmp_path / "cg_forces.npy")
@@ -229,8 +218,7 @@ def test_build_priors_writes_consistent_outputs(tmp_path) -> None:
 def test_build_priors_blocks_each_pooled_run(tmp_path) -> None:
     """Pooled runs are cut into blocks within each run, so no block straddles a boundary.
 
-    :param tmp_path: pytest's temporary directory.
-    :return: None."""
+    :param tmp_path: pytest's temporary directory."""
     summary = _build_toy_dataset(tmp_path, [250, 150], n_blocks=2)
     assert summary["segment_lengths"] == [125, 125, 75, 75]
 
@@ -238,24 +226,19 @@ def test_build_priors_blocks_each_pooled_run(tmp_path) -> None:
 def test_build_priors_rejects_delta_forces(tmp_path) -> None:
     """A dataset with the priors already subtracted cannot be fit again.
 
-    :param tmp_path: pytest's temporary directory.
-    :return: None."""
+    :param tmp_path: pytest's temporary directory."""
     (tmp_path / "dataset.json").write_text(json.dumps({"runs": [{}], "delta_forces": True}))
     with pytest.raises(ValueError, match="delta forces"):
         build_priors(tmp_path)
 
 
 def test_ala2_beads_each_get_their_own_type() -> None:
-    """The caps' C and N differ from ALA's, so ala2's six beads are six types, in bead order.
-
-    :return: None."""
+    """The caps' C and N differ from ALA's, so ala2's six beads are six types, in bead order."""
     assert bead_types(_alanine_dipeptide(), BEADS).tolist() == [0, 1, 2, 3, 4, 5]
 
 
 def test_protein_types_share_the_backbone() -> None:
-    """N, CB, C and O are one type each across residues; CA is typed by its residue.
-
-    :return: None."""
+    """N, CB, C and O are one type each across residues; CA is typed by its residue."""
     topology = md.Topology()
     chain = topology.add_chain()
     for resname in ("ALA", "GLY", "ALA"):
@@ -300,9 +283,7 @@ def _as_sets(neighbor_lists: dict) -> dict[str, set]:
 
 
 def test_protein_terms_on_a_tripeptide() -> None:
-    """Per-residue phi/psi, a proline omega, and no bond closing the proline ring.
-
-    :return: None."""
+    """Per-residue phi/psi, a proline omega, and no bond closing the proline ring."""
     topology = _tripeptide()
     lists = _as_sets(protein_neighbor_lists(topology, np.arange(topology.n_atoms)))
 
@@ -333,9 +314,7 @@ def test_protein_terms_on_a_tripeptide() -> None:
 
 
 def test_protein_fit_is_finite() -> None:
-    """Every protein term fits to finite, bounded forces on jittered frames.
-
-    :return: None."""
+    """Every protein term fits to finite, bounded forces on jittered frames."""
     topology = _tripeptide()
     indices = np.arange(topology.n_atoms)
     rng = np.random.default_rng(0)
@@ -358,9 +337,7 @@ def test_protein_fit_is_finite() -> None:
     not (TRPCAGE / "fm_330K" / "dataset.json").exists(), reason="needs the trp-cage dataset"
 )
 def test_protein_terms_match_the_transferable_model() -> None:
-    """On trp-cage the protein lists equal the transferable ``configurations.pt``'s, term by term.
-
-    :return: None."""
+    """On trp-cage the protein lists equal the transferable ``configurations.pt``'s, term by term."""
     meta = json.loads((TRPCAGE / "fm_330K" / "dataset.json").read_text())
     root = TRPCAGE.parents[1]
     aa_topology = md.load_topology(str(root / meta["aa_topology"]))
@@ -418,9 +395,7 @@ def _molecule(residues: list[str], n_frames: int = 60, seed: int = 0) -> "cgp.CG
 
 
 def test_padding_makes_heterogeneous_molecules_collatable() -> None:
-    """Molecules whose term sets differ collate once every one is padded to their union.
-
-    :return: None."""
+    """Molecules whose term sets differ collate once every one is padded to their union."""
     molecules = [_molecule(["GLY", "VAL"]), _molecule(["MET", "TYR", "THR", "SER", "GLU"], seed=1)]
     assert set(molecules[0].neighbor_lists) != set(molecules[1].neighbor_lists)
 
@@ -439,9 +414,7 @@ def test_padding_makes_heterogeneous_molecules_collatable() -> None:
 
 
 def test_padded_entry_is_empty_and_typed() -> None:
-    """A padded term carries no interaction and the order its prior class expects.
-
-    :return: None."""
+    """A padded term carries no interaction and the order its prior class expects."""
     padded = cgp.pad_neighbor_lists({}, ["bulk_bonds", "bulk_angles", "ALA_phi", "non_bonded"])
     assert [padded[name]["order"] for name in padded] == [2, 3, 4, 2]
     assert all(entry["index_mapping"].shape[1] == 0 for entry in padded.values())
@@ -452,9 +425,7 @@ def test_padded_entry_is_empty_and_typed() -> None:
 
 
 def test_statistics_pool_across_lengths() -> None:
-    """A type tuple seen in two different-length peptides gets one shared, pooled parameter.
-
-    :return: None."""
+    """A type tuple seen in two different-length peptides gets one shared, pooled parameter."""
     short, long = _molecule(["ALA", "VAL"]), _molecule(["ALA", "ALA", "VAL", "GLY", "ALA"], seed=2)
     pooled = cgp.fit_transferable_priors([short, long], 310.0)
     alone = cgp.fit_transferable_priors([short], 310.0)
@@ -469,9 +440,7 @@ def test_statistics_pool_across_lengths() -> None:
 
 
 def test_transferable_bead_types_and_aliases() -> None:
-    """Backbone types are shared, CB carries the residue, and HIE is read as a histidine.
-
-    :return: None."""
+    """Backbone types are shared, CB carries the residue, and HIE is read as a histidine."""
     _, types, _ = cgp.protein_beads(_peptide(["ALA", "GLY", "HIE"]))
     assert types.tolist() == [21, 22, 1, 23, 24, 21, 6, 23, 24, 21, 22, 7, 23, 24]
 
@@ -480,9 +449,7 @@ def test_transferable_bead_types_and_aliases() -> None:
 
 
 def test_frames_are_converted_to_angstrom(tmp_path) -> None:
-    """A trajectory in nm comes back ten times larger, on the beads only.
-
-    :return: None."""
+    """A trajectory in nm comes back ten times larger, on the beads only."""
     topology = _peptide(["ALA", "GLY"])
     indices, _, _ = cgp.protein_beads(topology)
     positions = np.arange(4 * (topology.n_atoms + 2) * 3, dtype=np.float32)
@@ -499,9 +466,7 @@ def test_frames_are_converted_to_angstrom(tmp_path) -> None:
 
 
 def test_coverage_reports_the_tuples_a_refit_missed() -> None:
-    """A fit on one sequence covers its own tuples and reports the richer set's as missing.
-
-    :return: None."""
+    """A fit on one sequence covers its own tuples and reports the richer set's as missing."""
     rich = cgp.fit_transferable_priors([_molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
     poor = cgp.fit_transferable_priors([_molecule(["ALA", "ALA", "ALA", "ALA"], seed=3)], 310.0)
 
@@ -515,9 +480,7 @@ def test_coverage_reports_the_tuples_a_refit_missed() -> None:
 
 
 def test_merge_fills_the_gaps_and_keeps_the_refit() -> None:
-    """The union merge takes the refit's value where it has one and the reference's elsewhere.
-
-    :return: None."""
+    """The union merge takes the refit's value where it has one and the reference's elsewhere."""
     rich = cgp.fit_transferable_priors([_molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
     poor = cgp.fit_transferable_priors([_molecule(["ALA", "ALA", "ALA", "ALA"], seed=3)], 310.0)
 
@@ -538,8 +501,7 @@ def test_merge_fills_the_gaps_and_keeps_the_refit() -> None:
 def test_build_transferable_priors_writes_artifacts(tmp_path) -> None:
     """The driver pools several sequences and writes priors, configurations and a summary.
 
-    :param tmp_path: pytest's temporary directory.
-    :return: None."""
+    :param tmp_path: pytest's temporary directory."""
     pdbs, trajectories = tmp_path / "pdbs", tmp_path / "trajectories"
     pdbs.mkdir()
     trajectories.mkdir()
@@ -585,7 +547,6 @@ def test_build_transferable_priors_writes_artifacts(tmp_path) -> None:
 def test_build_transferable_priors_needs_a_reference_to_merge(tmp_path) -> None:
     """Merging or restricting the terms without a reference is a usage error, not a silent gap.
 
-    :param tmp_path: pytest's temporary directory.
-    :return: None."""
+    :param tmp_path: pytest's temporary directory."""
     with pytest.raises(ValueError, match="--reference"):
         cgp.build_transferable_priors(["*.npz"], tmp_path, tmp_path / "out", merge=True)

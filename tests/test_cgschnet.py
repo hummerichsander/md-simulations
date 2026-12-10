@@ -38,9 +38,7 @@ END
 
 
 def test_cgschnet_config() -> None:
-    """The CGSchNet config skips minimization and defaults to one replica.
-
-    :return: None."""
+    """The CGSchNet config skips minimization and defaults to one replica."""
     config = _config()
     assert config.minimize_energy is False
     assert config.model_energy_unit == "kcal/mol"
@@ -51,8 +49,7 @@ def test_cg_slicing_map(tmp_path: Path, cg_mapping_file: Path) -> None:
     """The slicing mapper keeps one Cα bead per residue with its embedding.
 
     :param tmp_path: Pytest temporary directory.
-    :param cg_mapping_file: Fixture writing a small mapping JSON.
-    :return: None."""
+    :param cg_mapping_file: Fixture writing a small mapping JSON."""
     pdb = tmp_path / "tiny.pdb"
     pdb.write_text(_TINY_PDB)
 
@@ -86,17 +83,14 @@ class _FakeAtomicData:
 def test_extract_atom_types(obj) -> None:
     """atom types are recovered from the shapes a released config may take.
 
-    :param obj: A configuration-like object (parametrised).
-    :return: None."""
+    :param obj: A configuration-like object (parametrised)."""
     out = extract_atom_types(obj)
     assert out.tolist() == [1, 2, 3]
     assert out.dtype == np.int64
 
 
 def test_extract_atom_types_errors() -> None:
-    """Unrecognised dict keys and non-1-D data raise clear errors.
-
-    :return: None."""
+    """Unrecognised dict keys and non-1-D data raise clear errors."""
     with pytest.raises(KeyError):
         extract_atom_types({"coords": [1, 2, 3]})
     with pytest.raises(ValueError):
@@ -104,9 +98,7 @@ def test_extract_atom_types_errors() -> None:
 
 
 def test_residue_type_table() -> None:
-    """The residue→type table is built and per-residue conflicts are reported.
-
-    :return: None."""
+    """The residue→type table is built and per-residue conflicts are reported."""
     table, conflicts = residue_type_table(["ALA", "GLY", "ALA", "GLY"], np.array([1, 8, 1, 9]))
     assert table == {"ALA": 1, "GLY": 8}  # first-seen wins
     assert conflicts == {"GLY": [8, 9]}  # terminal/special variant flagged
@@ -119,9 +111,7 @@ def test_cgschnet_dispatch() -> None:
     """Selecting the cgschnet engine dispatches to CGSchNetEngine.
 
     torch/mlcg are imported lazily inside ``run()``, so dispatch itself needs
-    neither — only the config and engine base class.
-
-    :return: None."""
+    neither — only the config and engine base class."""
     from md_simulations.engines.cgschnet import CGSchNetEngine
 
     engine = build_engine(_config(), Path("/data"), logging.getLogger("test"))
@@ -129,9 +119,7 @@ def test_cgschnet_dispatch() -> None:
 
 
 def test_mlcg_time_units() -> None:
-    """One AKMA time unit is 48.89 fs in kcal/mol and 100 fs in kJ/mol; friction scales inversely.
-
-    :return: None."""
+    """One AKMA time unit is 48.89 fs in kcal/mol and 100 fs in kJ/mol; friction scales inversely."""
     from md_simulations.engines.cgschnet import mlcg_time_units
 
     dt, friction = mlcg_time_units(0.04888821, 1.0, "kcal/mol")

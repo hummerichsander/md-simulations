@@ -698,7 +698,7 @@ This is a different repository from the one the plan otherwise edits; commit it 
    that gives units, a range, or what `None` means is not.
 3. Add: test functions need a one-line summary only.
 
-### D4. Drop every `:return: None.` (haiku) — reproduced
+### D4. Drop every `:return: None.` (haiku) — reproduced — **done**
 
 - **Touches:** every file under `src/` and `tests/` that matches (283 lines across ~60 files).
 - **Read:** `/remote/gpu04/hummerich/projects/claude-instructions/python-style.md` § Docstrings (as D3 left it).

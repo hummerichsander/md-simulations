@@ -22,8 +22,7 @@ set -euo pipefail
 def _clean_env(monkeypatch) -> None:
     """Keep the ambient workspace variables out of every test.
 
-    :param monkeypatch: Pytest monkeypatch fixture.
-    :return: None."""
+    :param monkeypatch: Pytest monkeypatch fixture."""
     monkeypatch.delenv("MD_WORKSPACE", raising=False)
     monkeypatch.delenv("MD_DATA_ROOT", raising=False)
 
@@ -76,8 +75,7 @@ def _by_name(checks: list[Check]) -> dict[str, Check]:
 def test_correct_script_all_ok(tmp_path: Path) -> None:
     """A correct script reports every check ok.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     venv = tmp_path / "activate"
     venv.write_text("")
     ws = _make(tmp_path, site={"partitions": ["a30", "a100"], "venv_activate": str(venv)})
@@ -97,8 +95,7 @@ def test_correct_script_all_ok(tmp_path: Path) -> None:
 def test_partition_not_in_site(tmp_path: Path) -> None:
     """An unknown partition fails and names it and the allowed set.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["gpu", "cpu"]})
     check = _by_name(check_job(_script(tmp_path, "md-sim run configs/x.yaml\n"), ws))["partition"]
     assert check.status == "fail"
@@ -108,8 +105,7 @@ def test_partition_not_in_site(tmp_path: Path) -> None:
 def test_partition_list_and_missing(tmp_path: Path) -> None:
     """Every member of a partition list must be known; a missing one warns.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30", "a100"]})
     ok = HEADER.replace("--partition=a30", "--partition=a30,a100")
     assert _by_name(check_job(_script(tmp_path, "", ok), ws))["partition"].status == "ok"
@@ -122,8 +118,7 @@ def test_partition_list_and_missing(tmp_path: Path) -> None:
 def test_unknown_partitions_skipped(tmp_path: Path) -> None:
     """A site with no partitions, or no site at all, skips the check instead of failing it.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": []})
     checks = _by_name(check_job(_script(tmp_path, "md-sim run configs/x.yaml\n"), ws))
     assert checks["partition"].status == "skipped"
@@ -139,8 +134,7 @@ def test_unknown_partitions_skipped(tmp_path: Path) -> None:
 def test_broken_site_fails(tmp_path: Path) -> None:
     """A site that is set but has no profile fails: it cannot be verified against.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     (tmp_path / "sites" / "s.yaml").unlink()
     checks = _by_name(check_job(_script(tmp_path, "md-sim run configs/x.yaml\n"), ws))
@@ -151,8 +145,7 @@ def test_broken_site_fails(tmp_path: Path) -> None:
 def test_venv_missing(tmp_path: Path) -> None:
     """A venv_activate that does not exist fails.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"], "venv_activate": ".venv/bin/activate"})
     check = _by_name(check_job(_script(tmp_path, "md-sim run configs/x.yaml\n"), ws))["venv"]
     assert check.status == "fail"
@@ -162,8 +155,7 @@ def test_venv_missing(tmp_path: Path) -> None:
 def test_gres(tmp_path: Path) -> None:
     """A GPU request is recognised in its spellings; none is skipped, never failed.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     for gres in ("--gres=gpu:1", "--gres=gpu:a30:2", "--gres=gpu", "--gpus=1"):
         header = HEADER.replace("--gres=gpu:1", gres)
@@ -179,8 +171,7 @@ def test_require_gpu(tmp_path: Path, monkeypatch, capsys) -> None:
 
     :param tmp_path: Pytest temporary directory.
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture.
-    :return: None."""
+    :param capsys: Pytest capture fixture."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     cpu = HEADER.replace("#SBATCH --gres=gpu:1\n", "")
     gres = _by_name(check_job(_script(tmp_path, "", cpu), ws, require_gpu=True))["gres"]
@@ -202,8 +193,7 @@ def test_require_gpu(tmp_path: Path, monkeypatch, capsys) -> None:
 def test_missing_config_path(tmp_path: Path) -> None:
     """A config path that does not exist fails and names it.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     checks = _by_name(check_job(_script(tmp_path, "md-sim run configs/nope.yaml\n"), ws))
     assert checks["config"].status == "fail"
@@ -214,8 +204,7 @@ def test_missing_config_path(tmp_path: Path) -> None:
 def test_invalid_config(tmp_path: Path) -> None:
     """A config that does not validate fails.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     (tmp_path / "configs" / "bad.yaml").write_text("engine: amber\nsystem: x\n")
     check = _by_name(check_job(_script(tmp_path, "md-sim run configs/bad.yaml\n"), ws))["config"]
@@ -235,8 +224,7 @@ def test_dynamic_config_path(tmp_path: Path, body: str) -> None:
     """A config path built at run time is skipped, never passed.
 
     :param tmp_path: Pytest temporary directory.
-    :param body: The commands after the header.
-    :return: None."""
+    :param body: The commands after the header."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     checks = _by_name(check_job(_script(tmp_path, body), ws))
     assert checks["config"].status == "skipped"
@@ -247,8 +235,7 @@ def test_dynamic_config_path(tmp_path: Path, body: str) -> None:
 def test_mixed_static_and_dynamic_warns(tmp_path: Path) -> None:
     """A static path is checked, and the dynamic one next to it keeps the check from reading ok.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     body = 'md-sim run configs/x.yaml\nmd-sim run "$OTHER"\n'
     assert _by_name(check_job(_script(tmp_path, body), ws))["config"].status == "warn"
@@ -257,8 +244,7 @@ def test_mixed_static_and_dynamic_warns(tmp_path: Path) -> None:
 def test_orchestration_script_not_crashed_on(tmp_path: Path) -> None:
     """A submit/job-mode script with heredocs and a ``--help`` probe is handled, not crashed on.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     body = """
 if [[ -z ${CONFIG:-} ]]; then
@@ -287,8 +273,7 @@ python -m md_simulations.cli run "${args[@]}"
 def test_sbatch_after_code(tmp_path: Path) -> None:
     """#SBATCH after the first command is ignored by slurm, so it warns and is not read.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["gpu"]})
     body = "md-sim run configs/x.yaml\n#SBATCH --partition=gpu\n"
     facts = parse_script(HEADER + body)
@@ -301,8 +286,7 @@ def test_sbatch_after_code(tmp_path: Path) -> None:
 def test_absolute_input_path(tmp_path: Path) -> None:
     """An absolute input path resolves as-is, not under the data root.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     elsewhere = tmp_path / "elsewhere.pdb"
     elsewhere.write_text("END\n")
@@ -318,8 +302,7 @@ def test_absolute_input_path(tmp_path: Path) -> None:
 def test_missing_input_under_data_root(tmp_path: Path) -> None:
     """An input missing under the data root fails and names where it looked.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     (tmp_path / "data" / "pdbs" / "x.pdb").unlink()
     inputs = _by_name(check_job(_script(tmp_path, "md-sim run configs/x.yaml\n"), ws))["inputs"]
@@ -330,8 +313,7 @@ def test_missing_input_under_data_root(tmp_path: Path) -> None:
 def test_data_root_precedence(tmp_path: Path) -> None:
     """The run's --data-root beats the check's, which beats the script's export and the workspace.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     other = tmp_path / "other"
     (other / "pdbs").mkdir(parents=True)
@@ -350,8 +332,7 @@ def test_data_root_precedence(tmp_path: Path) -> None:
 def test_exported_root_differs_from_workspace_warns(tmp_path: Path) -> None:
     """A static export that points elsewhere than the workspace data root warns even if inputs exist.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     other = tmp_path / "other"
     (other / "pdbs").mkdir(parents=True)
@@ -363,8 +344,7 @@ def test_exported_root_differs_from_workspace_warns(tmp_path: Path) -> None:
 def test_dynamic_data_root_export_skips_inputs(tmp_path: Path) -> None:
     """A data root exported from run-time values makes the inputs check skipped.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     body = 'export MD_DATA_ROOT="${MD_DATA_ROOT:-$PWD/data}"\nmd-sim run configs/x.yaml\n'
     assert _by_name(check_job(_script(tmp_path, body), ws))["inputs"].status == "skipped"
@@ -373,8 +353,7 @@ def test_dynamic_data_root_export_skips_inputs(tmp_path: Path) -> None:
 def test_dynamic_run_data_root_keeps_the_config_check(tmp_path: Path) -> None:
     """A run-time ``--data-root`` skips only the inputs check; the config path is still checked.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     body = "md-sim run configs/nope.yaml --data-root $D\n"
     checks = _by_name(check_job(_script(tmp_path, body), ws))
@@ -392,8 +371,7 @@ def test_dynamic_run_data_root_keeps_the_config_check(tmp_path: Path) -> None:
 def test_output_directory(tmp_path: Path) -> None:
     """A missing --output directory warns (slurm does not create it); an uncreatable one fails.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     (tmp_path / "slurm" / "output").rmdir()
     check = _by_name(check_job(_script(tmp_path, ""), ws))["output"]
@@ -409,8 +387,7 @@ def test_output_directory(tmp_path: Path) -> None:
 def test_chdir_changes_the_base(tmp_path: Path) -> None:
     """A static --chdir is where relative config paths resolve; a dynamic one skips them.
 
-    :param tmp_path: Pytest temporary directory.
-    :return: None."""
+    :param tmp_path: Pytest temporary directory."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     (tmp_path / "sub").mkdir()
     header = HEADER.replace("#SBATCH --job-name=t", "#SBATCH --job-name=t\n#SBATCH --chdir=sub")
@@ -421,9 +398,7 @@ def test_chdir_changes_the_base(tmp_path: Path) -> None:
 
 
 def test_parse_directive_forms() -> None:
-    """Long, short, joined and quoted options all land under their long name.
-
-    :return: None."""
+    """Long, short, joined and quoted options all land under their long name."""
     text = (
         "#!/bin/bash\n"
         "#SBATCH -p a30 -J job\n"
@@ -441,9 +416,7 @@ def test_parse_directive_forms() -> None:
 
 
 def test_parse_exports_and_run_options() -> None:
-    """``md-sim run`` options are read; ``env`` and continuations do not hide the command.
-
-    :return: None."""
+    """``md-sim run`` options are read; ``env`` and continuations do not hide the command."""
     text = "FOO=1 md-sim run \\\n  configs/a.yaml --resume --data-root=/d\nexport MD_DATA_ROOT=/r\n"
     facts = parse_script(text)
     assert [(r.config, r.data_root) for r in facts.runs] == [("configs/a.yaml", "/d")]
@@ -455,8 +428,7 @@ def test_cli_exit_codes_and_json(tmp_path: Path, monkeypatch, capsys) -> None:
 
     :param tmp_path: Pytest temporary directory.
     :param monkeypatch: Pytest monkeypatch fixture.
-    :param capsys: Pytest capture fixture.
-    :return: None."""
+    :param capsys: Pytest capture fixture."""
     ws = _make(tmp_path, site={"partitions": ["a30"]})
     good = _script(tmp_path, "md-sim run configs/x.yaml\n")
     monkeypatch.chdir(tmp_path)

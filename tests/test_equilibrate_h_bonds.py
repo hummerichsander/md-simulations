@@ -66,9 +66,7 @@ class TestFrozenSystem:
     """Tests for the build that conditions on everything but the constrained bonds."""
 
     def test_only_the_constrained_free_ends_are_mobile(self, built) -> None:
-        """Every atom that is not a constrained bond's free end has zero mass.
-
-        :return: None."""
+        """Every atom that is not a constrained bond's free end has zero mass."""
         _config_, system, _top, movers, _anchors, _r0, _x = built
 
         mobile = {
@@ -80,9 +78,7 @@ class TestFrozenSystem:
         assert len(mobile) < system.getNumParticles()
 
     def test_a_constrained_config_is_refused(self, tmp_path: Path) -> None:
-        """A build that still carries constraints cannot be frozen or equilibrated.
-
-        :return: None."""
+        """A build that still carries constraints cannot be frozen or equilibrated."""
         config = _config(tmp_path, constraints="hbonds")
         with pytest.raises(ValueError, match="constraints"):
             constrained_bond_parameters(config, tmp_path, "hbonds", _LOG)
@@ -117,9 +113,7 @@ class TestEquilibrateFrames:
         return positions, out
 
     def test_frozen_atoms_come_back_bit_identical(self, built) -> None:
-        """The conditioning coordinates are preserved exactly, not merely closely.
-
-        :return: None."""
+        """The conditioning coordinates are preserved exactly, not merely closely."""
         _c, _s, _t, movers, _a, _r0, _x = built
         positions, out = self._run(built)
 
@@ -127,34 +121,26 @@ class TestEquilibrateFrames:
         assert np.array_equal(out[:, frozen], positions[:, frozen])
 
     def test_the_free_ends_move(self, built) -> None:
-        """The atoms being equilibrated actually leave their input positions.
-
-        :return: None."""
+        """The atoms being equilibrated actually leave their input positions."""
         _c, _s, _t, movers, _a, _r0, _x = built
         positions, out = self._run(built)
 
         assert not np.allclose(out[:, movers], positions[:, movers])
 
     def test_the_same_seed_reproduces_the_output(self, built) -> None:
-        """Seeding covers the velocity draw as well as the integrator.
-
-        :return: None."""
+        """Seeding covers the velocity draw as well as the integrator."""
         _p1, a = self._run(built, seed=11)
         _p2, b = self._run(built, seed=11)
         assert np.array_equal(a, b)
 
     def test_a_different_seed_gives_a_different_output(self, built) -> None:
-        """Two frames of identical input do not share a draw.
-
-        :return: None."""
+        """Two frames of identical input do not share a draw."""
         _p1, a = self._run(built, seed=11)
         _p2, b = self._run(built, seed=12)
         assert not np.allclose(a, b)
 
     def test_identical_frames_are_not_equilibrated_identically(self, built) -> None:
-        """Frames are seeded per frame, so a repeated input does not give a repeated output.
-
-        :return: None."""
+        """Frames are seeded per frame, so a repeated input does not give a repeated output."""
         _positions, out = self._run(built, n_frames=2)
         assert not np.allclose(out[0], out[1])
 
@@ -163,9 +149,7 @@ class TestEquilibrateTrajectory:
     """Tests for the streaming, file-to-file path."""
 
     def test_round_trip(self, built, tmp_path: Path) -> None:
-        """A written trajectory comes back with its frame count and its frozen atoms intact.
-
-        :return: None."""
+        """A written trajectory comes back with its frame count and its frozen atoms intact."""
         import mdtraj as md
 
         config, system, topology, movers, anchors, r0, x = built
@@ -217,9 +201,7 @@ class TestShardBounds:
     """Tests for the contiguous split the array job uses."""
 
     def test_shards_tile_the_selection_in_order(self) -> None:
-        """The shards are contiguous, disjoint, in order, and cover everything.
-
-        :return: None."""
+        """The shards are contiguous, disjoint, in order, and cover everything."""
         bounds = [shard_bounds(1000, i, 7) for i in range(7)]
 
         assert bounds[0][0] == 0
@@ -229,29 +211,21 @@ class TestShardBounds:
         assert sum(stop - start for start, stop in bounds) == 1000
 
     def test_a_sub_range_is_split_not_the_whole_file(self) -> None:
-        """``--start``/``--stop`` narrow what is sharded.
-
-        :return: None."""
+        """``--start``/``--stop`` narrow what is sharded."""
         bounds = [shard_bounds(1000, i, 4, start=100, stop=500) for i in range(4)]
         assert bounds[0][0] == 100
         assert bounds[-1][1] == 500
 
     def test_a_stop_past_the_end_is_clamped(self) -> None:
-        """A selection longer than the trajectory stops at the trajectory.
-
-        :return: None."""
+        """A selection longer than the trajectory stops at the trajectory."""
         assert shard_bounds(10, 0, 1, stop=99) == (0, 10)
 
     def test_an_out_of_range_shard_is_refused(self) -> None:
-        """A shard index outside the array is an error, not a silent empty block.
-
-        :return: None."""
+        """A shard index outside the array is an error, not a silent empty block."""
         with pytest.raises(ValueError, match="out of range"):
             shard_bounds(100, 3, 3)
 
     def test_an_empty_selection_is_refused(self) -> None:
-        """A selection with no frames in it is an error.
-
-        :return: None."""
+        """A selection with no frames in it is an error."""
         with pytest.raises(ValueError, match="empty selection"):
             shard_bounds(100, 0, 2, start=50, stop=50)

@@ -132,8 +132,7 @@ def test_energies_match_mlcg(model_potential, reference: dict) -> None:
     """Energies reproduce mlcg's simulation output frame by frame.
 
     :param model_potential: Potential in the model's bead order.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     x = torch.tensor(reference["coords"], dtype=torch.float32)
     with torch.no_grad():
         energy = model_potential(x).numpy()
@@ -148,8 +147,7 @@ def test_forces_match_mlcg(model_potential, reference: dict) -> None:
     """Autograd forces reproduce mlcg's ``GradientsOut`` force heads.
 
     :param model_potential: Potential in the model's bead order.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     x = torch.tensor(reference["coords"], dtype=torch.float32, requires_grad=True)
     model_potential(x).sum().backward()
     forces = -x.grad.numpy()
@@ -176,8 +174,7 @@ def test_wrong_bead_order_is_catastrophically_wrong(projected_potential, referen
     applied when it should not be.
 
     :param projected_potential: Potential expecting the reordered bead layout.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     x = torch.tensor(reference["coords"], dtype=torch.float32)
     with torch.no_grad():
         energy = projected_potential(x).numpy()
@@ -194,8 +191,7 @@ def test_permutation_makes_the_projected_topology_equivalent(
 
     :param model_potential: Potential in the model's bead order.
     :param projected_potential: Potential expecting the reordered bead layout.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     perm = np.asarray(projected_potential.permutation)
     assert model_potential.permutation is None
     assert perm[:5].tolist() == [0, 1, 4, 2, 3]
@@ -215,8 +211,7 @@ def test_permutation_makes_the_projected_topology_equivalent(
 def test_pruning_kept_the_expected_terms(model_potential) -> None:
     """34 of 52 terms survive for trp-cage: SchNet plus 33 non-empty priors.
 
-    :param model_potential: Potential in the model's bead order.
-    :return: None."""
+    :param model_potential: Potential in the model's bead order."""
     assert "SchNet" in model_potential.terms
     assert len(model_potential.terms) == 34
     # The 18 pruned terms are phi/psi dihedrals of residue types absent from
@@ -232,8 +227,7 @@ def test_finite_differences(float64_potential, reference: dict) -> None:
     the gradient globally.
 
     :param float64_potential: Double-precision potential in the model's bead order.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     potential = float64_potential
     x = torch.tensor(reference["coords"][:1], dtype=torch.float64, requires_grad=True)
     analytic = torch.autograd.grad(potential(x).sum(), x)[0]
@@ -264,8 +258,7 @@ def test_double_backward_on_real_model(model_potential, reference: dict) -> None
     smoothly reached zero anyway.
 
     :param model_potential: Potential in the model's bead order.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     x = torch.tensor(reference["coords"][:1], dtype=torch.float32, requires_grad=True)
     generator = torch.Generator().manual_seed(0)
     probe = torch.randn(x.shape, generator=generator)
@@ -280,8 +273,7 @@ def test_chunking_matches_a_single_batch(model_potential, reference: dict) -> No
     """Chunked evaluation of the real model agrees with one batch.
 
     :param model_potential: Potential in the model's bead order.
-    :param reference: mlcg's reference arrays.
-    :return: None."""
+    :param reference: mlcg's reference arrays."""
     x = torch.tensor(reference["coords"], dtype=torch.float32)
     with torch.no_grad():
         whole = model_potential(x)
@@ -294,8 +286,7 @@ def test_chunking_matches_a_single_batch(model_potential, reference: dict) -> No
 def test_bead_permutation_on_the_real_topologies(data_root: Path) -> None:
     """The real model PDB and its projected reordering differ by the known permutation.
 
-    :param data_root: The data root.
-    :return: None."""
+    :param data_root: The data root."""
     _require_data(data_root)
     model_top = md.load_topology(str(BEAD_PDB))
     caller_top = _reorder_within_residues(model_top, ("N", "CA", "C", "O", "CB"))

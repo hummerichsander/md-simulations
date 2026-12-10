@@ -19,8 +19,7 @@ def test_header_stays_valid_while_writing(tmp_path: Path, reference: np.ndarray)
     """Every append leaves a readable array holding exactly the frames written so far.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     path = tmp_path / "forces.npy"
     writer = ForceWriter(path, 11)
     for k, frame in enumerate(reference, start=1):
@@ -34,8 +33,7 @@ def test_blocks_and_single_frames_agree(tmp_path: Path, reference: np.ndarray) -
     """Appending a block gives the same file as appending its frames one by one.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     block_path, frame_path = tmp_path / "block.npy", tmp_path / "frame.npy"
     writer = ForceWriter(block_path, 11)
     writer.write(reference)
@@ -53,8 +51,7 @@ def test_reopen_appends(tmp_path: Path, reference: np.ndarray) -> None:
     """Reopening with append continues the file rather than restarting it.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     path = tmp_path / "forces.npy"
     writer = ForceWriter(path, 11)
     writer.write(reference[:20])
@@ -72,8 +69,7 @@ def test_truncate_cuts_back_to_a_frame_boundary(tmp_path: Path, reference: np.nd
     """Truncating drops the tail and lets the file be rewritten from there.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     path = tmp_path / "forces.npy"
     writer = ForceWriter(path, 11)
     writer.write(reference)
@@ -88,8 +84,7 @@ def test_truncate_past_the_end_is_rejected(tmp_path: Path, reference: np.ndarray
     """A resume asking for more frames than the file holds fails loudly.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     path = tmp_path / "forces.npy"
     writer = ForceWriter(path, 11)
     writer.write(reference[:5])
@@ -102,8 +97,7 @@ def test_a_partial_trailing_frame_is_ignored(tmp_path: Path, reference: np.ndarr
     """A crash mid-write leaves bytes past the header count; they must not be read.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     path = tmp_path / "forces.npy"
     writer = ForceWriter(path, 11)
     writer.write(reference)
@@ -117,8 +111,7 @@ def test_wrong_site_count_on_append_is_rejected(tmp_path: Path, reference: np.nd
     """Appending with a different topology would silently reshape the run's forces.
 
     :param tmp_path: Pytest temporary directory.
-    :param reference: Reference forces.
-    :return: None."""
+    :param reference: Reference forces."""
     path = tmp_path / "forces.npy"
     writer = ForceWriter(path, 11)
     writer.write(reference)

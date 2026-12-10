@@ -22,8 +22,7 @@ def run_simulation_loop(
     :param num_steps: Total number of integration steps to run.
     :param output_freq: Chunk size (steps per iteration). A trailing remainder
         smaller than one chunk is run in a final short step.
-    :param desc: Label shown on the tqdm progress bar.
-    :return: None."""
+    :param desc: Label shown on the tqdm progress bar."""
     num_chunks = num_steps // output_freq
     remainder = num_steps % output_freq
     pbar = tqdm(total=num_chunks + (1 if remainder else 0), desc=desc)

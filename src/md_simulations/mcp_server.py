@@ -265,7 +265,6 @@ def serve(workspace_path: str | None = None) -> None:
     """Resolve the workspace and serve over stdio until the client disconnects.
 
     :param workspace_path: The ``--workspace`` argument, or ``None``.
-    :return: None.
     :raises McpUnavailable: If the ``mcp`` SDK is not installed.
     :raises WorkspaceError: If no usable workspace is found."""
     workspace = resolve_workspace(workspace_path)

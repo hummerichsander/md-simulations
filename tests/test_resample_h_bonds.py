@@ -39,9 +39,7 @@ class TestResampleBondLengths:
     """Tests for the resample_bond_lengths function."""
 
     def test_lengths_match_the_requested_distribution(self):
-        """Test that the redrawn lengths have the given mean and width.
-
-        :return: None."""
+        """Test that the redrawn lengths have the given mean and width."""
         positions, movers, anchors = _two_bond_system()
         r0 = np.array([0.109, 0.101])
         sigma = np.array([0.0029, 0.0024])
@@ -56,9 +54,7 @@ class TestResampleBondLengths:
         """Test that a radial move leaves the angle at the shared anchor untouched.
 
         This is the whole reason for moving along the existing bond axis rather than redrawing a
-        position: the angular degrees of freedom were never broken and carry real thermal spread.
-
-        :return: None."""
+        position: the angular degrees of freedom were never broken and carry real thermal spread."""
         positions, movers, anchors = _two_bond_system(n_frames=64)
 
         def angle(x):
@@ -80,9 +76,7 @@ class TestResampleBondLengths:
         assert np.allclose(angle(out), angle(positions), atol=1e-12)
 
     def test_only_the_moving_atoms_change(self):
-        """Test that anchors and atoms no bond names are left bit-identical.
-
-        :return: None."""
+        """Test that anchors and atoms no bond names are left bit-identical."""
         positions, movers, anchors = _two_bond_system(n_frames=32)
 
         out = resample_bond_lengths(
@@ -99,9 +93,7 @@ class TestResampleBondLengths:
         assert not np.allclose(out[:, 1], positions[:, 1])
 
     def test_the_seed_decides_the_draw(self):
-        """Test that the output is reproducible under a seed and varies without one.
-
-        :return: None."""
+        """Test that the output is reproducible under a seed and varies without one."""
         positions, movers, anchors = _two_bond_system(n_frames=16)
         args = (positions, movers, anchors, np.array([0.109, 0.101]), np.array([0.003, 0.003]))
 
@@ -113,9 +105,7 @@ class TestResampleBondLengths:
         assert not np.array_equal(a, c)
 
     def test_input_is_not_modified(self):
-        """Test that the input array is left alone rather than resampled in place.
-
-        :return: None."""
+        """Test that the input array is left alone rather than resampled in place."""
         positions, movers, anchors = _two_bond_system(n_frames=8)
         before = positions.copy()
 
@@ -137,8 +127,7 @@ class TestConstrainedBondParameters:
     def test_derives_every_constrained_bond_of_a_peptide(self, tmp_path: Path) -> None:
         """Test that the hbonds set is found, with one hydrogen mover per bond.
 
-        :param tmp_path: Pytest temporary directory (used as the data root).
-        :return: None."""
+        :param tmp_path: Pytest temporary directory (used as the data root)."""
         # written outside the guard below, so a filesystem failure cannot pass for a missing XML
         (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
 
@@ -169,8 +158,7 @@ class TestConstrainedBondParameters:
         Under `hbonds` OpenMM deletes the very HarmonicBondForce terms the draw reads, so there
         would be nothing to draw from.
 
-        :param tmp_path: Pytest temporary directory.
-        :return: None."""
+        :param tmp_path: Pytest temporary directory."""
         config = AmberConfig(system="t", output_subdir="t", input_pdb="a.pdb", constraints="hbonds")
 
         with pytest.raises(ValueError, match="constraints"):
@@ -185,8 +173,7 @@ class TestResampleTrajectory:
         """Test that a chunked pass writes what a single in-memory pass over the selection would.
 
         :param tmp_path: Pytest temporary directory.
-        :param ext: Output format.
-        :return: None."""
+        :param ext: Output format."""
         import mdtraj as md
 
         positions, movers, anchors = _two_bond_system(n_frames=50)

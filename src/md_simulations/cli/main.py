@@ -53,8 +53,7 @@ class _RunError(Exception):
 
         :param message: What went wrong; printed to stderr in human mode unless ``silent``.
         :param cause: The underlying exception, whose class names the JSON ``error.type``.
-        :param silent: Exit 1 without printing in human mode (the logger already said it).
-        :return: None."""
+        :param silent: Exit 1 without printing in human mode (the logger already said it)."""
         super().__init__(message)
         self.error_type = type(cause).__name__ if cause is not None else "RunError"
         self.silent = silent

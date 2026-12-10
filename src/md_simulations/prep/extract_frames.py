@@ -61,9 +61,7 @@ def extract_frames(
 
 
 def main() -> None:
-    """CLI entry point.
-
-    :return: None."""
+    """CLI entry point."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--trajectory", required=True, help="trajectory file")
     parser.add_argument("--topology", required=True, help="topology the trajectory is read against")

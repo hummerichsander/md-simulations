@@ -59,8 +59,7 @@ class GromacsNativeEngine(Engine):
         """Run a ``gmx`` subcommand, streaming output and raising on failure.
 
         :param cmd: The ``gmx`` subcommand and its arguments.
-        :param cwd: Working directory for the call.
-        :return: None."""
+        :param cwd: Working directory for the call."""
         full = [self.config.gmx, *cmd]
         self.logger.info(f"$ {' '.join(full)}  (cwd={cwd})")
         subprocess.run(full, cwd=cwd, check=True)

@@ -90,9 +90,7 @@ def test_openmm_grad_matches_forces(diatomic_pot: Potential) -> None:
 
 
 def test_from_system_matches_manual_context() -> None:
-    """``OpenMMCalculator.from_system`` matches a hand-wired context.
-
-    :return: None."""
+    """``OpenMMCalculator.from_system`` matches a hand-wired context."""
     system = _diatomic_system()
     traj = make_traj(["O", "O"], DIATOMIC_POS_NM)
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64)
@@ -109,9 +107,7 @@ def test_from_system_matches_manual_context() -> None:
 
 
 def test_force_group_subset() -> None:
-    """Force groups select a subset of terms; the parts sum to the whole.
-
-    :return: None."""
+    """Force groups select a subset of terms; the parts sum to the whole."""
     context = _reference_context(_diatomic_system(group_bond=0, group_nb=1))
     traj = make_traj(["O", "O"], DIATOMIC_POS_NM)
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64)
@@ -154,9 +150,7 @@ def _build_water() -> tuple[Context, list[str], np.ndarray]:
 
 
 def test_amber_water_smoke() -> None:
-    """All-atom AMBER (TIP3P) smoke test: finite energy and force matching.
-
-    :return: None."""
+    """All-atom AMBER (TIP3P) smoke test: finite energy and force matching."""
     try:
         context, symbols, positions_nm = _build_water()
     except Exception as exc:  # pragma: no cover - depends on shipped ff files

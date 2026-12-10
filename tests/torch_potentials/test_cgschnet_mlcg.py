@@ -53,8 +53,7 @@ def test_hand_built_batch_matches_torch_geometric_collate(potential) -> None:
     on these *unspecialized* neighbour lists. This is the oracle that justifies the
     choice: every per-frame index offset and ``mapping_batch`` must agree exactly.
 
-    :param potential: The fixture potential.
-    :return: None."""
+    :param potential: The fixture potential."""
     ours = potential._static_batch(N_FRAMES)
     template = copy.deepcopy(potential._template)
     theirs, _, _ = collate(
@@ -82,8 +81,7 @@ def test_atom_types_agree_with_the_embeddings_helper(potential, data_root: Path)
     reshaped field would show up here.
 
     :param potential: The fixture potential.
-    :param data_root: The data root.
-    :return: None."""
+    :param data_root: The data root."""
     configurations = torch.load(
         str(data_root / CONFIGURATIONS_SUBDIR), map_location="cpu", weights_only=False
     )
@@ -100,8 +98,7 @@ def test_backbone_embeddings_are_residue_independent(potential) -> None:
     ``configurations_file`` that describe different systems; asserting it here pins the
     assumption to the real artifacts rather than to the checking code.
 
-    :param potential: The fixture potential.
-    :return: None."""
+    :param potential: The fixture potential."""
     topology = md.load_topology(str(BEAD_PDB))
     atom_types = potential._template.atom_types.cpu().numpy()
 
@@ -117,8 +114,7 @@ def test_neighbour_lists_are_position_independent(potential) -> None:
     The whole caching strategy rests on this: if any prior carried an ``rcut`` the
     scaffold would have to be rebuilt whenever coordinates changed.
 
-    :param potential: The fixture potential.
-    :return: None."""
+    :param potential: The fixture potential."""
     for name, term in potential._template.neighbor_list.items():
         assert term["rcut"] is None, name
         assert term["cell_shifts"] is None, name

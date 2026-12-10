@@ -664,7 +664,6 @@ def write_h5(
     :param cg_coords: CG coordinates (frames, n_beads, 3) in Angstrom.
     :param cg_delta_forces: Delta forces (frames, n_beads, 3) in kcal/mol/Angstrom.
     :param cg_embeds: Per-bead embedding types (n_beads,), in ``cg_coords`` bead order.
-    :return: None.
     :raises ValueError: If the embedding length does not match the bead count."""
 
     import h5py

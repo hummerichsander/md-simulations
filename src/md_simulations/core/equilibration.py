@@ -14,8 +14,7 @@ def minimize_and_equilibrate(
     :param simulation: Fully initialised :class:`openmm.app.Simulation` with
         positions already set on the context.
     :param temperature: Temperature in Kelvin for velocity initialisation.
-    :param logger: Optional logger for progress messages.
-    :return: None."""
+    :param logger: Optional logger for progress messages."""
     _log = logger or logging.getLogger(__name__)
     _log.info("Minimizing energy...")
     simulation.minimizeEnergy()

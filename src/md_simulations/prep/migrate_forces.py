@@ -102,7 +102,6 @@ def verify(legacy: Path, converted: Path, chunk: int) -> None:
     :param legacy: The original text file.
     :param converted: The ``.npy`` written from it.
     :param chunk: Frames compared per block.
-    :return: None.
     :raises ValueError: On any difference in frame count or values."""
 
     forces = read_forces(converted)
@@ -133,9 +132,7 @@ def find_runs(root: Path) -> list[Path]:
 
 
 def main() -> None:
-    """Command-line entry point.
-
-    :return: None."""
+    """Command-line entry point."""
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="data root to search for forces.txt")

@@ -34,15 +34,12 @@ def test_build_engine_dispatch(config, cls: type) -> None:
     """The factory instantiates the engine class matching each config's engine.
 
     :param config: A config instance (parametrised).
-    :param cls: Expected engine class (parametrised).
-    :return: None."""
+    :param cls: Expected engine class (parametrised)."""
     assert isinstance(build_engine(config, _ROOT, _LOG), cls)
 
 
 def test_resolve_constraints_maps_every_scheme() -> None:
-    """Each constraints scheme maps to its OpenMM constant, and an unknown one raises.
-
-    :return: None."""
+    """Each constraints scheme maps to its OpenMM constant, and an unknown one raises."""
     import openmm.app as app
 
     from md_simulations.engines.amber import resolve_constraints
@@ -101,8 +98,7 @@ def test_constraints_none_restores_the_hydrogen_bond_terms(tmp_path: Path) -> No
     term of every constrained bond, so the energy barely depends on those bond lengths and a
     reweighting target built from it scores them not at all.
 
-    :param tmp_path: Pytest temporary directory (used as the data root).
-    :return: None."""
+    :param tmp_path: Pytest temporary directory (used as the data root)."""
     import openmm
 
     # written outside the guard below, so a filesystem failure cannot pass for a missing XML
@@ -127,9 +123,7 @@ def test_constraints_none_restores_the_hydrogen_bond_terms(tmp_path: Path) -> No
 
 
 def test_gromacs_input_velocity_flag_from_config() -> None:
-    """The gromacs_input engine mirrors initialize_velocities from its config.
-
-    :return: None."""
+    """The gromacs_input engine mirrors initialize_velocities from its config."""
     on = GromacsInputConfig(
         system="t",
         output_subdir="t",
