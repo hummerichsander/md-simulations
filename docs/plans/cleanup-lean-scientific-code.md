@@ -27,7 +27,8 @@ would report an old commit as this plan's.
   until the gated M1 lands, by design); `summary.py` reads config fields by name, not `getattr`;
   docstrings carry no `:return: None.` and no `:param` that restates its own annotation;
   `prep/olives.py` sits behind an explicit `_vendor/` boundary; no completed-migration plan in
-  `docs/`.
+  `docs/`; mlcg is pinned to 0.3.0 (torch 2.13, `pyg_lib`) and the CGSchNet regression tests
+  pass on it (U1).
 - **Confirmed by:** `ruff check . && ruff format --check .` clean with `tests/` no longer excluded
   and `I`/`UP`/`B` enabled; `.venv/bin/python -m pytest -q` still `314 passed, 23 skipped` (plus
   whatever a re-synced venv unskips); `rg -c ':return: None' src tests` → no output;
@@ -35,9 +36,11 @@ would report an old commit as this plan's.
   (after M1); `rg -n 'getattr\(config' src/md_simulations/core/summary.py` → no output;
   `.venv/bin/python -c "import md_simulations, sys; print(sorted({'openmm','torch','mdtraj','ase','beamtime','tqdm'} & {m.split('.')[0] for m in sys.modules}))"`
   → `[]`; the docstring share of `src/` is under 15% (command in D5).
-- **Out of scope:** the mlcg 0.3.0 upgrade itself (its own effort; see `docs/mlcg-0.3.0-upgrade.md`);
-  the `mlcg-tk` migration of `compute_statistics`/`fit_baseline_models`; any change to numerical
-  results; a Sphinx docs site; edits to the three consumer repos.
+- **Out of scope:** the follow-ups the mlcg 0.3.0 upgrade (U1) enables beyond M1: an `optimize`
+  field on the cgschnet config, the `optimize="auto"` benchmark, filing the `QuarticBonds` bug
+  upstream (see `docs/mlcg-0.3.0-upgrade.md`); the `mlcg-tk` migration of
+  `compute_statistics`/`fit_baseline_models`; any change to numerical results beyond U1's float32-level mlcg drift; a Sphinx docs site; edits to the three consumer
+  repos (U1's matching pin in `simulations` and `split-flows-public` is the user's).
 
 ## Findings
 
@@ -55,6 +58,7 @@ would report an old commit as this plan's.
 | 10 | 994 lines of completed split plans + an empty untracked `src/md_simulations/slurm/` | November package/lab split left them | reproduced | F2 |
 | 11 | ~120 lines of pyproject prose restating CLAUDE.md; 502-line README | rationale written in every place it is relevant | reproduced | R1 R2 |
 | 12 | `force_mode`'s compile/cuda-graph paths + process-wide `scatter` patch are untested and superseded upstream | mlcg ≤0.2.0 lacked a capturable neighbour search | real data (`docs/mlcg-0.3.0-upgrade.md`) | M1 |
+| 13 | mlcg pinned to `v0.2.0` (`b0162fe`); 0.3.0 forces torch 2.11 → 2.13 and torch-cluster → `pyg_lib` | upstream release, 7 Dec 2026 | real data (`docs/mlcg-0.3.0-upgrade.md`) | U1 |
 
 ## Brief
 
@@ -82,8 +86,9 @@ would report an old commit as this plan's.
 - **Left alone on purpose**: `preflight.py` (645) and `core/remd.py` (685) sit under the 700-line bar
   and each covers one concern, so this plan does not split them. `prep/_vendor/olives.py` is exempt
   from every size, lint and docstring rule.
-- **Gated work** (E3, E4, M1): needs a venv or an upstream bump that does not exist yet. Do not start
-  one before its gate holds; see How to execute §6.
+- **Gated work** (E3, E4, U1, M1): needs a venv or an upstream bump that does not exist yet. Do not
+  start one before its gate holds; see How to execute §6. U1 is the mlcg 0.3.0 upgrade itself; M1
+  removes what it supersedes.
 
 Done, for every ticket: its Done line holds; its Check passes; its heading is marked done in the
 ticket's own commit.
@@ -100,15 +105,18 @@ ticket's own commit.
    verification of `prep/cgschnet_*`, `torch_potentials/*` or the dataset builder.
 3. **Rules:** `uv sync`/`uv lock` run outside Claude Code — never from a ticket session. Call
    `.venv/bin/python` directly, not `uv run`. Do not touch `uv.lock`, `[tool.uv.sources]`, or
-   anything under `data/`. Imports grouped stdlib / third-party / internal (ruff `I` enforces it
+   anything under `data/` — except U1, which edits the mlcg source and commits a `uv.lock` the
+   user regenerated (Decision 10). Imports grouped stdlib / third-party / internal (ruff `I` enforces it
    from F1 on). No file over ~550 lines.
 4. **Behaviour is frozen.** This plan changes no numerical result and no file format. A ticket that
    finds it cannot proceed without changing behaviour stops and reports.
 5. **Ticket budget:** 140k tokens per `/run-ticket` session. Split rather than overrun.
 6. **Gates.** E3 and E4 need `uv sync --extra torch-potentials --extra cgschnet-dataset` to have been
    run outside Claude Code, so their tests execute; confirm with
-   `.venv/bin/python -c "import torch, h5py"`. M1 needs the mlcg 0.3.0 pin to have landed in all
-   three repos; confirm with `rg -n '0\.3\.0' pyproject.toml`. If the gate does not hold, stop.
+   `.venv/bin/python -c "import torch, h5py"`. U1 needs the same, plus `import mlcg` and a data
+   root (`MD_DATA_ROOT`) holding the trp-cage `_mlcg_raw` reference. M1 needs U1 done (its commit
+   exists; `rg -n 'pyg_lib' pyproject.toml` matches) and the venv synced to the new lock. If the
+   gate does not hold, stop.
 7. **Recording:** one commit per ticket, subject `<ID>: <what changed>`, which also appends
    ` — **done**` to the ticket's heading.
 
@@ -116,12 +124,14 @@ ticket's own commit.
 
 ```
 F1 ─ F2 ─ A3 ─ A1 ─ A2 ─ B1 ─ B2 ─ B3 ─ C4 ─ V1 ─ E1 ─ E2 ─ D3 ─ D4 ─ D5 ─ D6 ─ R2 ─ R1 ─ Z1
-                                                              gated: E3 ─ E4,  M1
+                                                              gated: E3 ─ E4 ─ U1 ─ M1
 ```
 
 Strictly sequential: almost every ticket edits either `pyproject.toml`, a package `__init__`, or
-docstrings across many files, so parallel tickets would conflict. What's left runs in this order:
-F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 M1 Z1
+docstrings across many files, so parallel tickets would conflict. U1 runs after E3 and E4 (which
+need only the current mlcg, so their splits are verified on the stack they were written against)
+and before M1, which deletes what U1's mlcg supersedes. What's left runs in this order:
+F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 U1 M1 Z1
 
 ## Decisions taken; say if you want otherwise
 
@@ -151,7 +161,7 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 M1 Z1
    diff unreviewable.
 6. **`force_mode` is neither tested nor deleted now** (your decision, from
    `docs/mlcg-0.3.0-upgrade.md`): mlcg 0.3.0's flash path supersedes it, its removal is M1, and M1
-   is gated on the upgrade landing. Rejected: writing tests for it (work thrown away in weeks) and
+   is gated on the upgrade landing (U1). Rejected: writing tests for it (work thrown away in weeks) and
    deleting it now (would lose the only working acceleration before its replacement is installed).
 7. **`cgschnet_priors.py`'s deprecated mlcg calls stay** (proposed): `compute_statistics` and
    `fit_baseline_models` are `@deprecated` upstream, but migrating to `mlcg-tk` is a behaviour
@@ -166,6 +176,15 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 M1 Z1
    `md-sim run` reaches the hint through its deferred `engines` import. Rejected: wrapping each core
    submodule's openmm import in `reraise_missing_extra`, which is the per-module plumbing A1
    removed.
+10. **The mlcg 0.3.0 upgrade is ticket U1 of this plan** (added at the user's request on
+    2026-12-10; it was out of scope before): pin, `pyg_lib` swap, pyg index and the pin comment in
+    this repo only, with `uv lock`/`uv sync` run by the user outside Claude Code and the lock
+    committed in U1. It is the one ticket allowed to touch `[tool.uv.sources]` and `uv.lock` (How to
+    execute §3), and its only allowed numerical change is float32-level drift within the existing
+    regression tolerances (§4). Follows the upgrade note's recommendations: target the `v0.3.0`
+    tag on the `cu130` line (torch 2.13.0), and leave `force_mode` to M1, an `optimize` config
+    field and the benchmark to later, and `mlcg-tk` alone (Decision 7). Rejected: keeping it a
+    separate effort, which left M1 gated on nothing this plan could reach.
 
 ## F. Foundation
 
@@ -840,7 +859,67 @@ snippets, a Documentation pointer, Development. 67 lines.
    at `docs/index.md`; Development (`uv sync --extra simulate`, the pytest and ruff commands, and
    the note that `tests/torch_potentials/` needs `--extra torch-potentials`); a short Layout block.
 
-## M. Gated on the mlcg upgrade
+## M. The mlcg upgrade and what it supersedes
+
+### U1. Upgrade mlcg to 0.3.0 (sonnet + review) — real data, **gated**
+
+- **Touches:** `pyproject.toml` (mlcg comment 35 "pins torch 2.11"; `no-build-isolation-package`
+  125 and its comment 124; `[tool.uv.sources]` comment 141–143 and the `mlcg` rev 144; the
+  `pyg-cu130` index URL 155); `uv.lock` (regenerated **by the user**, committed here); `CLAUDE.md`
+  (the "torch 2.11" in the `cgschnet` extras bullet, one phrase).
+- **Read:** `docs/mlcg-0.3.0-upgrade.md` §§ "What it costs", "Compatibility: verified clean",
+  "Numerical changes that move results", "Not verified", "Suggested staging", "Open questions for
+  the refactor plan"; this plan's "How to execute" § 3, § 4, § 6; "Decisions taken" § 7 and § 10;
+  "Breaking changes"; "Not verified".
+- **Check:** gate first: `.venv/bin/python -c "import torch, h5py, mlcg"` and
+  `test -n "$MD_DATA_ROOT"`. After the user's sync:
+  `rg -n 'mlcg.git\?rev=' uv.lock`; `rg -n -A1 '^name = "(torch|pyg-lib)"$' uv.lock`;
+  `MD_DATA_ROOT=… .venv/bin/python -m pytest -q -rs tests/torch_potentials/`; then
+  `.venv/bin/python -m pytest -q` and the ruff pair.
+- **Done:**
+  1. `pyproject.toml`'s mlcg rev is the `v0.3.0` tag's commit (`git ls-remote --tags
+     https://github.com/ClementiGroup/mlcg.git v0.3.0`); `no-build-isolation-package =
+     ["pyg_lib"]`; the pyg index is `torch-2.13.0+cu130.html`; `rg -n 'torch-cluster|2\.11'
+     pyproject.toml CLAUDE.md` → nothing; the pin comment says the checkpoints' risk is torch.
+  2. `uv.lock` holds that mlcg rev, torch 2.13.0 and `pyg-lib`, and was produced by the user's
+     `uv lock` (outside Claude Code) from exactly this `pyproject.toml`.
+  3. With the user's `uv sync --extra simulate --extra cgschnet-dataset` (plus `--extra cu130` on
+     a CUDA-13 host), `tests/torch_potentials/test_cgschnet_regression.py` and
+     `test_cgschnet_mlcg.py` **run, not skip** (`-rs` lists neither) and pass at their existing
+     tolerances — they compare against output mlcg v0.2.0 produced, so this is the cross-stack
+     equivalence check;
+     `test_double_backward_on_real_model` passes. The full suite has no new failure.
+  4. All 18 checkpoints in the lab repo's CGSchNet model directory (under its data root) load
+     with `torch.load(..., weights_only=False)`, pass through `unwrap_energy_models`, and give finite energies on one
+     frame (a throwaway snippet, not committed; numbers in the commit message).
+  5. **User, on the cluster** (`--gres=gpu:1`): a handful of `cgschnet` engine MD steps on CUDA end
+     with finite energies; the user pastes the tail of the log.
+- **Risks:** no `torch-2.13.0+cu130` cp312 wheel or matching `pyg_lib` on the indexes
+  (`download.pytorch.org`, `data.pyg.org` are outside the sandbox allowlist) → `uv lock` fails, and
+  nothing else matters; there is **no `v0.3.0` tag on the remote as of 2026-12-10** (latest
+  `v0.2.2` `48b108a`; `main` is `31fc4e0`) → do not pin `main` on your own; the 0.3.0 Cython build
+  needs `Python.h` (upstream sets `python-preference = "only-managed"`) and may need the
+  `e3nn`/`setuptools<80` workarounds revisited; Triton flash kernels under the cluster's CUDA 13.1
+  driver cap are reasoning, not a test → Done 5; the triclinic and TF32 fixes move results in
+  general (no-ops for the non-periodic CG systems) → nothing re-run is bit-comparable to Beamtime.
+- **Stop if:** the gate does not hold; the `v0.3.0` tag does not exist (ask which rev to pin); after
+  editing `pyproject.toml` — always — to ask the user to run `uv lock` and the `uv sync` in Done 3
+  outside Claude Code and report the result; `uv lock` fails (paste its error; do not loosen any
+  pin, constraint or index to make it resolve); `MD_DATA_ROOT` or the 18 checkpoints are not
+  reachable from this session (ask the user to run Done 3–4 where they are); a regression test fails
+  beyond tolerance; Done 5 has not been reported. Never `uv lock`/`uv sync` yourself.
+
+1. Resolve the rev: `git ls-remote --tags https://github.com/ClementiGroup/mlcg.git v0.3.0`.
+2. Edit `pyproject.toml` per Done 1, all at once. Rewrite the `[tool.uv.sources]` comment: the
+   pin is byte-identical in this repo, `simulations` and `split-flows-public` (two URLs is a hard
+   uv error) and the pickled class surface checked clean against 0.3.0 (31 of 31 symbols); the
+   real risk is torch. Fix the one CLAUDE.md phrase.
+3. Stop; the user runs `uv lock` and the sync, and makes the matching pin edit in the two consumer
+   repos (Breaking changes).
+4. Run the Check and Done 3–4; collect Done 5 from the user. Commit `pyproject.toml`, `uv.lock` and
+   `CLAUDE.md` together.
+5. Do not touch `cgschnet.py`, `force_mode`, the cgschnet config model or `cgschnet_priors.py`:
+   those are M1, a later ticket, and Decision 7.
 
 ### M1. Remove the superseded acceleration (sonnet + review) — real data, **gated**
 
@@ -853,8 +932,9 @@ snippets, a Documentation pointer, Development. 67 lines.
   `tests/torch_potentials/test_cgschnet_potential.py` (the 7 `force_mode` tests).
 - **Read:** `docs/mlcg-0.3.0-upgrade.md` § "What happens to the `force_mode` work", § "Not
   verified"; this plan's "How to execute" § 6.
-- **Check:** gate first: `rg -n '0\.3\.0' pyproject.toml` and
-  `.venv/bin/python -c "import mlcg; print(mlcg.__version__)"`. Then
+- **Check:** gate first: U1 is done (`ticket.py status` finds its commit), `rg -n 'pyg_lib'
+  pyproject.toml` matches, and `.venv/bin/python -c "import mlcg.nn.flash_models"` succeeds (the
+  venv is synced to U1's lock). Then
   `.venv/bin/python -m pytest -q tests/torch_potentials/` — **must run, not skip**; then
   `.venv/bin/python -m pytest -q`.
 - **Done:** `rg -n 'force_mode|_SCATTER_PATCHED|cuda-graph' src tests` returns nothing;
@@ -867,7 +947,7 @@ snippets, a Documentation pointer, Development. 67 lines.
   double-differentiability is reasoning, not a measurement (upgrade note § Not verified) → confirm
   twice-differentiable forces before removing the eager fallback; `/remote/gpu04/hummerich/projects/simulations/scripts/distill_eam.py`
   constructs `CGSchNetPotential(...)` positionally without `force_mode` → unaffected, but re-check.
-- **Stop if:** the gate does not hold, or `optimize_for_inference` turns out not to be
+- **Stop if:** the gate does not hold (U1 not done, or done but the venv not re-synced), or `optimize_for_inference` turns out not to be
   differentiable on the installed 0.3.0. In the second case the `force_mode` code stays and this
   ticket closes as "not applicable", recorded in Decisions.
 
@@ -916,6 +996,7 @@ and the patch become dead weight — about 200 lines plus 7 tests.
 | `count_frames` (trajectory) | `sampling.equilibrate_h_bonds.count_frames` | `sampling.h_bond_shards.count_trajectory_frames` | internal only |
 | `olives.py` | `md_simulations.prep.olives` | `md_simulations.prep._vendor.olives` | no caller exists |
 | Import invariant | `md_simulations.torch_potentials` imports no torch | it may | code relying on the old behaviour must import `md_simulations.config` instead |
+| mlcg pin (U1) | `rev = "b0162fe…"` (v0.2.0), torch 2.11, `torch-cluster`, pyg index `torch-2.11.0+cu130` | the `v0.3.0` commit, torch 2.13.0, `pyg_lib`, `torch-2.13.0+cu130` | **yours, same day as U1:** copy the `[tool.uv.sources]` mlcg entry byte-identically, plus the `no-build-isolation-package` and pyg index changes, into `simulations/pyproject.toml` and `split-flows-public/pyproject.toml`, then `uv lock` each; `descriptor-fields` is unaffected. Results re-run after the bump are not bit-comparable to what Beamtime holds |
 
 ## Not verified
 
@@ -933,4 +1014,11 @@ and the patch become dead weight — about 200 lines plus 7 tests.
   comparison.
 - **The README Quickstart snippets (R1)** cannot be executed in this venv (no torch).
 - **mlcg 0.3.0 wheel availability** is unconfirmed (`download.pytorch.org` and `data.pyg.org` are
-  outside the network allowlist). The whole M1 gate rests on an upgrade that may not resolve.
+  outside the network allowlist). U1, and M1 behind it, rest on an upgrade that may not resolve;
+  the user's `uv lock` in U1 settles it.
+- **No `v0.3.0` tag** was on `github.com/ClementiGroup/mlcg` on 2026-12-10 (`git ls-remote`:
+  latest `v0.2.2` `48b108a`, `main` at `31fc4e0`); the upgrade note read `main`, not a tag.
+- **0.3.0 was never installed or measured**, and the 18-checkpoint check on *both* stacks that the
+  upgrade note's staging step 3 proposes is not in U1: the trp-cage regression tests stand in for
+  it, comparing 0.3.0 against output mlcg v0.2.0 produced. Triton under the CUDA 13.1 driver cap
+  rests on U1's user-run cluster smoke.
