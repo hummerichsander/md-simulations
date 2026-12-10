@@ -78,7 +78,7 @@ def write_multi_h5(
 ) -> list[str]:
     """Write one molecule group per source run under a single metaset.
 
-    The per-molecule contract of :func:`~md_simulations.prep.cgschnet_dataset.write_h5`, with the
+    The per-molecule contract of :func:`~md_simulations.prep.cgschnet_dataset_io.write_h5`, with the
     frames split back into their trajectories so ``partition_options`` can hold out a whole run.
 
     :param metaset: Outer group name (the mlcg "metaset").

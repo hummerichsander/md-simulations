@@ -232,7 +232,7 @@ def test_summary_temperature_is_parsed(tmp_path):
 
 def test_write_h5_sets_the_attributes_mlcg_requires(tmp_path):
     h5py = pytest.importorskip("h5py")
-    from md_simulations.prep.cgschnet_dataset import write_h5
+    from md_simulations.prep.cgschnet_dataset_io import write_h5
 
     coords = np.zeros((7, 5, 3), dtype=np.float32)
     delta = np.ones((7, 5, 3), dtype=np.float32)
@@ -251,7 +251,7 @@ def test_write_h5_sets_the_attributes_mlcg_requires(tmp_path):
 
 def test_write_h5_rejects_mismatched_embeddings(tmp_path):
     pytest.importorskip("h5py")
-    from md_simulations.prep.cgschnet_dataset import write_h5
+    from md_simulations.prep.cgschnet_dataset_io import write_h5
 
     with pytest.raises(ValueError, match="entries but"):
         write_h5(
@@ -269,7 +269,7 @@ def test_written_h5_loads_through_mlcg(tmp_path):
     pytest.importorskip("mlcg")
     from mlcg.datasets.h5_dataset import MetaSet
 
-    from md_simulations.prep.cgschnet_dataset import write_h5
+    from md_simulations.prep.cgschnet_dataset_io import write_h5
 
     n_frames, n_beads = 12, 5
     rng = np.random.default_rng(0)
