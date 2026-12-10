@@ -188,6 +188,14 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 U1 M1 Z1
     **Update 2026-12-10:** upstream has no `v0.3.0` tag yet; the user chose to pin `main` at
     `31fc4e0` (untagged). U1 pins that commit and its comment says to swap in the `v0.3.0` tag's
     commit once upstream tags it.
+11. **`optimize` becomes a `CGSchNetConfig` field, in a follow-up outside this plan** (proposed,
+    from the M1 review; M1 step 5): a `Literal` field passed through to mlcg's
+    `optimize_for_inference`, defaulting to eager so every existing config and recorded run keeps
+    its numbers, and opting in per config, which records the choice in Beamtime with the rest of
+    the config. It lands only after the `optimize="auto"` benchmark (upgrade note, staging step 4)
+    and a twice-differentiability check of the flash path, both of which stay out of scope here.
+    Rejected: always-on, because it silently changes MD throughput and float32 rounding of runs
+    already recorded; and adding it in M1, which the ticket forbade.
 
 ## F. Foundation
 
@@ -973,7 +981,7 @@ and the patch become dead weight — about 200 lines plus 7 tests.
 
 ### Z1. Bring the documents to the tree (sonnet) — code
 
-- **Touches:** `CLAUDE.md`, `README.md`, `docs/index.md`, this plan.
+- **Touches:** `CLAUDE.md`, `README.md`, `docs/index.md`, `docs/mlcg-0.3.0-upgrade.md`, this plan.
 - **Check:** `.venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .`;
   `.venv/bin/python -m pytest -q`; every command in the Goal's "Confirmed by" line.
 - **Done:** all of the Goal's "Confirmed by" checks pass; `CLAUDE.md` describes the project as it now
@@ -985,6 +993,11 @@ and the patch become dead weight — about 200 lines plus 7 tests.
    bullets are the ones this plan invalidates most.
 2. Re-run the audit numbers in the Goal and record the final figures in the commit message.
 3. List any ticket that closed as "not applicable", and anything left in Not verified.
+4. Bring `docs/mlcg-0.3.0-upgrade.md` up to M1 (from the M1 review): `force_mode`, the
+   `cuda-graph`/`compile` modes and `_patch_scatter_dim_size` are gone, `prune_empty_terms` stays
+   because `QuarticBonds` still scatters without `dim_size`, and the `optimize` open question is
+   answered by Decision 11. Add a Breaking changes row for the removed `force_mode` keyword of
+   `CGSchNetPotential` and `CGSchNetPotential.from_config` (no downstream call site passes it).
 
 ## Breaking changes
 
