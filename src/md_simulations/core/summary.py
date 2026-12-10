@@ -80,7 +80,7 @@ def _inspect_system(simulation: app.Simulation) -> dict:
         info["ensemble"] = "NPT"
         try:
             info["pressure_bar"] = barostat.getDefaultPressure().value_in_unit(unit.bar)
-        except openmm.OpenMMException:  # a barostat the Context cannot report; the row says "?"
+        except openmm.OpenMMException:  # not seen in practice; the row would say "?"
             pass
     else:
         info["ensemble"] = "NVT"
@@ -89,7 +89,7 @@ def _inspect_system(simulation: app.Simulation) -> dict:
         info["nonbonded_method"] = _NONBONDED_METHODS.get(nonbonded.getNonbondedMethod())
         try:
             info["cutoff_nm"] = nonbonded.getCutoffDistance().value_in_unit(unit.nanometer)
-        except openmm.OpenMMException:  # no cutoff set for this method; the row is omitted
+        except openmm.OpenMMException:  # not seen: NoCutoff still reports its stored cutoff
             pass
 
     try:
