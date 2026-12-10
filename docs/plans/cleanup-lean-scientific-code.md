@@ -674,7 +674,7 @@ fitting, prior merge/coverage reporting, and two argparse CLIs.
 
 ## D. Docstrings
 
-### D3. Amend the shared style rule (haiku) — reproduced
+### D3. Amend the shared style rule (haiku) — reproduced — **done**
 
 - **Touches:** `/remote/gpu04/hummerich/projects/claude-instructions/python-style.md` (the
   Docstrings section).
