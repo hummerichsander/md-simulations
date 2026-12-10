@@ -166,51 +166,13 @@ def test_core_numpy_submodules_import_without_openmm() -> None:
         _BLOCK_SIMULATE + "import md_simulations.core\n"
         "from md_simulations.core.forces import FORCES_FILE, ForceWriter, read_forces\n"
         "from md_simulations.core.replica_exchange import swap_probability\n"
-        "from md_simulations.core import setup_logger\n"
+        "from md_simulations.core.logging import setup_logger\n"
         "import md_simulations.prep.migrate_forces, md_simulations.prep.cgschnet_dataset\n"
         "assert 'openmm' not in sys.modules\n"
         "print('ok')\n"
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.split() == ["ok"]
-
-
-@pytest.mark.parametrize("name", ["create_integrator", "start_run", "ReplicaExchange"])
-def test_core_simulate_names_raise_the_hint_on_access(name: str) -> None:
-    """An openmm- or beamtime-backed ``core`` name raises the ``simulate`` hint on first access.
-
-    :param name: Re-exported name (parametrised).
-    :return: None."""
-    proc = _run(
-        _BLOCK_SIMULATE + "import md_simulations.core as core\n"
-        "try:\n"
-        f"    core.{name}\n"
-        "except ModuleNotFoundError as exc:\n"
-        "    assert exc.args[0] == core.EXTRA_HINT, exc\n"
-        "    assert exc.name in ('openmm', 'beamtime'), exc.name\n"
-        "    print('ok')\n"
-        "else:\n"
-        f"    raise SystemExit('{name} resolved without openmm')\n"
-        "try:\n"
-        f"    from md_simulations.core import {name}\n"
-        "except ModuleNotFoundError as exc:\n"
-        "    assert exc.args[0] == core.EXTRA_HINT, exc\n"
-        "else:\n"
-        f"    raise SystemExit('from-import of {name} resolved without openmm')\n"
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.split() == ["ok"]
-
-
-def test_extra_hint_is_shared() -> None:
-    """Both packages export the same install wording apart from the module name.
-
-    :return: None."""
-    from md_simulations import core, engines
-
-    assert "[simulate]" in engines.EXTRA_HINT and "[simulate]" in core.EXTRA_HINT
-    assert engines.EXTRA_HINT.startswith("md_simulations.engines ")
-    assert core.EXTRA_HINT.startswith("md_simulations.core ")
 
 
 def test_extras_module_is_stdlib_only() -> None:

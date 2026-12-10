@@ -3,7 +3,8 @@ import subprocess
 from pathlib import Path
 
 from md_simulations.config import GromacsNativeConfig
-from md_simulations.core import record_outputs, start_run, write_gromacs_native_summary
+from md_simulations.core.summary import write_gromacs_native_summary
+from md_simulations.core.tracking import record_outputs, start_run
 from md_simulations.engines.base import Engine
 
 

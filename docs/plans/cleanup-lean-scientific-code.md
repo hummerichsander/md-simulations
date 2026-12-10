@@ -253,7 +253,7 @@ Three copies of one string, each carrying a comment telling the reader about the
    comment on *why* cgschnet needs its own wording (the 3.12 pin) — that is a non-obvious fact, not
    a sync note.
 
-### A1. Delete the `core` lazy table (sonnet + review) — code
+### A1. Delete the `core` lazy table (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/core/__init__.py` (110 → ~20 lines: `__all__` 29–57, `_C` 59,
   `_LAZY` 62–90, `__getattr__` 93–110 all removed); `src/md_simulations/engines/base.py`

@@ -202,7 +202,7 @@ def truncate_dcd(path: Path, frames: int) -> None:
 class FrameWriter:
     """The files of one temperature: ``energies.csv``, plus trajectory and forces when ``full``.
 
-    Writes the formats of :func:`md_simulations.core.add_standard_reporters`.
+    Writes the formats of :func:`md_simulations.core.reporters.add_standard_reporters`.
 
     :param directory: Where the files go.
     :param topology: Topology for the DCD.

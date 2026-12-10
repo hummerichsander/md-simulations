@@ -70,9 +70,9 @@ def _execute_run(args: argparse.Namespace) -> dict:
     # Deferred: core and engines need the ``simulate`` extra, but ``md-sim check-job``
     # and the other config-only commands must run without it.
     try:
-        from md_simulations.core import setup_logger
+        from md_simulations.core.logging import setup_logger
         from md_simulations.engines import build_engine
-    except ModuleNotFoundError as exc:  # message is core/engines ``EXTRA_HINT`` on a slim install
+    except ModuleNotFoundError as exc:  # message is the engines ``EXTRA_HINT`` on a slim install
         raise _RunError(f"md-sim run: {exc}", cause=exc) from exc
 
     config = load_config(args.config)

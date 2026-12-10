@@ -19,7 +19,8 @@ import openmm.app as app
 import openmm.unit as unit
 from tqdm import tqdm
 
-from md_simulations.core import create_integrator, setup_logger
+from md_simulations.core.integrators import create_integrator
+from md_simulations.core.logging import setup_logger
 
 logger = logging.getLogger("md_simulations.umbrella")
 
