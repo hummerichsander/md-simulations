@@ -73,7 +73,7 @@ from md_simulations.core.replica_exchange import (
     attempted_pairs,
     geometric_ladder,
 )
-from md_simulations.core.runner import save_final_structure, save_initial_structure
+from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.tracking import degrees_of_freedom, kinetic_temperature
 
@@ -406,7 +406,12 @@ class ReplicaExchange:
 
     def _initialise(self) -> None:
         """Save the initial structure and summary, minimise and thermalise every replica."""
-        save_initial_structure(self.simulations[0], self.output_dir, self.logger)
+        save_structure(
+            self.simulations[0],
+            self.output_dir / "initial_structure.pdb",
+            self.logger,
+            "initial structure",
+        )
         self._write_summary()
         for r, simulation in enumerate(self.simulations):
             if self.config.minimize_energy:
@@ -514,7 +519,12 @@ class ReplicaExchange:
                 writer.write(step, state)
         if step == self.config.num_steps:
             # the last sampled frame, before the final swap can move another replica to the target.
-            save_final_structure(self.simulations[self.replica_at[0]], self.output_dir, self.logger)
+            save_structure(
+                self.simulations[self.replica_at[0]],
+                self.output_dir / "final_structure.pdb",
+                self.logger,
+                "final structure",
+            )
         if step % rex.exchange_interval == 0:
             self._exchange(states)
         if step % self.log_every == 0:

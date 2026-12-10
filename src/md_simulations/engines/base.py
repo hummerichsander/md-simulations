@@ -22,8 +22,7 @@ from md_simulations.core.remd import (
 from md_simulations.core.reporters import add_standard_reporters
 from md_simulations.core.runner import (
     run_simulation_loop,
-    save_final_structure,
-    save_initial_structure,
+    save_structure,
 )
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.tracking import (
@@ -137,7 +136,9 @@ class OpenMMEngine(Engine):
             simulation.context.setPeriodicBoxVectors(*built.box_vectors)
 
         # Save the starting frame and parameter summary up front, before the run.
-        save_initial_structure(simulation, output_dir, self.logger)
+        save_structure(
+            simulation, output_dir / "initial_structure.pdb", self.logger, "initial structure"
+        )
         write_simulation_summary(output_dir, cfg, simulation, self.logger)
 
         if cfg.minimize_energy:
@@ -167,7 +168,9 @@ class OpenMMEngine(Engine):
         )
         run_simulation_loop(simulation, cfg.num_steps, cfg.output_freq)
 
-        save_final_structure(simulation, output_dir, self.logger)
+        save_structure(
+            simulation, output_dir / "final_structure.pdb", self.logger, "final structure"
+        )
 
         self.logger.info("Simulation completed successfully!")
         self.logger.info(f"Output files: {output_dir}")

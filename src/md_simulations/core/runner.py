@@ -55,36 +55,3 @@ def save_structure(
     with open(path, "w") as f:
         app.PDBFile.writeFile(simulation.topology, positions, f)
     return path
-
-
-def save_initial_structure(
-    simulation: app.Simulation,
-    output_dir: Path,
-    logger: logging.Logger | None = None,
-) -> Path:
-    """Write the starting frame to ``<output_dir>/initial_structure.pdb``.
-
-    Intended to be called before minimisation/equilibration so it captures the
-    true initial coordinates and doubles as a topology reference for the DCD.
-
-    :param simulation: The freshly positioned simulation.
-    :param output_dir: Directory to write the PDB into.
-    :param logger: Optional logger for a confirmation message.
-    :return: The written PDB path."""
-    return save_structure(
-        simulation, output_dir / "initial_structure.pdb", logger, "initial structure"
-    )
-
-
-def save_final_structure(
-    simulation: app.Simulation,
-    output_dir: Path,
-    logger: logging.Logger | None = None,
-) -> Path:
-    """Write the final simulation frame to ``<output_dir>/final_structure.pdb``.
-
-    :param simulation: Completed (or paused) simulation.
-    :param output_dir: Directory to write the PDB into.
-    :param logger: Optional logger for a confirmation message.
-    :return: :class:`pathlib.Path` to the written PDB file."""
-    return save_structure(simulation, output_dir / "final_structure.pdb", logger, "final structure")

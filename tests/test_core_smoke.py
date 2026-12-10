@@ -9,11 +9,7 @@ from openmm import Vec3
 from md_simulations.config.base import AmberConfig
 from md_simulations.core.integrators import create_integrator
 from md_simulations.core.reporters import add_standard_reporters
-from md_simulations.core.runner import (
-    run_simulation_loop,
-    save_final_structure,
-    save_initial_structure,
-)
+from md_simulations.core.runner import run_simulation_loop, save_structure
 from md_simulations.core.summary import write_simulation_summary
 
 
@@ -51,7 +47,9 @@ def test_core_reporters_and_loop(tmp_path: Path) -> None:
 
     add_standard_reporters(simulation, tmp_path, report_interval=2, output_freq=2, num_steps=10)
     run_simulation_loop(simulation, num_steps=10, output_freq=2)
-    save_final_structure(simulation, tmp_path, logging.getLogger("test"))
+    save_structure(
+        simulation, tmp_path / "final_structure.pdb", logging.getLogger("test"), "final structure"
+    )
 
     for name in ("trajectory.dcd", "energies.csv", "forces.npy", "final_structure.pdb"):
         f = tmp_path / name
@@ -67,7 +65,7 @@ def test_initial_structure_and_summary(tmp_path: Path) -> None:
     simulation = _tiny_simulation()
     config = AmberConfig(system="ala2", output_subdir="x", input_pdb="a.pdb")
 
-    save_initial_structure(simulation, tmp_path)
+    save_structure(simulation, tmp_path / "initial_structure.pdb", label="initial structure")
     write_simulation_summary(tmp_path, config, simulation)
 
     initial = tmp_path / "initial_structure.pdb"
