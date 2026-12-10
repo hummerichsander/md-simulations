@@ -9,13 +9,13 @@ import pytest
 from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig
-from md_simulations.sampling.equilibrate_h_bonds import (
+from md_simulations.sampling.equilibrate_h_bonds import equilibrate_trajectory
+from md_simulations.sampling.h_bond_system import (
     bond_groups,
     build_frozen_system,
     build_simulation,
-    count_frames,
+    count_trajectory_frames,
     equilibrate_frames,
-    equilibrate_trajectory,
     shard_bounds,
 )
 from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
@@ -205,7 +205,7 @@ class TestEquilibrateTrajectory:
         assert before.shape == after.shape == movers.shape
         out = md.load(str(out_path), top=top)
         assert out.n_frames == 6
-        assert count_frames(str(out_path), str(top_path)) == 6
+        assert count_trajectory_frames(str(out_path), str(top_path)) == 6
 
         frozen = np.setdiff1d(np.arange(len(x)), movers)
         np.testing.assert_allclose(

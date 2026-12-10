@@ -571,14 +571,15 @@ matplotlib figures and a CLI.
    where they are.
 3. No signature change, no logic edit, no docstring rewrite (Decision 5).
 
-### E2. Split `sampling/equilibrate_h_bonds.py` (sonnet) — reproduced
+### E2. Split `sampling/equilibrate_h_bonds.py` (sonnet) — reproduced — **done**
 
-- **Touches:** `src/md_simulations/sampling/equilibrate_h_bonds.py` (722 → ~450: `bond_groups`
-  255–276, `diagnostics` 277–320, `shard_bounds` 321–352, `count_frames` 353–367 moved out), new
-  `src/md_simulations/sampling/h_bond_shards.py`; `tests/test_equilibrate_h_bonds.py` (13 tests).
+- **Touches:** `src/md_simulations/sampling/equilibrate_h_bonds.py` (722 → ~450: `build_frozen_system`,
+  `equilibrate_frames`, `build_simulation` 93–254, `bond_groups` 255–276, `diagnostics` 277–320,
+  `shard_bounds` 321–352, `count_frames` 353–367 moved out), new
+  `src/md_simulations/sampling/h_bond_system.py`; `tests/test_equilibrate_h_bonds.py` (13 tests).
 - **Check:** `.venv/bin/python -m pytest -q tests/test_equilibrate_h_bonds.py tests/test_resample_h_bonds.py`;
   then `.venv/bin/python -m pytest -q`.
-- **Done:** neither file over 500 lines; the 13 tests pass with imports re-pointed;
+- **Done:** neither file over 500 lines (448 and 298); the 13 tests pass with imports re-pointed;
   `md-sim sampling equilibrate-hbonds --help` works; `count_frames` is no longer a second function
   of that name reachable beside `core.forces.count_frames`.
 - **Risks:** the two `count_frames` functions do different things (force-file frames vs trajectory
@@ -587,10 +588,15 @@ matplotlib figures and a CLI.
   CLI, not by import → the CLI flags must not change.
 - **Stop if:** a CLI flag or default would change.
 
-1. Move `bond_groups`, `diagnostics`, `shard_bounds` and `count_frames` into
-   new `src/md_simulations/sampling/h_bond_shards.py`; rename the last to `count_trajectory_frames`.
-2. Re-point imports in `src/md_simulations/sampling/equilibrate_h_bonds.py` and
-   `src/md_simulations/sampling/resample_h_bonds.py`.
+1. Move `build_frozen_system`, `equilibrate_frames`, `build_simulation`, `bond_groups`, `diagnostics`,
+   `shard_bounds` and `count_frames` into new `src/md_simulations/sampling/h_bond_system.py`; rename
+   the last to `count_trajectory_frames`. *Amended in E2 (decision from the user):* the plan's four
+   moves alone left 609 lines, over the 500 Done; the ~450 estimate also needs the three builders
+   (162 lines) out, and the new module is named `h_bond_system`, not `h_bond_shards`, because it
+   holds more than shard arithmetic.
+2. Re-point imports in `src/md_simulations/sampling/equilibrate_h_bonds.py` (and the tests).
+   `resample_h_bonds.py` imports nothing that moved (it only names the module in a docstring), so it
+   is unchanged.
 3. Keep `main()`, `equilibrate_trajectory` and `start_equilibration_run` in `equilibrate_h_bonds.py`.
 
 ### E3. Split `prep/cgschnet_dataset.py` (sonnet + review) — reproduced, **gated**
