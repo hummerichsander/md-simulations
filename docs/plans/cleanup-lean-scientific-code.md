@@ -159,6 +159,13 @@ F1 F2 A3 A1 A2 B1 B2 B3 C4 V1 E1 E2 D3 D4 D5 D6 R2 R1 E3 E4 M1 Z1
 8. **The README follows the `egnn-mol` shape** (your decision): badges, one-paragraph pitch, Install,
    two Quickstart snippets, Documentation, Development — ~70 lines, with the narrative moved to
    plain `docs/*.md` pages. Rejected: a Sphinx/Pages site, which is a separate project.
+9. **The `simulate` install hint lives on `md_simulations.engines` only** (from the A1 review): an
+   openmm-backed `core` submodule imported without openmm raises the plain
+   `No module named 'openmm'`. A1 took step 5's fallback — the core hint test is gone,
+   `test_engines_without_openmm_names_the_simulate_extra` still pins the engines hint, and
+   `md-sim run` reaches the hint through its deferred `engines` import. Rejected: wrapping each core
+   submodule's openmm import in `reraise_missing_extra`, which is the per-module plumbing A1
+   removed.
 
 ## F. Foundation
 
@@ -356,7 +363,10 @@ instead of `md_simulations.core.integrators.X`. Half the package already bypasse
 5. `test_annotations_do_not_import_engines` (66–78) stays — `build.py` keeping its engine names
    under `TYPE_CHECKING` is still worth pinning.
 6. CLAUDE.md: rewrite the bullet to state the new invariant (entry points, not packages) and delete
-   the sentence requiring a new `core` name in `__all__` and `_LAZY`.
+   the sentence requiring a new `core` name in `__all__` and `_LAZY`. Per Decision 9, drop the claim
+   that the openmm-backed `core` names raise `ModuleNotFoundError` naming the extra: only
+   `md_simulations.engines` does. Fix the import example above it too
+   (`from md_simulations.core import ...` → `from md_simulations.core.integrators import ...`).
 
 ## B. Shallow wrappers
 
