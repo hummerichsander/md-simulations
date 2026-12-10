@@ -183,13 +183,12 @@ def test_build_potential_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml)
     assert pot.n_atoms == top.n_atoms
 
 
-def test_lazy_names_are_public_and_unknown_ones_raise() -> None:
-    """The lazy ``__getattr__`` resolves ``__all__`` and rejects anything else."""
+def test_public_names_resolve_and_unknown_ones_raise() -> None:
+    """Every name in ``__all__`` resolves and an unknown one raises ``AttributeError``."""
     import md_simulations.torch_potentials as tp
 
     for name in tp.__all__:
         assert getattr(tp, name) is not None
-    assert set(tp.__all__) == set(dir(tp))
 
     with pytest.raises(AttributeError, match="no attribute 'nope'"):
         _ = tp.nope

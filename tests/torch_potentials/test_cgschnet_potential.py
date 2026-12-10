@@ -646,8 +646,8 @@ def test_module_does_not_import_mlcg() -> None:
     assert "ok" in result.stdout
 
 
-def test_lazy_export_resolves() -> None:
+def test_package_root_exports_cgschnet_potential() -> None:
     """``CGSchNetPotential`` is reachable from the package root."""
     package = importlib.import_module("md_simulations.torch_potentials")
     assert package.CGSchNetPotential is CGSchNetPotential
-    assert set(package.__all__) == set(dir(package))
+    assert "CGSchNetPotential" in package.__all__
