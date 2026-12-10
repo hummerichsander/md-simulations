@@ -421,7 +421,7 @@ label.
    (`engines/base.py` ×2, `core/remd.py` ×2).
 2. Give `save_structure` the default `label: str = "structure"` it already has; no signature change.
 
-### B3. Collapse the `*_from_file` family (sonnet + review) — code
+### B3. Collapse the `*_from_file` family (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/build.py` (`build_calculator` 126–171,
   `build_calculator_from_file` 172–194 removed, `build_potential` 195–235, `build_potential_terms`

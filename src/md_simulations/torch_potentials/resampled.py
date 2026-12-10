@@ -28,6 +28,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.config import load_config, resolve_data_root
+from md_simulations.config.base import SimulationConfig
 from md_simulations.torch_potentials.build import build_potential
 
 BOLTZMANN = 8.314462618e-3  # kJ/mol/K
@@ -89,9 +90,9 @@ class ResampledBondPotential:
         return u + self.kT * bonds
 
 
-def build_resampled_bond_potential_from_file(
+def build_resampled_bond_potential(
     topology: md.Topology,
-    path: str | Path,
+    config: SimulationConfig | str | Path,
     data_root: str | Path | None = None,
     *,
     constrained_as: str = "hbonds",
@@ -105,7 +106,8 @@ def build_resampled_bond_potential_from_file(
     the resampler makes, so the density matches the draw exactly.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param path: The ``constraints: none`` config the trajectory was resampled with.
+    :param config: The ``constraints: none`` config the trajectory was resampled with, or the
+        path of its YAML file.
     :param data_root: Root the config's paths resolve against.
     :param constrained_as: The constraint scheme the reference trajectory was produced with.
     :param platform: OpenMM platform name, or ``None`` for the default.
@@ -113,7 +115,7 @@ def build_resampled_bond_potential_from_file(
     :return: The potential."""
     from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
 
-    config = load_config(path)
+    config = load_config(config) if isinstance(config, (str, Path)) else config
     root = resolve_data_root(config, None if data_root is None else str(data_root))
     movers, anchors, r0, sigma = constrained_bond_parameters(config, root, constrained_as)
     potential = build_potential(topology, config, root, platform=platform, quiet=quiet)

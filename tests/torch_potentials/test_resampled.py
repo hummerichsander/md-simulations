@@ -114,8 +114,8 @@ class TestBuild:
         from test_engines import _ALA3_PDB
 
         from md_simulations.torch_potentials import (
-            build_potential_from_file,
-            build_resampled_bond_potential_from_file,
+            build_potential,
+            build_resampled_bond_potential,
         )
 
         (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
@@ -134,10 +134,10 @@ class TestBuild:
             # the engine adds the hydrogens, so the system's own topology and positions are used.
             built = build_engine(config, tmp_path, logging.getLogger("test")).build_system()
             top = md.Topology.from_openmm(built.topology)
-            pot = build_resampled_bond_potential_from_file(top, path, data_root=tmp_path)
+            pot = build_resampled_bond_potential(top, path, data_root=tmp_path)
         except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
             pytest.skip(f"amber14 force field unavailable: {exc}")
-        flexible = build_potential_from_file(top, path, data_root=tmp_path)
+        flexible = build_potential(top, path, data_root=tmp_path)
 
         x = torch.tensor(np.array(built.positions.value_in_unit(nanometer)))[None]
         axis = x[:, pot.movers] - x[:, pot.anchors]

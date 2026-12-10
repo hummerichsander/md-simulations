@@ -351,10 +351,10 @@ simulation, from inside ML code, without respecifying the system.
 import mdtraj as md
 import torch
 
-from md_simulations.torch_potentials import build_potential_from_file
+from md_simulations.torch_potentials import build_potential
 
 traj = md.load("data/pdbs/1UAO-cleaned.pdb")
-pot = build_potential_from_file(traj.topology, "cln-awsem-330K.yaml", data_root="data")
+pot = build_potential(traj.topology, "cln-awsem-330K.yaml", data_root="data")
 
 x = torch.tensor(traj.xyz[0], requires_grad=True)   # (N, 3) nm, or (F, N, 3)
 energy = pot(x)                                     # kJ/mol, or (F,)
@@ -374,11 +374,11 @@ subset of OpenMM force groups. That is only a filter, though: `forcefield.create
 leaves every force in group 0, so on an AMBER system `groups={0}` returns the total.
 
 To see one energy term at a time, use `build_potential_terms` /
-`build_potential_terms_from_file`. They return `{force name: Potential}` and give each force
+`build_potential_terms`. They return `{force name: Potential}` and give each force
 its own group before the `Context` is built, so the parts sum to `build_potential`'s total:
 
 ```python
-terms = build_potential_terms_from_file(top, "trpcage-amber14-implicit-300K.yaml")
+terms = build_potential_terms(top, "trpcage-amber14-implicit-300K.yaml")
 {name: pot(x).item() for name, pot in terms.items()}
 # {'HarmonicBondForce': 407.0, 'NonbondedForce': -1164.0, 'CustomGBForce': -2553.9, ...}
 ```
@@ -411,7 +411,7 @@ uv sync --extra cgschnet-potentials --extra cu130
 pin takes `--extra cgschnet-potentials` alone.)
 
 ```python
-pot = build_potential_from_file(
+pot = build_potential(
     cg_topology, "trpcage-cgschnet-300K.yaml", data_root="data"
 )
 with torch.no_grad():

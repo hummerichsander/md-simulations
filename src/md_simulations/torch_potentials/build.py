@@ -115,7 +115,7 @@ def _build_openmm_system(
 
 
 def build_calculator(
-    config: SimulationConfig,
+    config: SimulationConfig | str | Path,
     data_root: str | Path | None = None,
     *,
     platform: str | None = None,
@@ -124,7 +124,7 @@ def build_calculator(
 ) -> Calculator:
     """Build an ASE calculator from a simulation config.
 
-    :param config: A validated engine-specific config model.
+    :param config: A validated engine-specific config model, or the path of its YAML file.
     :param data_root: Data root for resolving inputs; falls back to the usual
         ``MD_DATA_ROOT`` env var / ``config.data_root`` precedence when ``None``.
     :param platform: Optional OpenMM platform name (e.g. ``"CUDA"``, ``"CPU"``).
@@ -135,13 +135,14 @@ def build_calculator(
         Defaults to ``True``; pass ``False`` to let it through.
     :return: A ready ASE ``Calculator`` evaluating this system's energy/forces.
     :raises NotImplementedError: If the config's engine has no calculator bridge."""
+    config = load_config(config) if isinstance(config, (str, Path)) else config
     if config.engine == "cgschnet":
         # Checked before build_engine: there is no ASE calculator to build, and
         # CGSchNetEngine would only be constructed to be thrown away.
         raise NotImplementedError(
             "cgschnet has no ASE calculator: its mlcg model is neither TorchScriptable "
             "nor an ASE backend. It is natively differentiable instead, so use "
-            "build_potential()/build_potential_from_file() to get a CGSchNetPotential."
+            "build_potential() to get a CGSchNetPotential."
         )
 
     built = _build_openmm_system(config, data_root, quiet)
@@ -160,32 +161,9 @@ def build_calculator(
     )
 
 
-def build_calculator_from_file(
-    path: str | Path,
-    data_root: str | Path | None = None,
-    *,
-    platform: str | None = None,
-    groups: int | set[int] = -1,
-    quiet: bool = True,
-) -> Calculator:
-    """Load a YAML config and build its ASE calculator.
-
-    Mirrors the ``md-sim run <config>`` ergonomics for the calculator path.
-
-    :param path: Path to the YAML config file.
-    :param data_root: See :func:`build_calculator`.
-    :param platform: See :func:`build_calculator`.
-    :param groups: See :func:`build_calculator`.
-    :param quiet: See :func:`build_calculator`.
-    :return: A ready ASE ``Calculator``."""
-    return build_calculator(
-        load_config(path), data_root, platform=platform, groups=groups, quiet=quiet
-    )
-
-
 def build_potential(
     topology: mdtraj.Topology,  # noqa: F821
-    config: SimulationConfig,
+    config: SimulationConfig | str | Path,
     data_root: str | Path | None = None,
     *,
     platform: str | None = None,
@@ -202,7 +180,7 @@ def build_potential(
     batched over frames and twice differentiable.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param config: A validated engine-specific config model.
+    :param config: A validated engine-specific config model, or the path of its YAML file.
     :param data_root: See :func:`build_calculator`.
     :param platform: See :func:`build_calculator`; for cgschnet, a torch device name.
     :param groups: See :func:`build_calculator`; cgschnet has no force groups, so
@@ -210,6 +188,7 @@ def build_potential(
     :param quiet: See :func:`build_calculator`.
     :return: A :class:`PotentialLike` bound to ``topology`` and this config's engine.
     :raises NotImplementedError: If the config's engine has no potential bridge."""
+    config = load_config(config) if isinstance(config, (str, Path)) else config
     if config.engine == "cgschnet":
         return _build_cgschnet_potential(topology, config, data_root, platform, groups, quiet)
 
@@ -278,7 +257,7 @@ def _build_cgschnet_potential(
 
 def build_potential_terms(
     topology: mdtraj.Topology,  # noqa: F821
-    config: SimulationConfig,
+    config: SimulationConfig | str | Path,
     data_root: str | Path | None = None,
     *,
     platform: str | None = None,
@@ -300,7 +279,7 @@ def build_potential_terms(
     as a constant zero, and the terms sum to ``build_potential``'s total.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param config: A validated engine-specific config model.
+    :param config: A validated engine-specific config model, or the path of its YAML file.
     :param data_root: See :func:`build_calculator`.
     :param platform: See :func:`build_calculator`.
     :param quiet: See :func:`build_calculator`.
@@ -308,6 +287,7 @@ def build_potential_terms(
         system. Repeated force classes are suffixed ``#2``, ``#3``, ...
     :raises NotImplementedError: If the config's engine has no calculator bridge.
     :raises ValueError: If the system has more than 32 forces, OpenMM's group limit."""
+    config = load_config(config) if isinstance(config, (str, Path)) else config
     try:
         from md_simulations.torch_potentials.calculators.openmm import OpenMMCalculator
         from md_simulations.torch_potentials.potential import Potential
@@ -345,56 +325,3 @@ def build_potential_terms(
     ]
 
     return {name: Potential(topology, calc) for name, calc in zip(names, calculators)}
-
-
-def build_potential_terms_from_file(
-    topology: mdtraj.Topology,  # noqa: F821
-    path: str | Path,
-    data_root: str | Path | None = None,
-    *,
-    platform: str | None = None,
-    quiet: bool = True,
-) -> dict[str, Potential]:
-    """Load a YAML config and build one potential per OpenMM force.
-
-    :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param path: Path to the YAML config file.
-    :param data_root: See :func:`build_calculator`.
-    :param platform: See :func:`build_calculator`.
-    :param quiet: See :func:`build_calculator`.
-    :return: See :func:`build_potential_terms`."""
-    return build_potential_terms(
-        topology,
-        load_config(path),
-        data_root,
-        platform=platform,
-        quiet=quiet,
-    )
-
-
-def build_potential_from_file(
-    topology: mdtraj.Topology,  # noqa: F821
-    path: str | Path,
-    data_root: str | Path | None = None,
-    *,
-    platform: str | None = None,
-    groups: int | set[int] = -1,
-    quiet: bool = True,
-) -> PotentialLike:
-    """Load a YAML config and build its torch-differentiable potential.
-
-    :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param path: Path to the YAML config file.
-    :param data_root: See :func:`build_calculator`.
-    :param platform: See :func:`build_calculator`.
-    :param groups: See :func:`build_calculator`.
-    :param quiet: See :func:`build_calculator`.
-    :return: A :class:`PotentialLike` bound to ``topology`` and this config's engine."""
-    return build_potential(
-        topology,
-        load_config(path),
-        data_root,
-        platform=platform,
-        groups=groups,
-        quiet=quiet,
-    )

@@ -15,6 +15,7 @@ import openmm.unit as unit
 import pytest
 from openmm import Vec3
 
+from md_simulations import engines
 from md_simulations.config.base import AmberConfig, GromacsNativeConfig
 from md_simulations.engines.base import BuiltSystem, Engine, OpenMMEngine
 from md_simulations.torch_potentials import build
@@ -70,7 +71,7 @@ def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger),
     )
@@ -95,6 +96,29 @@ def test_build_calculator_openmm(monkeypatch, tmp_path: Path) -> None:
     np.testing.assert_allclose(-x.grad.numpy(), f_ref, atol=1e-4)
 
 
+def test_build_calculator_accepts_str_and_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
+    """``build_calculator`` loads a config given as ``str`` or ``Path``, as it takes an object.
+
+    :param monkeypatch: Pytest monkeypatch fixture.
+    :param tmp_path: Pytest temporary directory (used as the data root).
+    :param write_yaml: Fixture writing a config dict to a YAML file."""
+    seen = []
+
+    def stub(config, data_root, logger):
+        seen.append(config)
+        return _StubOpenMMEngine(config, data_root, logger)
+
+    monkeypatch.setattr(engines, "build_engine", stub)
+    path = write_yaml(
+        {"engine": "amber", "system": "t", "output_subdir": "t", "input_pdb": "a.pdb"}
+    )
+
+    build.build_calculator(path, data_root=tmp_path)
+    build.build_calculator(str(path), data_root=tmp_path)
+
+    assert all(isinstance(config, AmberConfig) for config in seen) and len(seen) == 2
+
+
 def test_build_calculator_unsupported_engine(monkeypatch, tmp_path: Path) -> None:
     """A non-OpenMM engine raises a clear ``NotImplementedError``.
 
@@ -102,7 +126,7 @@ def test_build_calculator_unsupported_engine(monkeypatch, tmp_path: Path) -> Non
     :param tmp_path: Pytest temporary directory (used as the data root).
     :return: None."""
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubEngine(config, data_root, logger),
     )
@@ -125,7 +149,7 @@ def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path)
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger),
     )
@@ -147,8 +171,8 @@ def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path)
     assert x.grad is not None
 
 
-def test_build_potential_from_file(monkeypatch, tmp_path: Path, write_yaml) -> None:
-    """``build_potential_from_file`` loads the YAML and binds the topology.
+def test_build_potential_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
+    """``build_potential`` given a path loads the YAML and binds the topology.
 
     :param monkeypatch: Pytest monkeypatch fixture.
     :param tmp_path: Pytest temporary directory (used as the data root).
@@ -159,7 +183,7 @@ def test_build_potential_from_file(monkeypatch, tmp_path: Path, write_yaml) -> N
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubOpenMMEngine(config, data_root, logger),
     )
@@ -175,7 +199,7 @@ def test_build_potential_from_file(monkeypatch, tmp_path: Path, write_yaml) -> N
     topology, _ = _diatomic_system()
     top = md.Topology.from_openmm(topology)
 
-    pot = build.build_potential_from_file(top, path, data_root=tmp_path)
+    pot = build.build_potential(top, path, data_root=tmp_path)
     assert isinstance(pot, Potential)
     assert pot.n_atoms == top.n_atoms
 
@@ -232,7 +256,7 @@ def test_build_potential_terms_sum_to_the_total(monkeypatch, tmp_path: Path) -> 
     import torch
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger),
     )
@@ -269,7 +293,7 @@ def test_build_potential_terms_are_not_stale_between_calls(monkeypatch, tmp_path
     import torch
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger),
     )
@@ -287,8 +311,8 @@ def test_build_potential_terms_are_not_stale_between_calls(monkeypatch, tmp_path
     assert first == second
 
 
-def test_build_potential_terms_from_file(monkeypatch, tmp_path: Path, write_yaml) -> None:
-    """``build_potential_terms_from_file`` loads the YAML and binds the topology.
+def test_build_potential_terms_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
+    """``build_potential_terms`` given a path loads the YAML and binds the topology.
 
     :param monkeypatch: Pytest monkeypatch fixture.
     :param tmp_path: Pytest temporary directory (used as the data root).
@@ -299,7 +323,7 @@ def test_build_potential_terms_from_file(monkeypatch, tmp_path: Path, write_yaml
     from md_simulations.torch_potentials import Potential
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubTwoForceEngine(config, data_root, logger),
     )
@@ -310,7 +334,7 @@ def test_build_potential_terms_from_file(monkeypatch, tmp_path: Path, write_yaml
     topology, _ = _two_force_system()
     top = md.Topology.from_openmm(topology)
 
-    terms = build.build_potential_terms_from_file(top, path, data_root=tmp_path)
+    terms = build.build_potential_terms(top, path, data_root=tmp_path)
     assert len(terms) == 3
     assert all(isinstance(pot, Potential) for pot in terms.values())
     assert all(pot.n_atoms == top.n_atoms for pot in terms.values())
@@ -325,7 +349,7 @@ def test_build_potential_terms_unsupported_engine(monkeypatch, tmp_path: Path) -
     import mdtraj as md
 
     monkeypatch.setattr(
-        build,
+        engines,
         "build_engine",
         lambda config, data_root, logger: _StubEngine(config, data_root, logger),
     )

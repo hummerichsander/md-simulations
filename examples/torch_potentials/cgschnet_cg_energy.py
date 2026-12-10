@@ -1,7 +1,7 @@
 """Score coarse-grained configurations with the CGSchNet/mlcg potential.
 
 The counterpart to ``openmm_all_atom.py`` for the native-torch route: cgschnet has no
-ASE calculator, so ``build_potential_from_file`` returns a
+ASE calculator, so ``build_potential`` returns a
 :class:`~md_simulations.torch_potentials.cgschnet.CGSchNetPotential` directly. The
 frontend is unchanged -- positions in nm, energies in kJ/mol, forces from
 ``backward()`` -- which is the point of the shared ``PotentialLike`` contract.
@@ -18,7 +18,7 @@ from pathlib import Path
 import mdtraj as md
 import torch
 
-from md_simulations.torch_potentials import build_potential_from_file
+from md_simulations.torch_potentials import build_potential
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = REPO / "configs" / "trpcage-cgschnet-300K.yaml"
@@ -34,7 +34,7 @@ def main() -> None:
     # it is the model's own PDB, so no reordering is needed; a projected topology with a
     # different within-residue order works too -- the potential derives the permutation.
     topology = md.load_topology(str(BEAD_PDB))
-    pot = build_potential_from_file(topology, CONFIG, data_root=DATA_ROOT)
+    pot = build_potential(topology, CONFIG, data_root=DATA_ROOT)
     print(f"{pot.n_atoms} beads, {len(pot.terms)} energy terms, permutation={pot.permutation}")
 
     # A batch of frames: jitter the reference structure so the frames differ.

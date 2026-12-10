@@ -18,7 +18,7 @@ pytest.importorskip("mlcg", reason="requires the 'cgschnet-potentials' extra")
 
 import mdtraj as md  # noqa: E402
 
-from md_simulations.torch_potentials import build_potential_from_file  # noqa: E402
+from md_simulations.torch_potentials import build_potential  # noqa: E402
 from md_simulations.torch_potentials.bridge import KCALMOL_TO_KJMOL, NM_TO_ANG  # noqa: E402
 from md_simulations.torch_potentials.cgschnet import bead_permutation  # noqa: E402
 
@@ -97,7 +97,7 @@ def model_potential(data_root: Path):
     :return: A ``CGSchNetPotential``."""
     _require_data(data_root)
     topology = md.load_topology(str(BEAD_PDB))
-    return build_potential_from_file(topology, CONFIG, data_root=data_root)
+    return build_potential(topology, CONFIG, data_root=data_root)
 
 
 @pytest.fixture(scope="module")
@@ -112,7 +112,7 @@ def float64_potential(data_root: Path):
     :return: A ``CGSchNetPotential`` in double precision."""
     _require_data(data_root)
     topology = md.load_topology(str(BEAD_PDB))
-    return build_potential_from_file(topology, CONFIG, data_root=data_root).to(dtype=torch.float64)
+    return build_potential(topology, CONFIG, data_root=data_root).to(dtype=torch.float64)
 
 
 @pytest.fixture(scope="module")
@@ -125,7 +125,7 @@ def projected_potential(data_root: Path):
     topology = _reorder_within_residues(
         md.load_topology(str(BEAD_PDB)), ("N", "CA", "C", "O", "CB")
     )
-    return build_potential_from_file(topology, CONFIG, data_root=data_root)
+    return build_potential(topology, CONFIG, data_root=data_root)
 
 
 def test_energies_match_mlcg(model_potential, reference: dict) -> None:

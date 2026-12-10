@@ -21,7 +21,7 @@ import mdtraj as md  # noqa: E402
 from torch_geometric.data.collate import collate  # noqa: E402
 
 from md_simulations.prep.cgschnet_embeddings import extract_atom_types  # noqa: E402
-from md_simulations.torch_potentials import build_potential_from_file  # noqa: E402
+from md_simulations.torch_potentials import build_potential  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 CONFIG = FIXTURES / "trpcage-cgschnet.yaml"
@@ -40,7 +40,7 @@ def potential(data_root: Path):
     for path in (CONFIG, data_root / CONFIGURATIONS_SUBDIR, BEAD_PDB):
         if not path.exists():
             pytest.skip(f"{path} not present (the data root is not part of the repo)")
-    return build_potential_from_file(md.load_topology(str(BEAD_PDB)), CONFIG, data_root=data_root)
+    return build_potential(md.load_topology(str(BEAD_PDB)), CONFIG, data_root=data_root)
 
 
 def test_hand_built_batch_matches_torch_geometric_collate(potential) -> None:

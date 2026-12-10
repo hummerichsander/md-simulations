@@ -6,18 +6,15 @@ Needs the ``torch-potentials`` extra (``cgschnet-potentials`` for CGSchNet, Pyth
 from md_simulations.torch_potentials.batch import batched_potential_energy
 from md_simulations.torch_potentials.build import (
     build_calculator,
-    build_calculator_from_file,
     build_potential,
-    build_potential_from_file,
     build_potential_terms,
-    build_potential_terms_from_file,
 )
 from md_simulations.torch_potentials.cgschnet import CGSchNetPotential
 from md_simulations.torch_potentials.potential import Potential
 from md_simulations.torch_potentials.protocol import PotentialLike
 from md_simulations.torch_potentials.resampled import (
     ResampledBondPotential,
-    build_resampled_bond_potential_from_file,
+    build_resampled_bond_potential,
 )
 
 __all__ = [
@@ -27,10 +24,7 @@ __all__ = [
     "ResampledBondPotential",
     "batched_potential_energy",
     "build_calculator",
-    "build_calculator_from_file",
     "build_potential",
-    "build_potential_from_file",
     "build_potential_terms",
-    "build_potential_terms_from_file",
-    "build_resampled_bond_potential_from_file",
+    "build_resampled_bond_potential",
 ]
