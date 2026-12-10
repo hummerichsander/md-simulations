@@ -103,6 +103,20 @@ class FrozenAtomsConfig(BaseModel):
         return self
 
 
+def fmt_nm(value: float | None) -> str | None:
+    """Format an optional length in nanometres for a run summary."""
+    return None if value is None else f"{value} nm"
+
+
+def fmt_time(ns: float) -> str:
+    """Format a duration given in nanoseconds for a run summary (ps, ns, or ns and µs)."""
+    if ns >= 1000:
+        return f"{ns:.4g} ns ({ns / 1000:.4g} µs)"
+    if ns >= 1:
+        return f"{ns:.4g} ns"
+    return f"{ns * 1000:.4g} ps"
+
+
 class _Common(BaseModel):
     """Fields shared by every engine configuration.
 
@@ -191,6 +205,39 @@ class _Common(BaseModel):
         :return: Resolved output directory path."""
         return self.resolve(data_root, self.output_subdir)
 
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Return the rows of the run summary that this config declares, by section.
+
+        Rows with a ``None`` value are dropped when rendered. The ``System`` and ``Nonbonded``
+        sections are empty here and filled by the engine configs; facts read back from the built
+        system are added by :func:`md_simulations.core.summary.write_simulation_summary`."""
+        integrator = "LangevinMiddle" if self.integrator == "langevin_middle" else "Langevin"
+        total_ns = self.num_steps * self.timestep / 1000.0
+        frames = self.num_steps // self.output_freq if self.output_freq else 0
+        frame_ps = self.output_freq * self.timestep
+        outputs = ["trajectory.dcd", "energies.csv"]
+        if self.write_forces:
+            outputs.append("forces.npy")
+        outputs += ["initial_structure.pdb", "final_structure.pdb"]
+        return {
+            "Provenance": [("Engine", self.engine), ("System", self.system)],  # type: ignore[attr-defined]
+            "System": [],
+            "Ensemble & integrator": [
+                ("Integrator", f"{integrator} (Langevin thermostat)"),
+                ("Temperature", f"{self.temperature} K"),
+                ("Friction", f"{self.friction} ps^-1"),
+                ("Timestep", f"{self.timestep * 1000:.4g} fs"),
+            ],
+            "Nonbonded": [],
+            "Production": [
+                ("Steps", f"{self.num_steps:,}"),
+                ("Simulated time", fmt_time(total_ns)),
+                ("Output interval", f"{self.output_freq:,} steps ({frame_ps:.4g} ps)"),
+                ("Trajectory frames", f"{frames:,}"),
+                ("Outputs", ", ".join(outputs)),
+            ],
+        }
+
 
 class AmberConfig(_Common):
     """All-atom AMBER simulation, explicit solvent (PME) or implicit GB."""
@@ -213,6 +260,20 @@ class AmberConfig(_Common):
     # target has no opinion about. An unconstrained system needs a ~0.5 fs timestep to integrate.
     constraints: Literal["hbonds", "allbonds", "none"] = "hbonds"
 
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Add the input, force field and solvent rows; implicit solvent drops water and padding."""
+        sections = super().summary_sections()
+        explicit = not self.implicit_solvent
+        sections["System"] = [
+            ("Input", self.input_pdb),
+            ("Force field", ", ".join(self.forcefield) or None),
+            ("Water model", self.water_model if explicit else None),
+            ("Solvent padding", fmt_nm(self.padding) if explicit else None),
+            ("Implicit solvent", None if explicit else "yes (GB)"),
+            ("Salt concentration", f"{self.salt_conc} mol/L" if self.salt_conc else None),
+        ]
+        return sections
+
 
 class PureLiquidConfig(_Common):
     """NPT simulation of a pre-built, fully periodic box (no solvation)."""
@@ -221,6 +282,15 @@ class PureLiquidConfig(_Common):
     input_pdb: str
     forcefield: list[str] = Field(default_factory=lambda: ["charmm36.xml", "charmm36/water.xml"])
     pressure: float = 1.0
+
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Add the input and force field rows."""
+        sections = super().summary_sections()
+        sections["System"] = [
+            ("Input", self.input_pdb),
+            ("Force field", ", ".join(self.forcefield) or None),
+        ]
+        return sections
 
 
 class MartiniConfig(_Common):
@@ -234,6 +304,12 @@ class MartiniConfig(_Common):
     pressure: float | None = None
     timestep: float = 0.020
     friction: float = 1.0
+
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Add the coordinate and topology rows."""
+        sections = super().summary_sections()
+        sections["System"] = [("Input", self.input_gro), ("Topology", self.top)]
+        return sections
 
 
 class GromacsInputConfig(_Common):
@@ -251,6 +327,13 @@ class GromacsInputConfig(_Common):
     initialize_velocities: bool = False
     temperature: float = 298.15
     integrator: Literal["langevin", "langevin_middle"] = "langevin_middle"
+
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Add the coordinate and topology rows and the switch distance."""
+        sections = super().summary_sections()
+        sections["System"] = [("Input", self.input_gro), ("Topology", self.input_top)]
+        sections["Nonbonded"] = [("Switch distance", fmt_nm(self.switch_distance))]
+        return sections
 
 
 class AwsemConfig(_Common):
@@ -284,6 +367,12 @@ class AwsemConfig(_Common):
     am_min_seq_sep: int = 2
     am_max_seq_sep: int = 9
     am_well_width: float = 0.1
+
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Add the input row."""
+        sections = super().summary_sections()
+        sections["System"] = [("Input", self.input_pdb)]
+        return sections
 
 
 class CGSchNetConfig(_Common):
@@ -323,6 +412,12 @@ class CGSchNetConfig(_Common):
 
     # NN potentials are started from a valid CG frame and run directly.
     minimize_energy: bool = False
+
+    def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
+        """Add the input row."""
+        sections = super().summary_sections()
+        sections["System"] = [("Input", self.input_pdb)]
+        return sections
 
 
 class GromacsNativeConfig(_Common):

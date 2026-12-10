@@ -461,7 +461,7 @@ docstrings whose every `:param` line reads "See :func:`build_calculator`".
 
 ## C. Typing
 
-### C4. Type the summary against the config models (sonnet + review) — code
+### C4. Type the summary against the config models (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/config/base.py` (a `summary_sections` method on `_Common` and an
   override per engine config: `AmberConfig` 180–205, `PureLiquidConfig` 208–214, `MartiniConfig`

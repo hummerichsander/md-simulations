@@ -6,6 +6,7 @@ import openmm
 import openmm.app as app
 import openmm.unit as unit
 
+from md_simulations.config.base import SimulationConfig, fmt_nm, fmt_time
 from md_simulations.core.tracking import degrees_of_freedom
 
 SUMMARY_FILENAME = "simulation_summary.txt"
@@ -18,18 +19,6 @@ _NONBONDED_METHODS = {
     4: "PME",
     5: "LJPME",
 }
-
-
-def _fmt_time(ns: float) -> str:
-    """Format a duration given in nanoseconds for a methods section.
-
-    :param ns: Duration in nanoseconds.
-    :return: Human-readable string (ps / ns / ns + µs)."""
-    if ns >= 1000:
-        return f"{ns:.4g} ns ({ns / 1000:.4g} µs)"
-    if ns >= 1:
-        return f"{ns:.4g} ns"
-    return f"{ns * 1000:.4g} ps"
 
 
 def _render(title: str, sections: dict[str, list[tuple[str, str]]]) -> str:
@@ -91,7 +80,7 @@ def _inspect_system(simulation: app.Simulation) -> dict:
         info["ensemble"] = "NPT"
         try:
             info["pressure_bar"] = barostat.getDefaultPressure().value_in_unit(unit.bar)
-        except Exception:
+        except openmm.OpenMMException:  # a barostat the Context cannot report; the row says "?"
             pass
     else:
         info["ensemble"] = "NVT"
@@ -100,7 +89,7 @@ def _inspect_system(simulation: app.Simulation) -> dict:
         info["nonbonded_method"] = _NONBONDED_METHODS.get(nonbonded.getNonbondedMethod())
         try:
             info["cutoff_nm"] = nonbonded.getCutoffDistance().value_in_unit(unit.nanometer)
-        except Exception:
+        except openmm.OpenMMException:  # no cutoff set for this method; the row is omitted
             pass
 
     try:
@@ -108,7 +97,7 @@ def _inspect_system(simulation: app.Simulation) -> dict:
             box = simulation.context.getState().getPeriodicBoxVectors(asNumpy=True)
             box = box.value_in_unit(unit.nanometer)
             info["box_nm"] = (box[0][0], box[1][1], box[2][2])
-    except Exception:
+    except openmm.OpenMMException:  # the Context cannot report a box; the row is omitted
         pass
 
     return info
@@ -116,10 +105,10 @@ def _inspect_system(simulation: app.Simulation) -> dict:
 
 def write_simulation_summary(
     output_dir: Path,
-    config,
+    config: SimulationConfig,
     simulation: app.Simulation,
     logger: logging.Logger | None = None,
-    extra_sections: dict[str, list[tuple[str, str]]] | None = None,
+    extra_sections: dict[str, list[tuple[str, str | None]]] | None = None,
 ) -> Path:
     """Write a concise, publication-oriented parameter summary for an OpenMM run.
 
@@ -135,36 +124,20 @@ def write_simulation_summary(
     :return: Path to the written summary file."""
     _log = logger or logging.getLogger(__name__)
     info = _inspect_system(simulation)
-
-    total_ns = config.num_steps * config.timestep / 1000.0
-    frames = config.num_steps // config.output_freq if config.output_freq else 0
-    frame_ps = config.output_freq * config.timestep
+    declared = config.summary_sections()
 
     box = info.get("box_nm")
     box_str = f"{box[0]:.3g} x {box[1]:.3g} x {box[2]:.3g} nm" if box else None
-
     ensemble = info.get("ensemble", "NVT")
-    integrator = "LangevinMiddle" if config.integrator == "langevin_middle" else "Langevin"
-    implicit = getattr(config, "implicit_solvent", False)
 
-    sections: dict[str, list[tuple[str, str]]] = {
+    sections: dict[str, list[tuple[str, str | None]]] = {
         "Provenance": [
             ("Generated", _now()),
             ("Software", f"OpenMM {openmm.version.version}"),
-            ("Engine", config.engine),
-            ("System", config.system),
+            *declared["Provenance"],
         ],
         "System": [
-            ("Input", getattr(config, "input_pdb", None) or getattr(config, "input_gro", None)),
-            ("Topology", getattr(config, "top", None) or getattr(config, "input_top", None)),
-            ("Force field", ", ".join(getattr(config, "forcefield", []) or []) or None),
-            ("Water model", None if implicit else getattr(config, "water_model", None)),
-            ("Solvent padding", None if implicit else _nm(getattr(config, "padding", None))),
-            ("Implicit solvent", "yes (GB)" if implicit else None),
-            (
-                "Salt concentration",
-                f"{config.salt_conc} mol/L" if getattr(config, "salt_conc", 0.0) else None,
-            ),
+            *declared["System"],
             ("Particles", f"{info['n_particles']:,}"),
             (
                 "Frozen particles",
@@ -179,47 +152,18 @@ def write_simulation_summary(
         ],
         "Ensemble & integrator": [
             ("Ensemble", ensemble),
-            ("Integrator", f"{integrator} (Langevin thermostat)"),
-            ("Temperature", f"{config.temperature} K"),
-            ("Friction", f"{config.friction} ps^-1"),
-            ("Timestep", f"{config.timestep * 1000:.4g} fs"),
+            *declared["Ensemble & integrator"],
             (
                 "Barostat",
-                f"Monte Carlo, {info.get('pressure_bar', getattr(config, 'pressure', '?'))} bar"
-                if ensemble == "NPT"
-                else None,
+                f"Monte Carlo, {info.get('pressure_bar', '?')} bar" if ensemble == "NPT" else None,
             ),
         ],
         "Nonbonded": [
             ("Method", info.get("nonbonded_method")),
-            ("Cutoff", _nm(info.get("cutoff_nm"))),
-            (
-                "Switch distance",
-                _nm(getattr(config, "switch_distance", None))
-                if config.engine == "gromacs_input"
-                else None,
-            ),
+            ("Cutoff", fmt_nm(info.get("cutoff_nm"))),
+            *declared["Nonbonded"],
         ],
-        "Production": [
-            ("Steps", f"{config.num_steps:,}"),
-            ("Simulated time", _fmt_time(total_ns)),
-            ("Output interval", f"{config.output_freq:,} steps ({frame_ps:.4g} ps)"),
-            ("Trajectory frames", f"{frames:,}"),
-            (
-                "Outputs",
-                ", ".join(
-                    name
-                    for name in (
-                        "trajectory.dcd",
-                        "energies.csv",
-                        "forces.npy" if getattr(config, "write_forces", True) else None,
-                        "initial_structure.pdb",
-                        "final_structure.pdb",
-                    )
-                    if name
-                ),
-            ),
-        ],
+        "Production": declared["Production"],
     }
 
     sections |= extra_sections or {}
@@ -228,14 +172,6 @@ def write_simulation_summary(
     path.write_text(_render(f"{config.system} ({config.engine})", sections), encoding="utf-8")
     _log.info(f"Wrote simulation summary → {path}")
     return path
-
-
-def _nm(value: float | None) -> str | None:
-    """Format an optional length in nanometres.
-
-    :param value: Length in nm, or None.
-    :return: Formatted string, or None."""
-    return None if value is None else f"{value} nm"
 
 
 def write_gromacs_native_summary(
@@ -303,7 +239,7 @@ def write_gromacs_native_summary(
         ],
         "Production": [
             ("Steps", f"{int(nsteps):,}" if nsteps and nsteps.isdigit() else nsteps),
-            ("Simulated time", _fmt_time(total_ns) if total_ns is not None else None),
+            ("Simulated time", fmt_time(total_ns) if total_ns is not None else None),
             ("Extra mdrun flags", " ".join(config.mdrun_extra) or None),
             ("Outputs", "md.xtc/trr, md.edr, md.log, initial_structure.pdb"),
         ],

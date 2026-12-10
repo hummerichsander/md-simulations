@@ -6,7 +6,7 @@ from conftest import SAMPLE_CONFIGS
 from pydantic import ValidationError
 
 from md_simulations.config import load_config, resolve_data_root
-from md_simulations.config.base import AmberConfig
+from md_simulations.config.base import AmberConfig, GromacsInputConfig
 from md_simulations.workspace import Workspace
 
 
@@ -132,3 +132,38 @@ def test_fixture_config_loads() -> None:
     assert config.n_replicas == 10
     pdb = (FIXTURES / "2JOF_5B-CG.pdb").read_text().splitlines()
     assert sum(line.startswith(("ATOM", "HETATM")) for line in pdb) == 97
+
+
+_SECTIONS = ["Provenance", "System", "Ensemble & integrator", "Nonbonded", "Production"]
+
+
+@pytest.mark.parametrize("engine", sorted(SAMPLE_CONFIGS))
+def test_summary_sections_cover_every_engine(engine: str, write_yaml, sample_configs) -> None:
+    """Every config class names the same sections and never emits an empty-string value.
+
+    A row that does not apply is ``None`` (``_render`` drops it), never ``""``."""
+    config = load_config(write_yaml(sample_configs[engine]))
+    sections = config.summary_sections()
+    assert list(sections) == _SECTIONS
+    assert ("Engine", engine) in sections["Provenance"]
+    assert all(value != "" for rows in sections.values() for _, value in rows)
+
+
+def test_summary_sections_name_each_engines_own_fields() -> None:
+    """Engine-specific rows come from the config that owns the field."""
+
+    def rows(config, section: str) -> dict:
+        return dict(config.summary_sections()[section])
+
+    amber = AmberConfig(system="t", output_subdir="t/run", input_pdb="a.pdb", salt_conc=0.15)
+    assert rows(amber, "System")["Water model"] == "tip3p"
+    assert rows(amber, "System")["Salt concentration"] == "0.15 mol/L"
+    implicit = amber.model_copy(update={"implicit_solvent": True})
+    system = rows(implicit, "System")
+    assert system["Water model"] is None and system["Solvent padding"] is None
+    assert system["Implicit solvent"] == "yes (GB)"
+    gromacs = GromacsInputConfig(
+        system="t", output_subdir="t/run", input_gro="a.gro", input_top="a.top"
+    )
+    assert rows(gromacs, "Nonbonded") == {"Switch distance": "0.9 nm"}
+    assert rows(amber, "Nonbonded") == {}
