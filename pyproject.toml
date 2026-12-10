@@ -100,12 +100,12 @@ prep = ["mdtraj>=1.10.3", "networkx>=3.0"]
 # md_simulations.torch_potentials). Deliberately no openmm and no beamtime: ase
 # supplies the engine-agnostic calculator contract and torch the autograd bridge, and
 # mdtraj reads trajectories for CGSchNetPotential and ResampledBondPotential. A
-# consumer calling build_potential_from_file on an OpenMM config takes
+# consumer calling build_potential on an OpenMM config takes
 # `openmm-potentials` instead. `torch` is deliberately not pinned to an index (see
 # [tool.uv.sources]), so it resolves from PyPI unless the top-level project says
 # otherwise -- e.g. by taking the `cu130` extra, or via UV_TORCH_BACKEND.
 torch-potentials = ["torch>=2.0", "ase>=3.22", "mdtraj>=1.10.3"]
-# What a consumer needs to call `build_potential_from_file` on an AMBER/AWSEM config:
+# What a consumer needs to call `build_potential` on an AMBER/AWSEM config:
 # the torch wrapper plus the MD stack that builds the OpenMM system (OpenMMCalculator).
 # A CGSchNet consumer takes `cgschnet-potentials` and gets no openmm at all.
 openmm-potentials = [

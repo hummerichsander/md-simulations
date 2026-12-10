@@ -373,8 +373,8 @@ axis, `(F, N, 3)` in and `(F,)` out. For several *different* systems at once the
 subset of OpenMM force groups. That is only a filter, though: `forcefield.createSystem`
 leaves every force in group 0, so on an AMBER system `groups={0}` returns the total.
 
-To see one energy term at a time, use `build_potential_terms` /
-`build_potential_terms`. They return `{force name: Potential}` and give each force
+To see one energy term at a time, use `build_potential_terms`.
+It returns `{force name: Potential}` and gives each force
 its own group before the `Context` is built, so the parts sum to `build_potential`'s total:
 
 ```python
