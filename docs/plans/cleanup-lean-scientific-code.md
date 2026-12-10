@@ -926,7 +926,7 @@ snippets, a Documentation pointer, Development. 67 lines.
 5. Do not touch `cgschnet.py`, `force_mode`, the cgschnet config model or `cgschnet_priors.py`:
    those are M1, a later ticket, and Decision 7.
 
-### M1. Remove the superseded acceleration (sonnet + review) — real data, **gated**
+### M1. Remove the superseded acceleration (sonnet + review) — real data, **gated** — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/cgschnet.py` (`_patch_scatter_dim_size` 89–140,
   `_scatter_frames` 142–155, `_SCATTER_MODULES` 73–81, `_FRAME_COUNT` 85, `_SCATTER_PATCHED` 86,

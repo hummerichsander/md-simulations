@@ -10,11 +10,10 @@ ASE calculator. A thin wrapper is impossible for three reasons:
    disconnected from the caller's positions, and (c) runs ~52 backward passes for an
    energy-only call. :func:`unwrap_energy_models` strips those shells.
 2. Prior terms for residue types absent from the molecule have an empty ``index_mapping``, and
-   mlcg's priors ``scatter`` without ``dim_size``, so an empty term returns a length-0 energy
-   that collapses the running sum. :func:`prune_empty_terms` drops them (18 of 51 for
-   trp-cage); mlcg's ``specialize_priors`` is unusable because it bakes the frame count into
-   the model. :func:`_patch_scatter_dim_size` supplies the missing argument, which also removes
-   a per-term host synchronisation and makes ``force_mode="cuda-graph"`` possible.
+   mlcg's ``QuarticBonds`` still ``scatter``s without ``dim_size``, so an empty term returns a
+   length-0 energy that collapses the running sum. :func:`prune_empty_terms` drops them (18 of
+   51 for trp-cage); mlcg's ``specialize_priors`` is unusable because it bakes the frame count
+   into the model.
 3. The prior ``index_mapping`` arrays index bead *positions*, so a caller whose CG topology
    orders beads differently gets silently wrong energies. :func:`bead_permutation` derives the
    reordering and :class:`CGSchNetPotential` applies it as an autograd op.
@@ -24,9 +23,8 @@ The model is native Angstrom + kcal/mol and non-periodic, so a unit cell is reje
 
 import copy
 import logging
-from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import Tensor, nn
@@ -51,75 +49,6 @@ _BACKBONE_BEADS = ("N", "C", "O")
 _CAP_RESIDUES = ("ACE", "NME")
 
 _DTYPES: dict[str, torch.dtype] = {"float32": torch.float32, "float64": torch.float64}
-
-#: How :meth:`CGSchNetPotential.forces` is evaluated.
-ForceMode = Literal["eager", "compile", "cuda-graph"]
-
-# mlcg modules whose module-level ``scatter`` name is rebound by _patch_scatter_dim_size.
-_SCATTER_MODULES = (
-    "mlcg.nn.schnet",
-    "mlcg.nn.prior.harmonic",
-    "mlcg.nn.prior.repulsion",
-    "mlcg.nn.prior.fourier_series",
-    "mlcg.nn.prior.polynomial",
-    "mlcg.nn.prior.restricted_bending",
-)
-# Number of structures the term currently being evaluated scatters into, or None outside
-# our own forward. A single-element list rather than a global so the patched scatter can
-# read it without a `global` declaration.
-_FRAME_COUNT: list[int | None] = [None]
-_SCATTER_PATCHED = False
-
-
-def _patch_scatter_dim_size() -> None:
-    """Give mlcg's ``scatter`` calls the ``dim_size`` they omit. Idempotent.
-
-    mlcg reduces per-interaction energies with ``scatter(y, mapping_batch, dim=0, reduce="sum")``
-    and never passes ``dim_size``, so torch-geometric derives it as ``int(index.max()) + 1``: a
-    device-to-host sync on every term. That (1) makes CUDA-graph capture impossible
-    (``cudaErrorStreamCaptureUnsupported``; with ``dim_size`` the prior stack replays ~8x faster)
-    and (2) is the missing argument behind the empty-term bug (module docstring, point 2).
-
-    It only fills a ``dim_size`` left as ``None`` while :func:`_scatter_frames` has set the frame
-    count; outside our own forward the stock behaviour is untouched, which matters because the
-    patch is process-wide."""
-    global _SCATTER_PATCHED
-    if _SCATTER_PATCHED:
-        return
-
-    import importlib
-
-    import torch_geometric.utils
-
-    original = torch_geometric.utils.scatter
-
-    def scatter(src, index, dim=0, dim_size=None, reduce="sum"):
-        if dim_size is None:
-            dim_size = _FRAME_COUNT[0]
-        return original(src, index, dim=dim, dim_size=dim_size, reduce=reduce)
-
-    patched = []
-    for name in _SCATTER_MODULES:
-        try:
-            module = importlib.import_module(name)
-        except ImportError:  # an mlcg release without that prior
-            continue
-        if hasattr(module, "scatter"):
-            module.scatter = scatter
-            patched.append(name)
-    _SCATTER_PATCHED = True
-    logger.debug(f"Patched scatter(dim_size=...) into {len(patched)} mlcg modules")
-
-
-@contextmanager
-def _scatter_frames(n_frames: int):
-    """Make the patched ``scatter`` use ``n_frames`` as its ``dim_size``."""
-    previous = _FRAME_COUNT[0]
-    _FRAME_COUNT[0] = n_frames
-    try:
-        yield
-    finally:
-        _FRAME_COUNT[0] = previous
 
 
 def bead_permutation(
@@ -231,7 +160,6 @@ class CGSchNetPotential:
         dtype: torch.dtype = torch.float32,
         max_batch_frames: int = 64,
         energy_to_kjmol: float = KCALMOL_TO_KJMOL,
-        force_mode: ForceMode = "eager",
     ) -> None:
         """Bind pruned energy terms and a static system to a topology.
 
@@ -240,26 +168,9 @@ class CGSchNetPotential:
         :param permutation: Caller -> model bead order, or ``None`` for identity.
         :param max_batch_frames: Frames per mlcg forward; the frame axis is chunked.
         :param energy_to_kjmol: The model's energy unit expressed in kJ/mol.
-        :raises ValueError: On a bad ``max_batch_frames``, an unknown ``force_mode``, or
-            ``"cuda-graph"`` with the SchNet term present."""
+        :raises ValueError: On a bad ``max_batch_frames``."""
         if max_batch_frames < 1:
             raise ValueError(f"max_batch_frames must be >= 1 (got {max_batch_frames}).")
-        if force_mode not in ("eager", "compile", "cuda-graph"):
-            raise ValueError(
-                f"unknown force_mode {force_mode!r}; expected 'eager', 'compile' or 'cuda-graph'."
-            )
-        if force_mode == "cuda-graph" and _SCHNET_KEY in energy_models:
-            # Refused rather than attempted-and-caught on purpose: SchNet rebuilds its radius
-            # graph inside the forward, and mlcg's torch_neighbor_list branches on
-            # `if torch.any(pbc)` -- a Python branch on a GPU tensor -- before reaching
-            # radius_graph's data-dependent output size. Capture therefore cannot succeed, and a
-            # failed capture leaves the CUDA context in an error state that outlives this call.
-            raise ValueError(
-                "force_mode='cuda-graph' cannot be used with the SchNet term: its radius graph "
-                "is rebuilt from positions on every forward, which a CUDA graph cannot capture. "
-                "Use force_mode='compile' for the full model, or 'cuda-graph' for a priors-only "
-                "checkpoint."
-            )
 
         self._topology = topology
         self._n_atoms = topology.n_atoms
@@ -289,10 +200,6 @@ class CGSchNetPotential:
             else torch.as_tensor(self._permutation, dtype=torch.long, device=self._device)
         )
         self._batch_cache: dict[int, Any] = {}
-        self._force_mode: ForceMode = force_mode
-        self._graphs: dict[int, tuple[Tensor, Tensor, Any]] = {}
-        self._compiled_forces: Any = None
-        _patch_scatter_dim_size()
 
     @classmethod
     def from_config(
@@ -304,7 +211,6 @@ class CGSchNetPotential:
         device: str | torch.device | None = None,
         dtype: str | torch.dtype | None = None,
         max_batch_frames: int = 64,
-        force_mode: ForceMode = "eager",
     ) -> "CGSchNetPotential":
         """Build the potential from a cgschnet simulation config.
 
@@ -382,7 +288,6 @@ class CGSchNetPotential:
             dtype=dtype,
             max_batch_frames=max_batch_frames,
             energy_to_kjmol=KCALMOL_TO_KJMOL if config.model_energy_unit == "kcal/mol" else 1.0,
-            force_mode=force_mode,
         )
 
     @property
@@ -420,8 +325,6 @@ class CGSchNetPotential:
         if self._perm_index is not None:
             self._perm_index = self._perm_index.to(self._device)
         self._batch_cache.clear()  # cached batches pin the old device/dtype
-        self._graphs.clear()  # a captured graph pins the old device, dtype and buffers
-        self._compiled_forces = None
         return self
 
     def __call__(
@@ -471,110 +374,13 @@ class CGSchNetPotential:
         energy = energy.to(device=in_device, dtype=in_dtype)
         return energy.squeeze(0) if single_frame else energy
 
-    @property
-    def force_mode(self) -> ForceMode:
-        """How :meth:`forces` is evaluated."""
-        return self._force_mode
-
     def forces(self, positions: Tensor) -> Tensor:
-        """Return ``-dU/dx`` at ``positions``, by the configured ``force_mode``.
-
-        At a few beads the model is kernel-launch bound (~315 launches per call for four priors
-        on six beads), so the mode matters more than system size. RTX 4060, ala2, batch 1:
-        eager 2.75 ms priors-only / 5.40 ms full; compile 3.4 ms full (several s warmup);
-        cuda-graph 0.33 ms priors-only (8.4x), refused for the full model (see ``__init__``).
-
-        ``"compile"`` wraps the eager path in ``torch.compile(mode="reduce-overhead")``, compiles
-        once per frame count, and differs from eager by float32 rounding (~5e-3 kJ/mol/nm).
-        ``"cuda-graph"`` captures the fused forward and backward once per frame count (forces
-        bit-identical); ``max_batch_frames`` is ignored, so a batch too large for the device
-        fails here where eager would have chunked it. Both accelerated modes return a fresh,
-        **non-differentiable** copy, because each replays into buffers the next call overwrites.
+        """Return ``-dU/dx`` at ``positions`` by a plain autograd pass through :meth:`__call__`.
 
         :param positions: ``(N, 3)`` or ``(F, N, 3)`` bead positions in nanometre.
-        :return: Forces in kJ/mol/nm, shaped like ``positions``.
-        :raises RuntimeError: If a CUDA-graph capture fails despite the constructor's check."""
-        if self._force_mode == "cuda-graph":
-            return self._graphed_forces(positions)
-        if self._force_mode == "compile":
-            if self._compiled_forces is None:
-                self._compiled_forces = torch.compile(
-                    self._eager_forces, mode="reduce-overhead", dynamic=False
-                )
-            # The batch scaffold must be built *outside* the compiled region. Left to be
-            # created on the first compiled call, its tensors are allocated in inductor's CUDA
-            # graph pool, cached in _batch_cache, and then fed back as inputs to the next call
-            # -- by which time the pool has overwritten them ("accessing tensor output of
-            # CUDAGraphs that has been overwritten by a subsequent run").
-            self._warm_batch_cache(1 if positions.dim() == 2 else positions.shape[0])
-            # "reduce-overhead" runs the compiled graph through inductor's CUDA graph trees,
-            # which recycle output buffers between invocations. Without marking the step and
-            # copying out, a force tensor the caller is still holding is silently overwritten
-            # by the next call -- or, if it is read after two more calls, raises
-            # "accessing tensor output of CUDAGraphs that has been overwritten".
-            torch.compiler.cudagraph_mark_step_begin()
-            return self._compiled_forces(positions).clone()
-        return self._eager_forces(positions)
-
-    def _warm_batch_cache(self, n_frames: int) -> None:
-        """Build the static batch scaffolds this frame count will chunk into."""
-        for start in range(0, n_frames, self._max_batch_frames):
-            self._static_batch(min(self._max_batch_frames, n_frames - start))
-
-    def _eager_forces(self, positions: Tensor) -> Tensor:
-        """Forces by a plain autograd pass through :meth:`__call__`."""
+        :return: Forces in kJ/mol/nm, shaped like ``positions``."""
         positions = positions.detach().requires_grad_(True)
         return -torch.autograd.grad(self(positions).sum(), positions)[0]
-
-    def _graphed_forces(self, positions: Tensor) -> Tensor:
-        """Forces by replaying a captured CUDA graph, capturing on first use."""
-        key = 1 if positions.dim() == 2 else positions.shape[0]
-        if (entry := self._graphs.get(key)) is None:
-            entry = self._capture(positions)
-            self._graphs[key] = entry
-
-        static_positions, static_forces, graph = entry
-        static_positions.data.copy_(positions.reshape(static_positions.shape))
-        graph.replay()
-        forces = static_forces.clone().to(device=positions.device, dtype=positions.dtype)
-        return forces.reshape(positions.shape)
-
-    def _capture(self, positions: Tensor) -> tuple[Tensor, Tensor, Any]:
-        """Capture the fused forward and backward for this batch shape, warming up on a side stream.
-
-        :param positions: A representative batch; only its shape and device are kept.
-        :return: ``(static_positions, static_forces, graph)``.
-        :raises RuntimeError: If capture fails, with the likely cause named."""
-        static_positions = (
-            positions.detach()
-            .clone()
-            .to(device=self._device, dtype=self._dtype)
-            .requires_grad_(True)
-        )
-
-        stream = torch.cuda.Stream()
-        stream.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(stream):
-            for _ in range(3):
-                self._fused_forces(static_positions)
-        torch.cuda.current_stream().wait_stream(stream)
-
-        graph = torch.cuda.CUDAGraph()
-        try:
-            with torch.cuda.graph(graph):
-                static_forces = self._fused_forces(static_positions)
-        except RuntimeError as exc:
-            raise RuntimeError(
-                f"CUDA graph capture of {sorted(self._models)} failed ({exc}). A term that "
-                "branches on tensor values, allocates a data-dependent shape, or synchronises "
-                "with the host cannot be captured; use force_mode='compile' instead."
-            ) from exc
-        logger.info(f"Captured a CUDA graph for {static_positions.shape[0]} frame(s)")
-        return static_positions, static_forces, graph
-
-    def _fused_forces(self, static_positions: Tensor) -> Tensor:
-        """Forward and backward on the graph's own static input buffer."""
-        return -torch.autograd.grad(self(static_positions).sum(), static_positions)[0]
 
     def _energy(self, positions: Tensor) -> Tensor:
         """Sum the surviving energy terms over ``(F, N, 3)`` positions in Angstrom; returns ``(F,)`` energies.
@@ -588,8 +394,7 @@ class CGSchNetPotential:
 
         total = None
         for name, module in self._models.items():
-            with _scatter_frames(n_frames):
-                data = module(data)
+            data = module(data)
             energy = data.out[name][_ENERGY_KEY].reshape(-1)
             if energy.shape != (n_frames,):
                 raise RuntimeError(
