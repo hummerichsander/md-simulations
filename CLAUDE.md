@@ -69,7 +69,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   hand-written
 - Third-party imports stay out of the entry points that run on a core install: `import md_simulations`
   (a docstring plus `__version__`) and `md_simulations.config`, `workspace`, `preflight`, `cli` import
-  none of `openmm`, `beamtime`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
+  none of `openmm`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
   eagerly and may need their extra: `md_simulations.torch_potentials` imports torch,
   the `md_simulations.core` submodules import openmm (except the numpy-only `core.forces`,
   `core.replica_exchange`, `core.logging`, which `prep/migrate_forces.py` and
@@ -82,20 +82,26 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `extra_hint`, `TORCH_POTENTIALS_HINT`, `CGSCHNET_HINT`, `SIMULATE_MODULES` and
   `reraise_missing_extra`. `tests/test_packaging.py` pins the invariant.
 - **Extras**: `[project.dependencies]` is `numpy`, `pydantic`, `pyyaml` and nothing else. `simulate`
-  (openmm, mdtraj, beamtime, tqdm) is the MD half; `torch-potentials` (torch, ase, mdtraj) has no
-  openmm and no beamtime; `openmm-potentials` is both; `prep`, `analysis`, `viz` and `mcp` carry what
+  (openmm, mdtraj, tqdm) is the MD half; `torch-potentials` (torch, ase, mdtraj) has no
+  openmm; `openmm-potentials` is both; `prep`, `analysis`, `viz` and `mcp` carry what
   their modules import. A new third-party import goes into the extra of the module that makes it,
   never back into `dependencies`. Tests need `simulate`: `uv sync --extra simulate`.
 
 ## Project shape
 
 - `src/md_simulations/core/` — engine-agnostic building blocks (logging, integrators,
-  equilibration, reporters, run loop, Beamtime tracking). Engines depend on core, never the
-  reverse.
-- Every engine's `run()` opens its Beamtime run(s) (`core/tracking.py`) and hands them to
-  `simulate()`. Hierarchy: system group → simulation run, or replica-set group → `rNN` runs.
-  Batched CGSchNet replicas use beamtime's internal `new_run`, since `beamtime.init` allows
-  one live run per process; that is why `beamtime` is pinned exactly.
+  equilibration, reporters, run loop). Engines depend on core, never the reverse.
+- `src/md_simulations/tracking.py` — stdlib only, importable on a core install. `Tracker` and
+  `TrackedRun` are the interface, `CsvTracker` the built-in default (`<output_dir>/tracking/<run>/`
+  with `metrics.csv` as `step,key,value` and `run.json`), and `load_tracker(name)` returns it for
+  `"csv"` and otherwise the `md_simulations.trackers` entry point of that name. md-simulations
+  neither depends on nor imports beamtime: the lab repo registers its `BeamtimeTracker` there,
+  and `md-sim run --tracker` or `tracker:` in `md-workspace.yaml` selects it.
+- Every engine takes a `tracker=` (default `CsvTracker()`), opens its run(s) through it and hands
+  them to `simulate()`. Hierarchy: system group → simulation run, or replica-set group → `rNN`
+  runs. REMD checkpoints keep the run ids under `run_ids`, and resume hands them to
+  `tracker.resume_group`; a tracker that does not know an id starts a new run. The OpenMM reporter
+  is `TrackerReporter` in `core/reporters.py`.
 - `src/md_simulations/engines/` — one module per force field / engine, each an `Engine`
   subclass building `(topology, system, positions)`.
 - `src/md_simulations/config/` — typed pydantic config models loaded from YAML. Each config class
@@ -128,7 +134,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   extra) is imported inside `build_server`, and its absence is `McpUnavailable` (exit 1). A new tool
   is a `make_tools` entry plus a `TOOL_DESCRIPTIONS` line; never one that runs or submits a job.
   `new_config` refuses any output outside `config_dir`. The lab repo installs its own git-ignored
-  `.mcp.json` that starts this server beside the beamtime one.
+  `.mcp.json` that starts this server beside the Beamtime one.
 - `src/md_simulations/torch_potentials/` — differentiable torch potentials built from
   a config (`torch-potentials` extra). `bridge`/`potential`/`batch` need torch;
   `build`/`interop`/`calculators` do not, but the package `__init__` imports its names
@@ -149,7 +155,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `cli/cgschnet_priors_cli.py`. `analysis/basins*.py` and `sampling/*h_bond*.py` are likewise split
   by concern, each keeping its CLI `main()` where its entry point already pointed.
 - This repo is the package only: `src/`, `tests/`, `examples/`, `docs/`. The per-system configs,
-  the orchestration slurm scripts, the Beamtime store, `md-workspace.yaml` and `sites/<site>.yaml`
+  the orchestration slurm scripts, the Beamtime tracker and store, `md-workspace.yaml` and `sites/<site>.yaml`
   live in the sibling `simulations` repo (`../simulations`), which installs this package and keeps the
   simulation data in its own gitignored `data/` directory (the shared root `/remote/gpu04/hummerich/data`
   holds only derived datasets). Nothing here may default a data root

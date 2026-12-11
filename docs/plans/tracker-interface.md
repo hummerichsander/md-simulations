@@ -330,7 +330,7 @@ copy=False)` and `finish`. Its `id` and `name` come from the wrapped run.
 
 ## Y. Close
 
-### Y1. Docs and instructions (sonnet) — code
+### Y1. Docs and instructions (sonnet) — code — **done**
 
 - **Touches:** `docs/cli.md` (24–26, 46, 98), `docs/analysis.md` (129–142), `docs/agents.md` (53), `CLAUDE.md`
   (the import-rule and extras bullets, Project shape: `core/` and `Every engine's run()`), `README.md`.

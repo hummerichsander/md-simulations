@@ -32,6 +32,18 @@ The tracker is chosen by `md-sim run --tracker NAME`, else by `tracker:` in `md-
 `csv`; no workspace means `csv`. Any other name is an entry point of the `md_simulations.trackers`
 group, and an unknown name exits 1 listing the installed trackers.
 
+A tracker implements `md_simulations.tracking.Tracker` (`start`, `start_group`, `resume_group`), whose runs
+implement `TrackedRun` (`log`, `event`, `artifact`, `finish`); both are stdlib only. `metrics.csv` has the
+header `step,key,value` with one row per logged value, and `run.json` holds `id`, `name`, `group`, `tags`,
+`config`, `status`, `started`, `finished`, `artifacts` and `events`. A REMD resume continues the runs whose ids
+the checkpoint stores; `CsvTracker` starts a new run for an id it does not find. A plugin package registers its
+class under the `md_simulations.trackers` entry point:
+
+```toml
+[project.entry-points."md_simulations.trackers"]
+beamtime = "simulations_tracking.beamtime:BeamtimeTracker"  # the lab repo's plugin
+```
+
 
 ## Commands
 
@@ -48,7 +60,7 @@ without reading its source or running anything:
 |---|---|
 | `config schema [--engine E]` | JSON Schema of the config union (one `oneOf` branch per engine), or of one engine; under `--json` it is the envelope's `payload` |
 | `config validate <cfg>` | exit 0, or exit 1 with every error as `{"loc", "msg", "type"}` |
-| `config describe <cfg> [--data-root P]` | engine, system, resolved `output_dir`, each input path with an `exists` flag, Beamtime group and name, `total_time_ns`, `frame_spacing_ps`, `n_frames`; with no data root it still exits 0 and reports relative paths as not existing |
+| `config describe <cfg> [--data-root P]` | engine, system, resolved `output_dir`, each input path with an `exists` flag, tracking group and name, `total_time_ns`, `frame_spacing_ps`, `n_frames`; with no data root it still exits 0 and reports relative paths as not existing |
 | `config ls` | the workspace's configs with engine, system and temperature; a config that fails to load is listed with its error |
 | `config new --from <cfg> --set k=v -o <out> [--force]` | a validated copy with overrides; `k` may be dotted (`replica_exchange.n_replicas`), `v` is a YAML scalar, an unknown field is an error, and comments in the source are not kept |
 
@@ -100,7 +112,8 @@ A result is the envelope the `--json` command prints plus `"workspace"`; a failu
 against `config_dir`, a relative script against the workspace root. `new_config` writes only a
 `.yaml` file inside `config_dir` and never the workspace descriptor or `sites/`. The tool set is
 read-and-author only: nothing starts a simulation or calls `sbatch`, and run state stays with the
-beamtime server. The `simulations` repo installs a git-ignored `.mcp.json` that starts both.
+tracker's own tools (Beamtime's MCP server, in the lab repo). The `simulations` repo installs a git-ignored
+`.mcp.json` that starts both.
 
 
 ## Other tools

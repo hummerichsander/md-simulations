@@ -50,4 +50,6 @@ follows it authors and verifies; the user runs. The commands themselves (`config
   from a submit node. No MCP tool starts a simulation either.
 - **Never commit** trajectories, checkpoints or the data root, and never edit `md-workspace.yaml`
   or `sites/` to make a check pass: a failing check names a real mismatch.
-- Run state belongs to Beamtime (its CLI and MCP server); `md-sim` has no run listing.
+- `md-sim` has no run listing or viewer. A run's state is whatever its tracker wrote: by default
+  `tracking/<run>/run.json` and `metrics.csv` under the run's output directory, read as files;
+  with a plugin tracker such as the lab's Beamtime one, that tool's own CLI and MCP server.
