@@ -6,7 +6,7 @@ from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig, FrozenAtomsConfig
 from md_simulations.core.freezing import freeze_atoms, resolve_frozen_atoms
-from md_simulations.core.tracking import degrees_of_freedom
+from md_simulations.core.thermo import degrees_of_freedom
 from md_simulations.engines.amber import AmberEngine
 
 _LOG = logging.getLogger("test")

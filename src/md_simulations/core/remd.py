@@ -43,7 +43,7 @@ from md_simulations.core.replica_exchange import (
 )
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
-from md_simulations.core.tracking import degrees_of_freedom, kinetic_temperature
+from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
 
 CHECKPOINT_DIR = "checkpoint"
 CHECKPOINT_STATE = "state.json"

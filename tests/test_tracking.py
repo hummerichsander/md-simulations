@@ -10,7 +10,8 @@ from beamtime.format.tree import iter_runs
 from openmm import Vec3
 
 from md_simulations.config.base import AmberConfig, CGSchNetConfig
-from md_simulations.core.tracking import degrees_of_freedom, start_replica_runs
+from md_simulations.core.thermo import degrees_of_freedom
+from md_simulations.core.tracking import start_replica_runs
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
 

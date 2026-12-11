@@ -64,7 +64,7 @@ def freeze_atoms(
     """Freeze the selected atoms of *system* in place, by setting their mass to zero.
 
     Also removes the centre-of-mass motion remover, whose three degrees of freedom the frozen system
-    no longer has (``StateDataReporter`` and :func:`md_simulations.core.tracking.degrees_of_freedom`
+    no longer has (``StateDataReporter`` and :func:`md_simulations.core.thermo.degrees_of_freedom`
     would otherwise subtract them).
 
     :raises ValueError: If a constraint involves a frozen atom, or the selection is invalid."""

@@ -167,7 +167,7 @@ lab configs do not validate. Do not submit lab jobs between them.
    `load_tracker(name: str) -> Tracker` uses `importlib.metadata.entry_points(group="md_simulations.trackers")`.
    An entry point must load a `Tracker` subclass, which is instantiated with no arguments.
 
-### T2. Move the physics helpers out of tracking (haiku) — code
+### T2. Move the physics helpers out of tracking (haiku) — code — **done**
 
 - **Touches:** new `src/md_simulations/core/thermo.py`; `src/md_simulations/core/tracking.py`
   (`kinetic_temperature` 69–72, `degrees_of_freedom` 82–96 moved out, `_R` 14); `src/md_simulations/core/remd.py`

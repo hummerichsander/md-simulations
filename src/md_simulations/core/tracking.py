@@ -11,7 +11,7 @@ import openmm.unit as unit
 from beamtime.sdk.paths import locate
 from beamtime.sdk.run import Run, continue_run, new_run, to_proposal
 
-_R = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole / unit.kelvin)
+from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
 
 
 def run_config(config: Any, output_dir: Path) -> dict[str, Any]:
@@ -67,32 +67,11 @@ def resume_replica_runs(
     return runs
 
 
-def kinetic_temperature(kinetic: float, dof: int) -> float:
-    """Convert a kinetic energy in kJ/mol into a temperature in Kelvin, 0 without degrees of freedom."""
-    return 2.0 * kinetic / (dof * _R) if dof > 0 else 0.0
-
-
 def record_outputs(run: Run, paths: list[Path]) -> None:
     """Reference the output files of a simulation from its run, leaving them where they are."""
     for path in paths:
         if path.exists():
             run.artifact(path, kind=path.suffix.lstrip("."), copy=False)
-
-
-def degrees_of_freedom(system: openmm.System) -> int:
-    """Count the degrees of freedom of a system, as OpenMM's ``StateDataReporter`` does."""
-    massive = [
-        system.getParticleMass(i).value_in_unit(unit.dalton) > 0
-        for i in range(system.getNumParticles())
-    ]
-    dof = 3 * sum(massive)
-    for i in range(system.getNumConstraints()):
-        p1, p2, _ = system.getConstraintParameters(i)
-        if massive[p1] or massive[p2]:
-            dof -= 1
-    if any(isinstance(force, openmm.CMMotionRemover) for force in system.getForces()):
-        dof -= 3
-    return dof
 
 
 class BeamtimeReporter:

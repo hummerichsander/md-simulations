@@ -7,7 +7,7 @@ import openmm.app as app
 import openmm.unit as unit
 
 from md_simulations.config.base import SimulationConfig, fmt_nm, fmt_time
-from md_simulations.core.tracking import degrees_of_freedom
+from md_simulations.core.thermo import degrees_of_freedom
 
 SUMMARY_FILENAME = "simulation_summary.txt"
 
