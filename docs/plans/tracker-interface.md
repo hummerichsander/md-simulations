@@ -181,7 +181,7 @@ lab configs do not validate. Do not submit lab jobs between them.
 
 A behaviour-preserving move, so T4 can delete `core/tracking.py` without touching physics code.
 
-### T3. Rename the config block to `tracking:` (sonnet) — code
+### T3. Rename the config block to `tracking:` (sonnet) — code — **done**
 
 - **Touches:** `src/md_simulations/config/base.py` (`BeamtimeConfig` 8–13, field 131, `beamtime_group`/
   `beamtime_name` 164–172); `src/md_simulations/config/__init__.py` (6, 21); `src/md_simulations/cli/config_cmds.py`

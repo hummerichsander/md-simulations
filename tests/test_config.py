@@ -81,6 +81,15 @@ def test_constraints_rejects_an_unknown_scheme(
         load_config(write_yaml(payload))
 
 
+def test_beamtime_key_rejected(
+    sample_configs: dict[str, dict], write_yaml: Callable[..., Path]
+) -> None:
+    """The old ``beamtime:`` block fails validation and points at ``tracking:``."""
+    payload = sample_configs["amber"] | {"beamtime": {"group": "g"}}
+    with pytest.raises(ValidationError, match="now tracking"):
+        load_config(write_yaml(payload))
+
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 

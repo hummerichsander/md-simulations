@@ -23,8 +23,9 @@ Trajectories are never committed.
 
 Every `md-sim run` is also logged with [Beamtime](https://hummerichsander.github.io/beamtime/): the
 config, the output directory, energies, temperature and speed every `report_interval` steps, the
-console output and references to the output files. The optional `beamtime:` block of a config
-(`group`, `name`) sets where the run lands; `md-sim config schema` lists it. Where the store lives
+console output and references to the output files. The optional `tracking:` block of a config
+(`group`, `name`) sets where the run lands; `md-sim config schema` lists it, and the old `beamtime:`
+key is rejected. Where the store lives
 and how the groups are laid out is up to the repo running the campaign.
 
 

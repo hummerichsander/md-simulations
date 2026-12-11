@@ -340,7 +340,7 @@ def test_describe_resolves_paths(sample_configs, write_yaml, tmp_path: Path, cap
     root.mkdir()
     (root / "a.pdb").write_text("")
     cfg = {**sample_configs["amber"], "num_steps": 5_000_000, "output_freq": 100}
-    path = write_yaml({**cfg, "beamtime": {"group": "g"}})
+    path = write_yaml({**cfg, "tracking": {"group": "g"}})
     assert run_cli(["config", "describe", str(path), "--data-root", str(root), "--json"]) == 0
     out = _json(capsys)
     assert out["engine"] == "amber" and out["system"] == "t"
@@ -348,7 +348,7 @@ def test_describe_resolves_paths(sample_configs, write_yaml, tmp_path: Path, cap
     assert out["inputs"] == [
         {"field": "input_pdb", "path": "a.pdb", "resolved": str(root / "a.pdb"), "exists": True}
     ]
-    assert (out["beamtime_group"], out["beamtime_name"]) == ("g", "run")
+    assert (out["tracking_group"], out["tracking_name"]) == ("g", "run")
     assert out["total_time_ns"] == 10.0 and out["frame_spacing_ps"] == 0.2
     assert out["n_frames"] == 50_000
 

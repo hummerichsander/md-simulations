@@ -67,15 +67,15 @@ def _runs(logdir: Path) -> list[Path]:
     return list(iter_runs(logdir))
 
 
-def test_beamtime_location_defaults() -> None:
+def test_tracking_location_defaults() -> None:
     """A run goes into the system's group, named after its output folder."""
     config = _config()
-    assert config.beamtime_group == "argon"
-    assert config.beamtime_name == "pair_300K"
+    assert config.tracking_group == "argon"
+    assert config.tracking_name == "pair_300K"
 
-    replica = _config(beamtime={"group": "argon/pair_300K", "name": "r03"})
-    assert replica.beamtime_group == "argon/pair_300K"
-    assert replica.beamtime_name == "r03"
+    replica = _config(tracking={"group": "argon/pair_300K", "name": "r03"})
+    assert replica.tracking_group == "argon/pair_300K"
+    assert replica.tracking_name == "r03"
 
 
 def test_openmm_engine_logs_one_run(tmp_path: Path, beamtime_logdir: Path) -> None:

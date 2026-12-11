@@ -1,12 +1,12 @@
 import math
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
 
-class BeamtimeConfig(BaseModel):
-    """Where a simulation is logged below the Beamtime log dir."""
+class TrackingConfig(BaseModel):
+    """Where a simulation is logged by the tracker."""
 
     # The group the run goes into; the system by default, a replica set below it otherwise.
     group: str | None = None
@@ -128,10 +128,18 @@ class _Common(BaseModel):
 
     replica_exchange: ReplicaExchangeConfig | None = None
 
-    beamtime: BeamtimeConfig = Field(default_factory=BeamtimeConfig)
+    tracking: TrackingConfig = Field(default_factory=TrackingConfig)
 
     # Engines that drive their own integration cannot run through the OpenMM replica-exchange driver.
     supports_replica_exchange: ClassVar[bool] = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_beamtime_block(cls, data: Any) -> Any:
+        """Reject the old ``beamtime:`` block, which the models would otherwise ignore."""
+        if isinstance(data, dict) and "beamtime" in data:
+            raise ValueError("the beamtime: block is now tracking:")
+        return data
 
     @model_validator(mode="after")
     def _check_replica_exchange(self) -> "_Common":
@@ -162,14 +170,14 @@ class _Common(BaseModel):
         return self
 
     @property
-    def beamtime_group(self) -> str:
-        """The Beamtime group of the run: ``beamtime.group``, else the system."""
-        return self.beamtime.group or self.system
+    def tracking_group(self) -> str:
+        """The tracking group of the run: ``tracking.group``, else the system."""
+        return self.tracking.group or self.system
 
     @property
-    def beamtime_name(self) -> str:
-        """The Beamtime run name: ``beamtime.name``, else the last part of ``output_subdir``."""
-        return self.beamtime.name or Path(self.output_subdir).name
+    def tracking_name(self) -> str:
+        """The tracking run name: ``tracking.name``, else the last part of ``output_subdir``."""
+        return self.tracking.name or Path(self.output_subdir).name
 
     def resolve(self, data_root: Path, path: str) -> Path:
         """Resolve *path* against *data_root* (absolute paths pass through)."""

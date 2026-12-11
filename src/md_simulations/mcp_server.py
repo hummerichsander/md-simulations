@@ -41,7 +41,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "describe_config": (
         "Show what a config resolves to without touching the data: output directory, each input "
-        "path with an exists flag, Beamtime group and name, duration and frame count. Same as "
+        "path with an exists flag, tracking group and name, duration and frame count. Same as "
         "`md-sim config describe --json`."
     ),
     "validate_config": (

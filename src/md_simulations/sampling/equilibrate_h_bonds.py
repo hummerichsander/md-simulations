@@ -177,7 +177,7 @@ def start_equilibration_run(
     import beamtime
 
     return beamtime.init(
-        dir=args.beamtime_group or config.beamtime_group,
+        dir=args.beamtime_group or config.tracking_group,
         name=args.beamtime_name or args.out.stem,
         tags=[config.engine, "equilibrate-h-bonds"],
         config={

@@ -20,21 +20,21 @@ def run_config(config: Any, output_dir: Path) -> dict[str, Any]:
 
 
 def start_run(config: Any, output_dir: Path) -> Run:
-    """Start the Beamtime run of one simulation in ``config.beamtime_group``."""
+    """Start the Beamtime run of one simulation in ``config.tracking_group``."""
     return beamtime.init(
-        dir=config.beamtime_group,
-        name=config.beamtime_name,
+        dir=config.tracking_group,
+        name=config.tracking_name,
         tags=[config.engine],
         config=run_config(config, output_dir),
     )
 
 
 def start_replica_runs(config: Any, output_dir: Path, names: list[str]) -> list[Run]:
-    """Start one Beamtime run per replica, grouped below ``<beamtime_group>/<beamtime_name>``.
+    """Start one Beamtime run per replica, grouped below ``<tracking_group>/<tracking_name>``.
 
     Beamtime's ``init`` keeps one live run per process, so batched replicas are made with its
     internal API: they capture no output, and a killed job leaves them ``lost``, not ``killed``."""
-    location = locate(f"{config.beamtime_group}/{config.beamtime_name}")
+    location = locate(f"{config.tracking_group}/{config.tracking_name}")
     runs = []
     for i, name in enumerate(names):
         cfg = run_config(config, output_dir) | {"replica_index": i}
@@ -51,7 +51,7 @@ def resume_replica_runs(
 
     Each run gets a new attempt resuming at ``step + 1``, so Beamtime supersedes the rows its killed
     attempt logged after the checkpoint. A run that can no longer be found is started anew."""
-    location = locate(f"{config.beamtime_group}/{config.beamtime_name}")
+    location = locate(f"{config.tracking_group}/{config.tracking_name}")
     runs = []
     for i, (name, run_id) in enumerate(zip(names, run_ids)):
         cfg = run_config(config, output_dir) | {"replica_index": i}
