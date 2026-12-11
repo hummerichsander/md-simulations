@@ -125,7 +125,7 @@ lab configs do not validate. Do not submit lab jobs between them.
 
 ## T. md-simulations
 
-### T1. The Tracker interface and the CSV tracker (sonnet + review) — code
+### T1. The Tracker interface and the CSV tracker (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/tracking.py`, new `tests/test_csv_tracker.py`, `tests/test_packaging.py`
   (`FORBIDDEN` 17, add `md_simulations.tracking` to the core-only modules).
