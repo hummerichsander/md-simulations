@@ -197,7 +197,7 @@ A behaviour-preserving move, so T4 can delete `core/tracking.py` without touchin
   `test_beamtime_key_rejected` must fail before the fix if needed. Add a `model_validator(mode="before")` that
   raises `ValueError("the beamtime: block is now tracking:")` when a `beamtime` key is present.
 
-### T4. Engines log through a Tracker (sonnet + review) — code
+### T4. Engines log through a Tracker (sonnet + review) — code — **done**
 
 - **Touches:**
   - `src/md_simulations/engines/base.py` (imports 10, 28–34; `Engine.__init__` 65–71; `run` 87–99; `simulate`

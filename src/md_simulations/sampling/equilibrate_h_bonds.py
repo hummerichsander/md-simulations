@@ -40,7 +40,6 @@ from md_simulations.config import (
     resolve_data_root,
 )
 from md_simulations.core.logging import setup_logger
-from md_simulations.core.tracking import record_outputs
 from md_simulations.sampling.h_bond_system import (
     bond_groups,
     build_frozen_system,
@@ -51,6 +50,7 @@ from md_simulations.sampling.h_bond_system import (
     shard_bounds,
 )
 from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
+from md_simulations.tracking import record_outputs
 
 
 def equilibrate_trajectory(

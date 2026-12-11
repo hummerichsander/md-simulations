@@ -30,7 +30,6 @@ import numpy as np
 import openmm
 import openmm.app as app
 import openmm.unit as unit
-from beamtime.sdk.run import Run
 from tqdm import tqdm
 
 from md_simulations.core.forces import FORCES_FILE, ForceWriter
@@ -44,6 +43,7 @@ from md_simulations.core.replica_exchange import (
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
+from md_simulations.tracking import TrackedRun
 
 CHECKPOINT_DIR = "checkpoint"
 CHECKPOINT_STATE = "state.json"
@@ -84,7 +84,7 @@ def resolve_ladder(config: Any) -> list[float]:
 
 
 def temperature_names(temperatures: list[float]) -> list[str]:
-    """Name every temperature as ``T{k:02d}_{T:.0f}K``, for its output folder and Beamtime run."""
+    """Name every temperature as ``T{k:02d}_{T:.0f}K``, for its output folder and tracked run."""
     return [f"T{k:02d}_{t:.0f}K" for k, t in enumerate(temperatures)]
 
 
@@ -215,7 +215,7 @@ class ReplicaExchange:
     """Run T-REMD on one system, see the module docstring.
 
     :param box_vectors: Periodic box vectors to set on every context, or ``None``.
-    :param runs: One Beamtime run per temperature, in ladder order."""
+    :param runs: One tracked run per temperature, in ladder order."""
 
     def __init__(
         self,
@@ -226,7 +226,7 @@ class ReplicaExchange:
         box_vectors: Any | None,
         config: Any,
         output_dir: Path,
-        runs: list[Run],
+        runs: list[TrackedRun],
         logger: logging.Logger,
         initialize_velocities: bool = True,
     ) -> None:
@@ -481,7 +481,7 @@ class ReplicaExchange:
         self.parity = 1 - self.parity
 
     def _log_runs(self, states: list[openmm.State]) -> None:
-        """Log every temperature's state, and the exchange statistics, to its Beamtime run."""
+        """Log every temperature's state, and the exchange statistics, to its tracked run."""
         now = time.time()
         ps = states[0].getTime().value_in_unit(unit.picosecond)
         speed = None

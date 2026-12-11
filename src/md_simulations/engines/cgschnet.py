@@ -13,12 +13,11 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
-from beamtime.sdk.run import Run
 
 from md_simulations.config import CGSchNetConfig
 from md_simulations.core.forces import ForceWriter
-from md_simulations.core.tracking import record_outputs, start_replica_runs, start_run
-from md_simulations.engines.base import Engine
+from md_simulations.engines.base import Engine, run_config
+from md_simulations.tracking import TrackedRun, record_outputs
 
 _KCAL_TO_KJ = 4.184
 _ANG_TO_NM = 0.1
@@ -100,7 +99,7 @@ class _IncrementalTrajectoryWriter:
 
     :param output_freq: Steps between saved frames (for the energies step column).
     :param energy_to_kj: Factor converting the model energy unit to kJ·mol⁻¹.
-    :param runs: One Beamtime run per replica, logged at every saved frame."""
+    :param runs: One tracked run per replica, logged at every saved frame."""
 
     def __init__(
         self,
@@ -111,7 +110,7 @@ class _IncrementalTrajectoryWriter:
         energy_to_kj: float,
         n_saved: int,
         n_replicas: int,
-        runs: list[Run],
+        runs: list[TrackedRun],
     ) -> None:
         import mdtraj as md
 
@@ -209,18 +208,34 @@ class CGSchNetEngine(Engine):
     config: CGSchNetConfig
 
     def run(self) -> Path:
-        """Run the simulation as one Beamtime run, or batched replicas as a group of runs."""
+        """Run the simulation as one tracked run, or batched replicas as a group of runs."""
         cfg = self.config
         output_dir = cfg.output_dir(self.data_root)
         output_dir.mkdir(parents=True, exist_ok=True)
         with ExitStack() as stack:
             if cfg.n_replicas == 1:
-                runs = [stack.enter_context(start_run(cfg, output_dir))]
+                runs = [
+                    self.tracker.start(
+                        root=output_dir,
+                        group=cfg.tracking_group,
+                        name=cfg.tracking_name,
+                        tags=[cfg.engine],
+                        config=run_config(cfg, output_dir),
+                    )
+                ]
             else:
                 names = [f"r{_replica_tag(r, cfg.n_replicas)}" for r in range(cfg.n_replicas)]
-                runs = [
-                    stack.enter_context(run) for run in start_replica_runs(cfg, output_dir, names)
-                ]
+                runs = self.tracker.start_group(
+                    root=output_dir,
+                    group=f"{cfg.tracking_group}/{cfg.tracking_name}",
+                    names=names,
+                    tags=[cfg.engine],
+                    configs=[
+                        run_config(cfg, output_dir) | {"replica_index": r}
+                        for r in range(len(names))
+                    ],
+                )
+            runs = [stack.enter_context(run) for run in runs]
             self.simulate(output_dir, runs)
             for r, run in enumerate(runs):
                 sfx = _replica_suffix(r, cfg.n_replicas)
@@ -235,7 +250,7 @@ class CGSchNetEngine(Engine):
                 record_outputs(run, [output_dir / name for name in outputs])
         return output_dir
 
-    def simulate(self, output_dir: Path, runs: list[Run]) -> None:
+    def simulate(self, output_dir: Path, runs: list[TrackedRun]) -> None:
         """Run all replicas batched in mlcg's Langevin integrator, logging to *runs*."""
         _preload_nvrtc_libraries()
         import torch

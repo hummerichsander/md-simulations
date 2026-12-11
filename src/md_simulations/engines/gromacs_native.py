@@ -4,8 +4,8 @@ from pathlib import Path
 
 from md_simulations.config import GromacsNativeConfig
 from md_simulations.core.summary import write_gromacs_native_summary
-from md_simulations.core.tracking import record_outputs, start_run
-from md_simulations.engines.base import Engine
+from md_simulations.engines.base import Engine, run_config
+from md_simulations.tracking import record_outputs
 
 
 def _parse_mdp(path: Path) -> dict[str, str]:
@@ -47,7 +47,7 @@ class GromacsNativeEngine(Engine):
         subprocess.run(full, cwd=cwd, check=True)
 
     def run(self) -> Path:
-        """Run grompp and mdrun as one Beamtime run, which captures their output."""
+        """Run grompp and mdrun as one tracked run."""
         cfg = self.config
         if shutil.which(cfg.gmx) is None:
             raise RuntimeError(
@@ -57,7 +57,13 @@ class GromacsNativeEngine(Engine):
 
         output_dir = cfg.output_dir(self.data_root)
         output_dir.mkdir(parents=True, exist_ok=True)
-        with start_run(cfg, output_dir) as run:
+        with self.tracker.start(
+            root=output_dir,
+            group=cfg.tracking_group,
+            name=cfg.tracking_name,
+            tags=[cfg.engine],
+            config=run_config(cfg, output_dir),
+        ) as run:
             self.simulate(output_dir)
             outputs = ("md.xtc", "md.trr", "md.edr", "md.gro", "md.log", "initial_structure.pdb")
             record_outputs(run, [output_dir / name for name in outputs])

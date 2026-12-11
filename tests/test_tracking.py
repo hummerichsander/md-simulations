@@ -1,3 +1,5 @@
+import csv
+import json
 import logging
 from pathlib import Path
 
@@ -5,14 +7,12 @@ import openmm
 import openmm.app as app
 import openmm.unit as unit
 import pytest
-from beamtime.format.run import read_artifacts, read_config, read_effective_metrics, read_run_info
-from beamtime.format.tree import iter_runs
 from openmm import Vec3
 
 from md_simulations.config.base import AmberConfig, CGSchNetConfig
 from md_simulations.core.thermo import degrees_of_freedom
-from md_simulations.core.tracking import start_replica_runs
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
+from md_simulations.tracking import CsvTracker
 
 
 def _argon_pair() -> BuiltSystem:
@@ -62,9 +62,22 @@ def _config(**kwargs) -> AmberConfig:
     return AmberConfig(**(fields | kwargs))
 
 
-def _runs(logdir: Path) -> list[Path]:
-    """List all run directories below the log dir."""
-    return list(iter_runs(logdir))
+def _info(run_dir: Path) -> dict:
+    """Read the ``run.json`` of a run directory."""
+    return json.loads((run_dir / "run.json").read_text())
+
+
+def _metrics(run_dir: Path) -> list[tuple[int, str, float]]:
+    """Read the ``step,key,value`` rows of a run directory."""
+    with (run_dir / "metrics.csv").open() as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == ["step", "key", "value"]
+    return [(int(step), key, float(value)) for step, key, value in rows[1:]]
+
+
+def _runs(root: Path) -> list[Path]:
+    """List the run directories below ``<root>/tracking``."""
+    return sorted(path.parent for path in (root / "tracking").glob("*/run.json"))
 
 
 def test_tracking_location_defaults() -> None:
@@ -78,33 +91,39 @@ def test_tracking_location_defaults() -> None:
     assert replica.tracking_name == "r03"
 
 
-def test_openmm_engine_logs_one_run(tmp_path: Path, beamtime_logdir: Path) -> None:
+def test_openmm_engine_logs_one_run(tmp_path: Path) -> None:
     """An OpenMM simulation is one finished run with energies, its config and its outputs."""
-    ArgonEngine(_config(), tmp_path / "data", logging.getLogger("test")).run()
+    root = ArgonEngine(_config(), tmp_path / "data", logging.getLogger("test")).run()
 
-    (run_dir,) = _runs(beamtime_logdir)
-    assert run_dir.parent == beamtime_logdir / "argon"
-    info = read_run_info(run_dir)
-    assert (info.name, info.status, info.tags) == ("pair_300K", "finished", ["amber"])
-    assert read_config(run_dir)["output_dir"] == str(tmp_path / "data/argon/pair_300K")
+    (run_dir,) = _runs(root)
+    assert run_dir == root / "tracking/pair_300K"
+    info = _info(run_dir)
+    assert (info["name"], info["group"], info["status"], info["tags"]) == (
+        "pair_300K",
+        "argon",
+        "finished",
+        ["amber"],
+    )
+    assert info["config"]["output_dir"] == str(tmp_path / "data/argon/pair_300K")
 
-    rows = read_effective_metrics(run_dir)
-    assert [r["_step"] for r in rows if "energy/potential" in r] == [2, 4, 6, 8, 10]
-    assert all(r["temperature"] > 0 for r in rows if "temperature" in r)
-    names = {a.name for a in read_artifacts(run_dir)}
+    rows = _metrics(run_dir)
+    assert [step for step, key, _ in rows if key == "energy/potential"] == [2, 4, 6, 8, 10]
+    assert all(value > 0 for _, key, value in rows if key == "temperature")
+    names = {Path(a).name for a in info["artifacts"]}
     assert {"trajectory.dcd", "energies.csv", "final_structure.pdb"} <= names
 
 
-def test_failed_simulation_marks_run_failed(tmp_path: Path, beamtime_logdir: Path) -> None:
+def test_failed_simulation_marks_run_failed(tmp_path: Path) -> None:
     """An exception during the simulation ends the run as failed and propagates."""
+    config = _config()
     with pytest.raises(RuntimeError, match="no system"):
-        BrokenEngine(_config(), tmp_path, logging.getLogger("test")).run()
+        BrokenEngine(config, tmp_path, logging.getLogger("test")).run()
 
-    (run_dir,) = _runs(beamtime_logdir)
-    assert read_run_info(run_dir).status == "failed"
+    (run_dir,) = _runs(config.output_dir(tmp_path))
+    assert _info(run_dir)["status"] == "failed"
 
 
-def test_replica_runs_form_a_group(tmp_path: Path, beamtime_logdir: Path) -> None:
+def test_replica_runs_form_a_group(tmp_path: Path) -> None:
     """Batched replicas are runs ``r00, r01, ...`` in a group named after the output folder."""
     config = CGSchNetConfig(
         system="ala5",
@@ -114,19 +133,26 @@ def test_replica_runs_form_a_group(tmp_path: Path, beamtime_logdir: Path) -> Non
         configurations_file="c.pt",
         n_replicas=3,
     )
-    runs = start_replica_runs(config, tmp_path, ["r00", "r01", "r02"])
+    configs = [{"replica_index": i} for i in range(3)]
+    runs = CsvTracker().start_group(
+        root=tmp_path,
+        group=f"{config.tracking_group}/{config.tracking_name}",
+        names=["r00", "r01", "r02"],
+        tags=[config.engine],
+        configs=configs,
+    )
     for i, run in enumerate(runs):
         with run:
             run.log({"energy/potential": float(i)}, step=1)
 
-    run_dirs = _runs(beamtime_logdir)
-    assert {d.parent for d in run_dirs} == {beamtime_logdir / "ala5/ala5_CGSchNet_330K"}
-    assert sorted(read_run_info(d).name for d in run_dirs) == ["r00", "r01", "r02"]
+    run_dirs = _runs(tmp_path)
+    assert [_info(d)["name"] for d in run_dirs] == ["r00", "r01", "r02"]
     for d in run_dirs:
-        info = read_run_info(d)
-        assert info.status == "finished"
-        assert read_config(d)["replica_index"] == int(info.name[1:])
-        assert read_effective_metrics(d)[0]["energy/potential"] == float(info.name[1:])
+        info = _info(d)
+        assert info["group"] == "ala5/ala5_CGSchNet_330K"
+        assert info["status"] == "finished"
+        assert info["config"]["replica_index"] == int(info["name"][1:])
+        assert _metrics(d) == [(1, "energy/potential", float(info["name"][1:]))]
 
 
 def test_degrees_of_freedom() -> None:
@@ -138,7 +164,7 @@ def test_degrees_of_freedom() -> None:
     assert degrees_of_freedom(system) == 2
 
 
-def test_cgschnet_writer_logs_each_replica(tmp_path: Path, beamtime_logdir: Path) -> None:
+def test_cgschnet_writer_logs_each_replica(tmp_path: Path) -> None:
     """The CGSchNet trajectory writer logs every saved frame to its replica's run."""
     import numpy as np
 
@@ -158,20 +184,22 @@ def test_cgschnet_writer_logs_each_replica(tmp_path: Path, beamtime_logdir: Path
     np.save(raw / "sim_potential_0000.npy", np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
     np.save(raw / "sim_forces_0000.npy", np.ones((2, 3, 4, 3)))
 
-    runs = start_replica_runs(config, tmp_path, ["r00", "r01"])
+    runs = CsvTracker().start_group(
+        root=tmp_path,
+        group="ala5/ala5_CGSchNet_330K",
+        names=["r00", "r01"],
+        tags=[config.engine],
+        configs=[{}, {}],
+    )
     writer = _IncrementalTrajectoryWriter(tmp_path, raw, "sim", 10, 1.0, 3, 2, runs)
     writer.close()
     for run in runs:
         run.finish()
 
-    for d in _runs(beamtime_logdir):
-        rows = read_effective_metrics(d)
-        offset = 0.0 if read_run_info(d).name == "r00" else 3.0
-        assert [r["_step"] for r in rows if "energy/potential" in r] == [10, 20, 30]
-        assert [r["energy/potential"] for r in rows if "energy/potential" in r] == [
-            offset + 1.0,
-            offset + 2.0,
-            offset + 3.0,
-        ]
+    for d in _runs(tmp_path):
+        rows = _metrics(d)
+        potentials = [(step, value) for step, key, value in rows if key == "energy/potential"]
+        offset = 0.0 if _info(d)["name"] == "r00" else 3.0
+        assert potentials == [(10, offset + 1.0), (20, offset + 2.0), (30, offset + 3.0)]
         # unit forces per Å are 10 kJ/mol/nm.
-        assert all(r["force/rms"] == pytest.approx(10.0) for r in rows if "force/rms" in r)
+        assert all(value == pytest.approx(10.0) for _, key, value in rows if key == "force/rms")

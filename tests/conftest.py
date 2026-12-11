@@ -60,14 +60,6 @@ SAMPLE_CONFIGS: dict[str, dict] = {
 }
 
 
-@pytest.fixture(autouse=True)
-def beamtime_logdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Send every Beamtime run a test starts to a temporary log dir, not the repo's."""
-    logdir = tmp_path / "beamtime"
-    monkeypatch.setenv("BEAMTIME_LOGDIR", str(logdir))
-    return logdir
-
-
 @pytest.fixture
 def sample_configs() -> dict[str, dict]:
     """Return per-engine sample config payloads (deep-copied per test)."""

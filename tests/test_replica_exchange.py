@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 import struct
@@ -8,8 +9,6 @@ import openmm
 import openmm.app as app
 import openmm.unit as unit
 import pytest
-from beamtime.format.run import read_effective_metrics, read_run_info
-from beamtime.format.tree import iter_runs
 from conftest import SAMPLE_CONFIGS
 from openmm import Vec3
 from pydantic import TypeAdapter, ValidationError
@@ -77,6 +76,20 @@ def _engine(tmp_path: Path, config: AmberConfig | None = None, resume: bool = Fa
 
     :param config: The config; a default T-REMD config if omitted."""
     return ArgonEngine(config or _config(), tmp_path, logging.getLogger("test"), resume)
+
+
+def _tracked_runs(root: Path) -> list[Path]:
+    """List the run directories below ``<root>/tracking``."""
+    return sorted(path.parent for path in (root / "tracking").glob("*/run.json"))
+
+
+def _logged(run_dir: Path) -> dict[int, dict[str, float]]:
+    """Read ``metrics.csv`` of a run into the values logged at each step."""
+    logged: dict[int, dict[str, float]] = {}
+    for line in (run_dir / "metrics.csv").read_text().splitlines()[1:]:
+        step, key, value = line.split(",")
+        logged.setdefault(int(step), {})[key] = float(value)
+    return logged
 
 
 def _rows(path: Path) -> list[str]:
@@ -244,7 +257,7 @@ def test_exchange_moves_temperatures_not_coordinates(
 
 
 @pytest.mark.parametrize("other_output", ["energies", "full", "none"])
-def test_remd_smoke(tmp_path: Path, beamtime_logdir: Path, other_output: str) -> None:
+def test_remd_smoke(tmp_path: Path, other_output: str) -> None:
     """A T-REMD run writes the plain-MD files at the target and the per-temperature extras."""
     config = _config(other_output=other_output, other_output_freq=8)
     root = _engine(tmp_path, config).run()
@@ -296,21 +309,17 @@ def test_remd_smoke(tmp_path: Path, beamtime_logdir: Path, other_output: str) ->
         assert _dcd_frames(root / "T02_550K/trajectory.dcd") == 5
         assert count_frames(root / "T02_550K" / FORCES_FILE) == 5
 
-    run_dirs = list(iter_runs(beamtime_logdir))
-    assert {d.parent for d in run_dirs} == {beamtime_logdir / "argon/pair_remd"}
-    assert sorted(read_run_info(d).name for d in run_dirs) == [
-        "T00_300K",
-        "T01_400K",
-        "T02_550K",
-    ]
+    run_dirs = _tracked_runs(root)
+    assert sorted(d.name for d in run_dirs) == ["T00_300K", "T01_400K", "T02_550K"]
     for d in run_dirs:
-        assert read_run_info(d).status == "finished"
-        rows = [r for r in read_effective_metrics(d) if "energy/potential" in r]
-        assert [r["_step"] for r in rows] == list(range(4, 41, 4))
-        assert all(r["temperature"] > 0 for r in rows)
-        assert all("exchange/round_trips" in r for r in rows)
-        has_upper = read_run_info(d).name != "T02_550K"
-        assert all(("exchange/acceptance" in r) == has_upper for r in rows)
+        info = json.loads((d / "run.json").read_text())
+        assert (info["status"], info["group"]) == ("finished", "argon/pair_remd")
+        logged = _logged(d)
+        assert list(logged) == list(range(4, 41, 4))
+        assert all(row["temperature"] > 0 for row in logged.values())
+        assert all("exchange/round_trips" in row for row in logged.values())
+        has_upper = d.name != "T02_550K"
+        assert all(("exchange/acceptance" in row) == has_upper for row in logged.values())
 
 
 def test_target_files_match_plain_md(tmp_path: Path) -> None:
@@ -342,16 +351,12 @@ def test_checkpoint_needs_resume_flag(tmp_path: Path) -> None:
         _engine(tmp_path).run()
 
 
-def test_resume_matches_a_straight_run(
-    tmp_path: Path, beamtime_logdir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_resume_matches_a_straight_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A run killed after its checkpoint and resumed has the outputs of one that was not."""
     config = _config(other_output="energies", other_output_freq=8)
     straight = _engine(tmp_path / "straight", config).run()
-    straight_logs = {
-        read_run_info(d).name: [r["_step"] for r in read_effective_metrics(d)]
-        for d in iter_runs(beamtime_logdir)
-    }
+    straight_logs = {d.name: list(_logged(d)) for d in _tracked_runs(straight)}
+    resumed = tmp_path / "resumed/argon/pair_remd"
 
     original = ReplicaExchange._advance
 
@@ -365,22 +370,22 @@ def test_resume_matches_a_straight_run(
         with pytest.raises(RuntimeError, match="killed"):
             _engine(tmp_path / "resumed", config).run()
     # step 24 is past the checkpoint at 16, and was written before the kill.
-    assert _outputs(tmp_path / "resumed/argon/pair_remd")["energies"][-1] == 24
-    assert {read_run_info(d).status for d in iter_runs(beamtime_logdir)} >= {"failed"}
+    assert _outputs(resumed)["energies"][-1] == 24
+    killed = {d.name: json.loads((d / "run.json").read_text()) for d in _tracked_runs(resumed)}
+    assert {info["status"] for info in killed.values()} == {"failed"}
 
-    resumed = _engine(tmp_path / "resumed", config, resume=True).run()
+    assert _engine(tmp_path / "resumed", config, resume=True).run() == resumed
     assert _outputs(resumed) == _outputs(straight)
     assert (resumed / "final_structure.pdb").exists()
 
-    # one run per temperature for each of the two simulations: the resume continued, not added.
-    names = sorted(read_run_info(d).name for d in iter_runs(beamtime_logdir))
-    assert names == sorted(["T00_300K", "T01_400K", "T02_550K"] * 2)
-    for d in iter_runs(beamtime_logdir):
-        info = read_run_info(d)
-        assert info.status == "finished"
-        if len(info.attempts) == 2:
-            steps = [r["_step"] for r in read_effective_metrics(d)]
-            assert steps == straight_logs[info.name]
+    # the resume continued the killed runs, not added new ones.
+    run_dirs = _tracked_runs(resumed)
+    assert sorted(d.name for d in run_dirs) == ["T00_300K", "T01_400K", "T02_550K"]
+    for d in run_dirs:
+        info = json.loads((d / "run.json").read_text())
+        assert info["status"] == "finished"
+        assert info["id"] == killed[d.name]["id"]
+        assert list(_logged(d)) == straight_logs[d.name]
 
 
 def test_resume_cuts_the_files_back(tmp_path: Path) -> None:
