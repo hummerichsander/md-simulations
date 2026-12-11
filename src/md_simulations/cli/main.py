@@ -21,7 +21,7 @@ from md_simulations.cli._output import EXIT_USAGE, emit, fail
 from md_simulations.cli.config_cmds import VERBS as CONFIG_VERBS
 from md_simulations.config import load_config, resolve_data_root
 from md_simulations.preflight import check_job, format_checks
-from md_simulations.workspace import WorkspaceError, load_workspace
+from md_simulations.workspace import WorkspaceError, WorkspaceNotFound, load_workspace
 
 # ``config`` verbs are handlers in ``config_cmds`` (``verb -> (summary, handler(argv) -> int)``);
 # the other groups' verbs are lazy ``module:main`` strings in ``_dispatch.VERBS``.
@@ -53,6 +53,18 @@ class _RunError(Exception):
         self.silent = silent
 
 
+def _tracker_name(args: argparse.Namespace) -> str:
+    """Pick the tracker name: ``--tracker``, else the workspace's ``tracker``, else ``csv``.
+
+    :raises WorkspaceError: If a workspace is found but invalid."""
+    if args.tracker:
+        return args.tracker
+    try:
+        return load_workspace().tracker
+    except WorkspaceNotFound:
+        return "csv"
+
+
 def _execute_run(args: argparse.Namespace) -> dict:
     """Load a config, resolve the data root, and run the simulation; returns the ``--json`` payload.
 
@@ -62,6 +74,7 @@ def _execute_run(args: argparse.Namespace) -> dict:
     try:
         from md_simulations.core.logging import setup_logger
         from md_simulations.engines import build_engine
+        from md_simulations.tracking import load_tracker
     except ModuleNotFoundError as exc:  # message is the engines ``EXTRA_HINT`` on a slim install
         raise _RunError(f"md-sim run: {exc}", cause=exc) from exc
 
@@ -87,7 +100,13 @@ def _execute_run(args: argparse.Namespace) -> dict:
         logger.error(message)
         raise _RunError(message, silent=True)
 
-    engine = build_engine(config, data_root, logger, resume=args.resume)
+    try:
+        tracker = load_tracker(_tracker_name(args))
+    except (WorkspaceError, ValueError, TypeError, ImportError) as err:
+        logger.error(f"Tracker: {err}")
+        raise _RunError(f"Tracker: {err}", cause=err, silent=True) from err
+
+    engine = build_engine(config, data_root, logger, resume=args.resume, tracker=tracker)
     try:
         engine.run()
     except Exception as e:
@@ -250,6 +269,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--resume",
         action="store_true",
         help="Continue a replica-exchange run from its checkpoint (same platform as the original).",
+    )
+    p_run.add_argument(
+        "--tracker",
+        default=None,
+        help="Tracker logging the run (overrides the workspace's tracker; default: csv).",
     )
     p_run.add_argument(
         "--json",

@@ -57,7 +57,7 @@ class Workspace(BaseModel):
     root: Path = Field(exclude=True)
     config_dir: Path = Path("configs")
     data_root: str | None = None
-    run_store: Path = Path("beamtime")
+    tracker: str = "csv"
     site: str | None = None
 
     def resolve(self, p: str | Path) -> Path:
@@ -72,10 +72,6 @@ class Workspace(BaseModel):
     def resolved_config_dir(self) -> Path:
         """The config directory as an absolute path."""
         return self.resolve(self.config_dir)
-
-    def resolved_run_store(self) -> Path:
-        """The run store (beamtime log dir) as an absolute path."""
-        return self.resolve(self.run_store)
 
     def load_site(self) -> Site:
         """Read the site profile ``<root>/sites/<site>.yaml``.

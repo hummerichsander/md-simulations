@@ -76,16 +76,15 @@ def test_walk_stops_at_git_root(tmp_path: Path) -> None:
 
 
 def test_relative_paths_resolve_against_descriptor(tmp_path: Path, monkeypatch) -> None:
-    """Relative config_dir, data_root and run_store resolve against the descriptor, not the cwd."""
+    """Relative config_dir and data_root resolve against the descriptor, not the cwd."""
     root = tmp_path / "lab"
-    _write(root, config_dir="cfg", data_root="./data", run_store="bt")
+    _write(root, config_dir="cfg", data_root="./data")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     ws = load_workspace(root)
     assert ws.resolved_config_dir() == root.resolve() / "cfg"
     assert ws.resolved_data_root() == root.resolve() / "data"
-    assert ws.resolved_run_store() == root.resolve() / "bt"
     assert ws.resolve("/abs/x") == Path("/abs/x")
 
 
@@ -163,3 +162,14 @@ def test_configs_listing(tmp_path: Path) -> None:
 def test_root_not_serialised(tmp_path: Path) -> None:
     """The descriptor's directory is not part of its YAML form."""
     assert "root" not in Workspace(root=tmp_path).model_dump()
+
+
+def test_tracker_defaults_to_csv_and_run_store_is_rejected(tmp_path: Path) -> None:
+    """``tracker`` defaults to csv; the removed ``run_store`` key is an unknown key."""
+    _write(tmp_path, site="x")
+    assert load_workspace(tmp_path).tracker == "csv"
+    _write(tmp_path, tracker="beamtime")
+    assert load_workspace(tmp_path).tracker == "beamtime"
+    _write(tmp_path, run_store="beamtime")
+    with pytest.raises(WorkspaceError, match="run_store"):
+        load_workspace(tmp_path)

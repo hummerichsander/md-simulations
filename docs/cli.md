@@ -28,6 +28,10 @@ optional `tracking:` block of a config (`group`, `name`) names the run and its g
 schema` lists it, and the old `beamtime:` key is rejected. How the groups are laid out is up to the
 repo running the campaign.
 
+The tracker is chosen by `md-sim run --tracker NAME`, else by `tracker:` in `md-workspace.yaml`, else
+`csv`; no workspace means `csv`. Any other name is an entry point of the `md_simulations.trackers`
+group, and an unknown name exits 1 listing the installed trackers.
+
 
 ## Commands
 

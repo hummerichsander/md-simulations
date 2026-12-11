@@ -234,7 +234,7 @@ A behaviour-preserving move, so T4 can delete `core/tracking.py` without touchin
    step=state["step"])`.
 3. `TrackerReporter(*, run: TrackedRun, report_interval: int)` is `BeamtimeReporter` with the type renamed.
 
-### T5. Choose the tracker from the workspace or `--tracker` (sonnet) — code
+### T5. Choose the tracker from the workspace or `--tracker` (sonnet) — code — **done**
 
 - **Touches:** `src/md_simulations/workspace.py` (`run_store` 60 and `resolved_run_store` 76–78 removed, `tracker:
   str = "csv"` added); `src/md_simulations/cli/main.py` (`_execute_run` 56–103, the `run` parser 242–255);

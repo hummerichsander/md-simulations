@@ -172,9 +172,12 @@ class _Engine:
 
     fail = False
 
-    def __init__(self, config, data_root, logger, resume=False) -> None:
-        """Keep the logger."""
+    trackers: list = []
+
+    def __init__(self, config, data_root, logger, resume=False, *, tracker=None) -> None:
+        """Keep the logger and record the tracker."""
         self.logger = logger
+        self.trackers.append(tracker)
 
     def run(self) -> None:
         """Log, print, then finish or fail."""
@@ -190,6 +193,9 @@ def run_config(tmp_path: Path, monkeypatch) -> Path:
     pytest.importorskip("openmm")
     monkeypatch.setattr("md_simulations.engines.build_engine", _Engine)
     monkeypatch.setattr(_Engine, "fail", False)
+    monkeypatch.setattr(_Engine, "trackers", [])
+    monkeypatch.delenv("MD_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "c.yaml"
     path.write_text(
         yaml.safe_dump(
@@ -241,6 +247,69 @@ def test_run_failure_human_mode_exits_one(run_config: Path, tmp_path: Path, monk
     """Without ``--json`` a failed run still exits 1 after logging, as before."""
     monkeypatch.setattr(_Engine, "fail", True)
     assert run_cli(["run", str(run_config), "--data-root", str(tmp_path)]) == 1
+
+
+def _workspace_file(root: Path, text: str) -> None:
+    """Make ``root`` a workspace (repo boundary plus descriptor) with the given YAML."""
+    (root / ".git").mkdir()
+    (root / "md-workspace.yaml").write_text(text)
+
+
+def test_run_without_workspace_uses_csv(run_config: Path, tmp_path: Path) -> None:
+    """With no workspace and no flag, the run gets a ``CsvTracker``."""
+    assert run_cli(["run", str(run_config), "--data-root", str(tmp_path)]) == 0
+    assert [type(t).__name__ for t in _Engine.trackers] == ["CsvTracker"]
+
+
+def test_run_tracker_flag_overrides_workspace(run_config: Path, tmp_path: Path) -> None:
+    """``--tracker csv`` wins over a workspace naming an unknown tracker."""
+    _workspace_file(tmp_path, "tracker: nope\n")
+    args = ["run", str(run_config), "--data-root", str(tmp_path)]
+    assert run_cli([*args, "--tracker", "csv"]) == 0
+    assert [type(t).__name__ for t in _Engine.trackers] == ["CsvTracker"]
+
+
+def test_run_unknown_workspace_tracker_fails(run_config: Path, tmp_path: Path, capsys) -> None:
+    """A workspace naming an unknown tracker exits 1 with the ``load_tracker`` message."""
+    _workspace_file(tmp_path, "tracker: nope\n")
+    assert run_cli(["run", str(run_config), "--json", "--data-root", str(tmp_path)]) == 1
+    message = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert "unknown tracker 'nope'" in message and "csv" in message
+    assert not _Engine.trackers
+
+
+def test_run_invalid_workspace_fails(run_config: Path, tmp_path: Path, capsys) -> None:
+    """A ``run_store:`` key in the workspace fails the run instead of falling back to csv."""
+    _workspace_file(tmp_path, "run_store: beamtime\n")
+    assert run_cli(["run", str(run_config), "--json", "--data-root", str(tmp_path)]) == 1
+    assert "run_store" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_run_csv_tracker_writes_tracking_dir(tmp_path: Path, monkeypatch) -> None:
+    """``md-sim run --tracker csv`` on the argon pair leaves ``tracking/`` in the output dir."""
+    pytest.importorskip("openmm")
+    from test_tracking import ArgonEngine
+
+    monkeypatch.delenv("MD_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("md_simulations.engines.build_engine", ArgonEngine)
+    path = tmp_path / "argon.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "engine": "amber",
+                "system": "argon",
+                "output_subdir": "argon/pair",
+                "input_pdb": "a.pdb",
+                "num_steps": 10,
+                "output_freq": 2,
+                "report_interval": 2,
+            }
+        )
+    )
+    assert run_cli(["run", str(path), "--tracker", "csv", "--data-root", str(tmp_path)]) == 0
+    (run,) = (tmp_path / "argon" / "pair" / "tracking").iterdir()
+    assert (run / "metrics.csv").is_file() and (run / "run.json").is_file()
 
 
 # --- md-sim config ---------------------------------------------------------------------

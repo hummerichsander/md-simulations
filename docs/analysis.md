@@ -139,7 +139,7 @@ process, so a job costs about `n_replicas` plain runs of GPU time.
 ## Workspaces
 
 A repo that runs many systems can state its layout once in an `md-workspace.yaml` (`config_dir`,
-`data_root`, `run_store`, `site`), found by walking up from the cwd to the git root or named by
+`data_root`, `tracker`, `site`), found by walking up from the cwd to the git root or named by
 `$MD_WORKSPACE`; relative paths resolve against the descriptor's directory and `${VAR}` /
 `${VAR:-default}` expand from the environment (`data_root: ${MD_DATA_ROOT:-./data}`). Cluster facts
 (partitions, venv activation, modules) live in `sites/<site>.yaml` beside it, never in the package.
