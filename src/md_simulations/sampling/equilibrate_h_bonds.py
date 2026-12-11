@@ -50,6 +50,8 @@ from md_simulations.sampling.h_bond_system import (
     shard_bounds,
 )
 from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
+from md_simulations.tracking import TrackedRun, Tracker, load_tracker, record_outputs
+from md_simulations.workspace import WorkspaceError, WorkspaceNotFound, load_workspace
 
 
 def equilibrate_trajectory(
@@ -167,17 +169,33 @@ def equilibrate_trajectory(
     )
 
 
+def select_tracker(name: str | None) -> Tracker:
+    """Load the tracker: ``name``, else the workspace's ``tracker``, else ``csv``.
+
+    :raises WorkspaceError: If a workspace is found but invalid.
+    :raises ValueError: If no tracker has that name."""
+    if name is None:
+        try:
+            name = load_workspace().tracker
+        except WorkspaceNotFound:
+            name = "csv"
+    return load_tracker(name)
+
+
 def start_equilibration_run(
-    args: argparse.Namespace, config: SimulationConfig, friction: float, sigma: np.ndarray
-):
-    """Open the Beamtime run this job logs to, one per shard.
+    tracker: Tracker,
+    args: argparse.Namespace,
+    config: SimulationConfig,
+    friction: float,
+    sigma: np.ndarray,
+) -> TrackedRun:
+    """Open the run this job logs to, one per shard, rooted beside the output.
 
     :param sigma: The analytic per-bond widths, recorded as the reference the ratios are against."""
-    import beamtime
-
-    return beamtime.init(
-        dir=args.beamtime_group or config.tracking_group,
-        name=args.beamtime_name or args.out.stem,
+    return tracker.start(
+        root=args.out.parent,
+        group=args.tracking_group or config.tracking_group,
+        name=args.tracking_name or args.out.stem,
         tags=[config.engine, "equilibrate-h-bonds"],
         config={
             "tool": "equilibrate_h_bonds",
@@ -250,18 +268,23 @@ def main() -> None:
         "--data-root", default=None, help="Root for the config's paths (overrides MD_DATA_ROOT)."
     )
     parser.add_argument(
-        "--beamtime-group",
+        "--tracking-group",
         default=None,
-        help="Beamtime group for this job; defaults to the config's (i.e. the system).",
+        help="Tracking group for this job; defaults to the config's (i.e. the system).",
     )
     parser.add_argument(
-        "--beamtime-name",
+        "--tracking-name",
         default=None,
-        help="Beamtime run name; defaults to the output file's stem, so a sharded array lands as "
+        help="Tracking run name; defaults to the output file's stem, so a sharded array lands as "
         "one run per shard in the group.",
     )
     parser.add_argument(
-        "--no-beamtime", action="store_true", help="Do not register this job with Beamtime."
+        "--tracker",
+        default=None,
+        help="Tracker logging the job (overrides the workspace's tracker; default: csv).",
+    )
+    parser.add_argument(
+        "--no-tracking", action="store_true", help="Do not log this job to a tracker."
     )
     args = parser.parse_args()
 
@@ -277,6 +300,13 @@ def main() -> None:
             parser.error(f"{label} is empty; check for an unset variable in the command line")
         if not Path(path).is_file():
             parser.error(f"{label} does not exist: {path}")
+
+    tracker = None
+    if not args.no_tracking:
+        try:
+            tracker = select_tracker(args.tracker)
+        except (WorkspaceError, ValueError, TypeError) as err:
+            parser.error(f"tracker: {err}")
 
     config = load_config(args.config)
     data_root = resolve_data_root(config, args.data_root)
@@ -329,9 +359,11 @@ def main() -> None:
         + ", ".join(f"{label} x{len(idx)}" for label, idx in groups.items())
     )
 
-    run = None if args.no_beamtime else start_equilibration_run(args, config, friction, sigma)
+    run = (
+        None if tracker is None else start_equilibration_run(tracker, args, config, friction, sigma)
+    )
     if run is not None:
-        logger.info(f"Beamtime run: {run.name} ({run.id})")
+        logger.info(f"Tracking run: {run.name} ({run.id})")
     try:
         n, before, after, final = equilibrate_trajectory(
             args.trajectory,
@@ -379,9 +411,7 @@ def main() -> None:
         # single bond failed to converge, which the mean over 61 of them hides.
         run.log(final | {"frames": n}, step=n)
         run.event("equilibration finished", frames=n, **final)
-        if args.out.exists():
-            # referenced, not copied: this run is still a beamtime run until it moves to a tracker.
-            run.artifact(args.out, kind=args.out.suffix.lstrip("."), copy=False)
+        record_outputs(run, [args.out])
         run.finish()
 
 

@@ -1,5 +1,6 @@
 """Tests for the conditional equilibration of constrained bonds."""
 
+import json
 import logging
 from pathlib import Path
 
@@ -219,3 +220,72 @@ class TestShardBounds:
         """A selection with no frames in it is an error."""
         with pytest.raises(ValueError, match="empty selection"):
             shard_bounds(100, 0, 2, start=50, stop=50)
+
+
+class TestTracking:
+    """Tests for the run the command logs through a tracker."""
+
+    @pytest.fixture
+    def job(self, built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """Write the inputs of a two-frame job and run it from an empty directory.
+
+        :return: A function running the command with extra arguments and returning the output path."""
+        import mdtraj as md
+        import yaml
+
+        from md_simulations.sampling.equilibrate_h_bonds import main
+
+        config, _system, topology, _movers, _anchors, _r0, x = built
+        top = md.Topology.from_openmm(topology)
+        top_path = tmp_path / "built.pdb"
+        md.Trajectory(x.astype(np.float32), top).save_pdb(str(top_path))
+        traj_path = tmp_path / "in.trr"
+        md.Trajectory(np.repeat(x[None], 2, axis=0).astype(np.float32), top).save(str(traj_path))
+        config_path = tmp_path / "ala3.yaml"
+        config_path.write_text(yaml.safe_dump(config.model_dump(mode="json")))
+        out = tmp_path / "out" / "equilibrated.trr"
+        monkeypatch.chdir(tmp_path)
+
+        def run(*extra: str) -> Path:
+            argv = [
+                "md-sim-equilibrate-hbonds", str(config_path),
+                "--trajectory", str(traj_path), "--topology", str(top_path),
+                "-o", str(out), "--time", "0.005", "--platform", "Reference",
+                "--data-root", str(tmp_path), *extra,
+            ]  # fmt: skip
+            monkeypatch.setattr("sys.argv", argv)
+            main()
+            return out
+
+        return run
+
+    def test_default_tracker_writes_a_csv_run(self, job) -> None:
+        """Without a workspace the run lands in ``tracking/<stem>/`` beside the output."""
+        out = job()
+        directory = out.parent / "tracking" / out.stem
+        state = json.loads((directory / "run.json").read_text())
+        assert state["status"] == "finished"
+        assert state["name"] == out.stem
+        assert state["artifacts"] == [str(out.resolve())]
+        assert any(e["message"] == "equilibration finished" for e in state["events"])
+        rows = (directory / "metrics.csv").read_text().splitlines()
+        assert rows[0] == "step,key,value"
+        assert any("width/out_pm" in row for row in rows)
+
+    def test_tracking_name_and_group_override(self, job) -> None:
+        """``--tracking-name`` names the run directory and ``--tracking-group`` its group."""
+        out = job("--tracking-name", "shard-3", "--tracking-group", "mygroup")
+        state = json.loads((out.parent / "tracking" / "shard-3" / "run.json").read_text())
+        assert state["group"] == "mygroup"
+
+    def test_no_tracking_writes_nothing(self, job) -> None:
+        """``--no-tracking`` opens no run and creates no ``tracking/`` directory."""
+        out = job("--no-tracking")
+        assert out.exists()
+        assert not (out.parent / "tracking").exists()
+
+    def test_unknown_tracker_is_a_usage_error(self, job) -> None:
+        """A tracker name nothing provides stops the command before any work."""
+        with pytest.raises(SystemExit) as exc:
+            job("--tracker", "nonesuch")
+        assert exc.value.code == 2

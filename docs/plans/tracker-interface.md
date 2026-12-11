@@ -254,7 +254,7 @@ A behaviour-preserving move, so T4 can delete `core/tracking.py` without touchin
 `_execute_run` resolves the name in this order: `args.tracker`, then `load_workspace().tracker`, then `"csv"`. It
 calls `load_tracker` inside the existing deferred-import `try` and passes `tracker=` to `build_engine`.
 
-### T6. `equilibrate_h_bonds` logs through a Tracker (sonnet) — code
+### T6. `equilibrate_h_bonds` logs through a Tracker (sonnet) — code — **done**
 
 - **Touches:** `src/md_simulations/sampling/equilibrate_h_bonds.py` (`start_equilibration_run` 172–202, flags
   252–266, `main` 333–384); `tests/test_equilibrate_h_bonds.py`.

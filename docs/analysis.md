@@ -99,6 +99,10 @@ md-sim sampling equilibrate-hbonds x-unconstrained.yaml --trajectory traj.trr --
 `--time` (ps of dynamics per frame) and `--friction` are the two knobs below. A whole trajectory is
 an array job over shards, which a job script in the repo running the campaign provides.
 
+Each shard logs a tracker run named after its output file (`--tracking-name`, `--tracking-group`), rooted
+in the output's directory: the default `csv` tracker writes `tracking/<run>/` beside it. `--tracker NAME`
+picks another (default: the workspace's `tracker`, else `csv`); `--no-tracking` opens no run.
+
 The config must set `constraints: none` — it is both the only build carrying the bond terms and
 the only one OpenMM will freeze atoms in. Two numbers have to be measured rather than assumed, and
 they trade off: convergence is a **plateau in `--time`**, not agreement with `sqrt(kT/k)`
