@@ -285,7 +285,7 @@ calls `load_tracker` inside the existing deferred-import `try` and passes `track
 
 ## L. simulations (the lab repo)
 
-### L1. `BeamtimeTracker` in a lab package (sonnet + review) — code
+### L1. `BeamtimeTracker` in a lab package (sonnet + review) — code — **done**
 
 - **Touches:** (all in the simulations repo) `pyproject.toml` (add
   `[build-system]` hatchling, the `src/simulations_tracking` package, the entry point, `beamtime>=0.3.0` in
