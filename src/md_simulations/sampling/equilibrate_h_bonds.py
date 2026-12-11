@@ -50,7 +50,6 @@ from md_simulations.sampling.h_bond_system import (
     shard_bounds,
 )
 from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
-from md_simulations.tracking import record_outputs
 
 
 def equilibrate_trajectory(
@@ -380,7 +379,9 @@ def main() -> None:
         # single bond failed to converge, which the mean over 61 of them hides.
         run.log(final | {"frames": n}, step=n)
         run.event("equilibration finished", frames=n, **final)
-        record_outputs(run, [args.out])
+        if args.out.exists():
+            # referenced, not copied: this run is still a beamtime run until it moves to a tracker.
+            run.artifact(args.out, kind=args.out.suffix.lstrip("."), copy=False)
         run.finish()
 
 

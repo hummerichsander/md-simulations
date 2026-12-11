@@ -21,12 +21,12 @@ Data never lives in the package; a repo that runs simulations keeps it in its ow
 of precedence; nothing defaults it, and a run with none of them exits with an error naming all four.
 Trajectories are never committed.
 
-Every `md-sim run` is also logged with [Beamtime](https://hummerichsander.github.io/beamtime/): the
-config, the output directory, energies, temperature and speed every `report_interval` steps, the
-console output and references to the output files. The optional `tracking:` block of a config
-(`group`, `name`) sets where the run lands; `md-sim config schema` lists it, and the old `beamtime:`
-key is rejected. Where the store lives
-and how the groups are laid out is up to the repo running the campaign.
+Every `md-sim run` is also logged through a tracker: the config, the output directory, energies,
+temperature and speed every `report_interval` steps, events and references to the output files. The
+built-in `CsvTracker` writes `<output_dir>/tracking/<run>/` with `metrics.csv` and `run.json`. The
+optional `tracking:` block of a config (`group`, `name`) names the run and its group; `md-sim config
+schema` lists it, and the old `beamtime:` key is rejected. How the groups are laid out is up to the
+repo running the campaign.
 
 
 ## Commands

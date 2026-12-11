@@ -126,13 +126,13 @@ as for a plain run (`trajectory.dcd`, `energies.csv`, `forces.npy`, the two PDBs
 `simulation_summary.txt`, which gains a replica-exchange section), so downstream code does not
 change. The other temperatures write into `T01_360K/`, ... as `other_output` says, and
 `exchanges.csv` has one row per attempt: who sits at each temperature and which pairs swapped.
-Beamtime gets one run per temperature below `<group>/<name>`, each logging its swap acceptance
+The tracker gets one run per temperature below `<group>/<name>`, each logging its swap acceptance
 with the next temperature up, and the global round-trip count.
 
 `checkpoint_interval` writes `checkpoint/`. A rerun that finds one stops rather than overwrite it;
 continue with `md-sim run x.yaml --resume`. OpenMM checkpoints belong to the platform and
-OpenMM version that wrote them, so resume on the same kind of GPU node. The Beamtime runs are
-continued as a new attempt, not duplicated. Replicas currently run one after another in one
+OpenMM version that wrote them, so resume on the same kind of GPU node. The tracked runs are
+continued, not duplicated. Replicas currently run one after another in one
 process, so a job costs about `n_replicas` plain runs of GPU time.
 
 
