@@ -311,7 +311,7 @@ calls `load_tracker` inside the existing deferred-import `try` and passes `track
 `BeamtimeRun(TrackedRun)` wraps `beamtime.sdk.run.Run` and delegates `log`, `event`, `artifact(path, kind=suffix,
 copy=False)` and `finish`. Its `id` and `name` come from the wrapped run.
 
-### L2. Migrate the lab configs, workspace and job script (haiku) — code
+### L2. Migrate the lab configs, workspace and job script (haiku) — code — **done**
 
 - **Touches:** (all in the simulations repo) `configs/*.yaml` and `configs/templates/*.yaml` (the 48 `beamtime:` blocks
   become `tracking:`); `md-workspace.yaml` (`run_store: beamtime` becomes `tracker: beamtime`);
