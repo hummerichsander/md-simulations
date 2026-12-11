@@ -31,7 +31,7 @@ INSTRUCTIONS = (
     "and check an sbatch script before the user submits it. Every result carries 'ok' and the "
     "'workspace' it refers to; a failure is a result with ok=false and an 'error', not a "
     "transport error. Nothing here runs a simulation or submits a job; run state belongs to the "
-    "beamtime server."
+    "run-tracking server."
 )
 
 TOOL_DESCRIPTIONS: dict[str, str] = {

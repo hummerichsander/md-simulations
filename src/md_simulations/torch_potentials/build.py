@@ -70,8 +70,8 @@ def _build_openmm_system(
 
     :param data_root: Data root for resolving inputs, or ``None`` for the usual precedence.
     :raises NotImplementedError: If the config's engine has no calculator bridge."""
-    # Imported here, not at module scope: the engines pull in openmm and beamtime, and
-    # ``import md_simulations`` must stay free of both (the ``simulate`` extra).
+    # Imported here, not at module scope: the engines pull in openmm, and
+    # ``import md_simulations`` must stay free of it (the ``simulate`` extra).
     from md_simulations.engines import OpenMMEngine, build_engine
 
     root = resolve_data_root(config, str(data_root) if data_root is not None else None)

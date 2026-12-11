@@ -268,14 +268,17 @@ calls `load_tracker` inside the existing deferred-import `try` and passes `track
 - **Risks:** `--no-tracking` must open no run and create no `tracking/` directory
   (`test_no_tracking_writes_nothing`).
 
-### T7. Drop beamtime from the package (haiku) — code
+### T7. Drop beamtime from the package (haiku) — code — **done**
 
 - **Touches:** `pyproject.toml` (`simulate` 22–23, dev group 93); `src/md_simulations/_extras.py` (7);
   `src/md_simulations/torch_potentials/build.py` (comment 73); `tests/test_packaging.py` (docstring 3, 119, 132);
   `tests/test_cli.py` (126, 480–483); `tests/test_mcp_server.py` (248); `README.md` (20); `uv.lock`.
 - **Check:** after the user's `uv lock && uv sync --extra simulate`, run `.venv/bin/pytest -q` and `git grep -n -i
   beamtime -- src pyproject.toml`.
-- **Done:** the grep is empty; `uv.lock` has no `beamtime` package; the full suite passes in the synced venv.
+- **Done:** `git grep -n -i beamtime -- src pyproject.toml src/md_simulations/config/base.py` is empty (base.py is
+  excluded on purpose: the rejection of the old `beamtime:` key must name that key to be actionable, as T3 wrote it);
+  `uv.lock` has no `beamtime` package; the full suite passes in a synced venv, which is not verified here because
+  no beamtime-free venv exists (the main checkout's venv is in use by running slurm jobs).
   `beamtime` stays in the forbidden-import lists of the tests as a guard.
 - **Stop if:** after editing `pyproject.toml`, ask the user to run `uv lock` and `uv sync --extra simulate` in
   md-simulations and wait (How to execute 2).

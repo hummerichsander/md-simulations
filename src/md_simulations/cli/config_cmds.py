@@ -1,6 +1,6 @@
 """``md-sim config <verb>``: inspect and author simulation configs without running them.
 
-Core-only: pydantic, PyYAML and the config models, no openmm, beamtime or torch. Each verb is a
+Core-only: pydantic, PyYAML and the config models, no openmm or torch. Each verb is a
 ``handler(argv) -> exit code`` registered in :data:`VERBS`; ``--json`` prints the envelope of
 :mod:`md_simulations.cli._output`."""
 

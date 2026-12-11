@@ -4,7 +4,7 @@ from typing import NoReturn
 
 # Third-party modules that only the ``simulate`` extra installs. A ModuleNotFoundError
 # for one of these gets the install hint; any other missing module is left untouched.
-SIMULATE_MODULES: frozenset[str] = frozenset({"openmm", "beamtime", "tqdm", "mdtraj"})
+SIMULATE_MODULES: frozenset[str] = frozenset({"openmm", "tqdm", "mdtraj"})
 
 TORCH_POTENTIALS_HINT = (
     "needs the 'torch-potentials' extra: install with "

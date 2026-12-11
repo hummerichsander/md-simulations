@@ -19,8 +19,6 @@ dependencies = [
 [project.optional-dependencies]
 # Every engine, `md-sim run` and `md_simulations.core`.
 simulate = [
-# Pinned floor: batched CGSchNet replicas use beamtime's internal run API (core/tracking.py).
-    "beamtime>=0.3.0",
     "openmm>=8.4.0.post2",
     "mdtraj>=1.10.3",
     "tqdm>=4.67.1",
@@ -60,7 +58,7 @@ analysis = [
 ]
 # Trajectory/structure prep, no openmm. The CGSchNet scripts need `cgschnet-dataset`.
 prep = ["mdtraj>=1.10.3", "networkx>=3.0"]
-# Differentiable torch potentials: no openmm, no beamtime; torch is unpinned (see cu130).
+# Differentiable torch potentials: no openmm; torch is unpinned (see cu130).
 torch-potentials = ["torch>=2.0", "ase>=3.22", "mdtraj>=1.10.3"]
 # AMBER/AWSEM configs through build_potential: the torch wrapper plus the MD stack.
 openmm-potentials = [
@@ -91,7 +89,6 @@ dev = [
     "ruff>=0.14.10",
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
-    "beamtime[serve]>=0.1.1",
 ]
 
 [project.scripts]
