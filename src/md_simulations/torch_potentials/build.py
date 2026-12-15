@@ -194,7 +194,7 @@ def _build_cgschnet_potential(
         logger.addHandler(logging.NullHandler())
 
     try:
-        from md_simulations.torch_potentials.cgschnet import CGSchNetPotential
+        from md_simulations.cgschnet.potential import CGSchNetPotential
     except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
         raise ModuleNotFoundError(f"building a potential {EXTRA_HINT}") from exc
 

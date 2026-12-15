@@ -1,13 +1,13 @@
 """Fit the fixed priors of a CGSchNet and write its mlcg inputs.
 
-Takes a force-matching dataset from :mod:`.cgschnet_dataset` (built *without*
+Takes a force-matching dataset from :mod:`.dataset` (built *without*
 ``--cgschnet-config``) and writes ``priors.pt``, ``<name>_bysegment.h5`` (delta forces in
 contiguous blocks per run) and ``configurations.pt`` (a few ``AtomicData`` frames).
 
 ``--scheme graph`` reads the CG topology off the all-atom bond graph, which suits any bead set;
 ``--scheme protein`` reproduces mlcg's transferable protein terms and avoids the stiff dihedrals of
 the generic scheme on N CA CB C O. The topology helpers are in :mod:`.cg_topology`, the reference
-merge in :mod:`.priors_merge`, the command lines in :mod:`md_simulations.cli.cgschnet_priors_cli`."""
+merge in :mod:`.priors_merge`, the command lines in :mod:`md_simulations.cgschnet.priors_cli`."""
 
 import fnmatch
 import glob
@@ -23,7 +23,14 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from md_simulations.prep.cg_topology import (
+from md_simulations.cgschnet.finetune import write_multi_h5
+from md_simulations.cgschnet.priors_merge import (
+    drop_unfit_keys,
+    merge_priors,
+    prior_coverage,
+    prior_modules,
+)
+from md_simulations.cgschnet.topology import (
     CGMolecule,
     atomic_data,
     bead_types,
@@ -36,15 +43,8 @@ from md_simulations.prep.cg_topology import (
     term_order,
     union_terms,
 )
-from md_simulations.prep.cgschnet_finetune import write_multi_h5
-from md_simulations.prep.priors_merge import (
-    drop_unfit_keys,
-    merge_priors,
-    prior_coverage,
-    prior_modules,
-)
 
-logger = logging.getLogger("md_simulations.prep.cgschnet_priors")
+logger = logging.getLogger("md_simulations.cgschnet.priors")
 
 KB_KCAL = 0.0019872041
 
@@ -369,7 +369,7 @@ def build_priors(
 ) -> dict[str, object]:
     """Fit the priors of a dataset and write ``priors.pt``, the h5 and ``configurations.pt``.
 
-    :param dataset_dir: Output directory of :mod:`.cgschnet_dataset` (no prior subtracted).
+    :param dataset_dir: Output directory of :mod:`.dataset` (no prior subtracted).
     :param scheme: ``"graph"`` for terms read off the all-atom bond graph (any bead set), ``"protein"``
         for the transferable model's terms on N CA CB C O.
     :param chunk: Frames per prior-force forward; lower it when a large molecule runs out of memory.

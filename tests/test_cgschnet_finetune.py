@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 
 pytest.importorskip("h5py")
-# cgschnet_finetune imports torch at module scope, so the whole file needs it.
+# cgschnet.finetune imports torch at module scope, so the whole file needs it.
 torch = pytest.importorskip("torch")
 
-from md_simulations.prep.cgschnet_finetune import write_multi_h5
+from md_simulations.cgschnet.finetune import write_multi_h5
 
 
 class _Dummy(torch.nn.Module):
@@ -103,7 +103,7 @@ def test_write_prior_model_drops_only_schnet(tmp_path):
     import torch
     from mlcg.nn.gradients import SumOut
 
-    from md_simulations.prep.cgschnet_finetune import write_prior_model
+    from md_simulations.cgschnet.finetune import write_prior_model
 
     model = SumOut(torch.nn.ModuleDict({"SchNet": _Dummy(1.0), "Bonds": _Dummy(2.0)}))
     src = tmp_path / "model.pt"
@@ -120,7 +120,7 @@ def test_write_prior_model_raises_without_schnet(tmp_path):
     import torch
     from mlcg.nn.gradients import SumOut
 
-    from md_simulations.prep.cgschnet_finetune import write_prior_model
+    from md_simulations.cgschnet.finetune import write_prior_model
 
     model = SumOut(torch.nn.ModuleDict({"Bonds": torch.nn.Linear(1, 1)}))
     src = tmp_path / "model.pt"

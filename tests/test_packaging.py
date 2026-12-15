@@ -86,6 +86,18 @@ def test_import_order_both_ways(first: str) -> None:
 
 
 @needs_torch
+def test_cgschnet_potential_imports_before_torch_potentials() -> None:
+    """The potential module imports first without a cycle, and the package still exports its class."""
+    proc = _run(
+        "import md_simulations.cgschnet.potential as p\n"
+        "import md_simulations.torch_potentials as tp\n"
+        "assert tp.CGSchNetPotential is p.CGSchNetPotential\n"
+        "from md_simulations.torch_potentials import CGSchNetPotential\n"
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@needs_torch
 def test_openmm_engine_dispatch_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
     """The deferred import keeps the ``OpenMMEngine`` check and the engine factory live."""
     import md_simulations.engines as engines
@@ -139,14 +151,22 @@ def test_engines_without_openmm_names_the_simulate_extra() -> None:
     assert proc.stdout.split() == ["ok"]
 
 
+def test_cgschnet_package_imports_no_torch_or_mlcg() -> None:
+    """``import md_simulations.cgschnet`` is a docstring: no torch, mlcg or other forbidden package."""
+    assert _loaded_forbidden("md_simulations.cgschnet") == []
+    proc = _run("import md_simulations.cgschnet, sys; print('mlcg' in sys.modules)")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["False"]
+
+
 def test_core_numpy_submodules_import_without_openmm() -> None:
-    """Without openmm, core imports and its numpy-only submodules resolve, as prep/cgschnet_dataset.py requires."""
+    """Without openmm, core imports and its numpy-only submodules resolve, as cgschnet/dataset.py requires."""
     proc = _run(
         _BLOCK_SIMULATE + "import md_simulations.core\n"
         "from md_simulations.core.forces import FORCES_FILE, ForceWriter, read_forces\n"
         "from md_simulations.core.replica_exchange import swap_probability\n"
         "from md_simulations.core.logging import setup_logger\n"
-        "import md_simulations.prep.migrate_forces, md_simulations.prep.cgschnet_dataset\n"
+        "import md_simulations.prep.migrate_forces, md_simulations.cgschnet.dataset\n"
         "assert 'openmm' not in sys.modules\n"
         "print('ok')\n"
     )

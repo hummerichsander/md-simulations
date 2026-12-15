@@ -1,4 +1,4 @@
-"""Prior forces, mlcg embeddings and the ``.h5`` writer for ``cgschnet_dataset``.
+"""Prior forces, mlcg embeddings and the ``.h5`` writer for :mod:`.dataset`.
 
 Everything here is in Angstrom and kcal/mol, like the rest of the dataset builder."""
 
@@ -9,7 +9,7 @@ from pathlib import Path
 import mdtraj as md
 import numpy as np
 
-logger = logging.getLogger("md_simulations.prep.cgschnet_dataset")
+logger = logging.getLogger("md_simulations.cgschnet.dataset")
 
 # OpenMM nm / kJ mol^-1 nm^-1  ->  aggforce Angstrom / kcal mol^-1 A^-1
 NM_TO_ANGSTROM = 10.0
@@ -35,13 +35,13 @@ def prior_forces_from_config(
 
     import torch
 
-    from md_simulations.config.load import load_config
-    from md_simulations.torch_potentials.cgschnet import (
+    from md_simulations.cgschnet.potential import (
         CGSchNetPotential,
         bead_permutation,
         prune_empty_terms,
         unwrap_energy_models,
     )
+    from md_simulations.config.load import load_config
 
     config = load_config(str(cgschnet_config))
     topology = md.load(str(bead_pdb)).topology
@@ -127,9 +127,9 @@ def cg_embeddings(cgschnet_config: Path, data_root: Path, bead_pdb: Path) -> np.
 
     import torch
 
+    from md_simulations.cgschnet.embeddings import extract_atom_types
+    from md_simulations.cgschnet.potential import bead_permutation
     from md_simulations.config.load import load_config
-    from md_simulations.prep.cgschnet_embeddings import extract_atom_types
-    from md_simulations.torch_potentials.cgschnet import bead_permutation
 
     config = load_config(str(cgschnet_config))
     configurations = torch.load(

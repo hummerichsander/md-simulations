@@ -9,13 +9,25 @@ from md_simulations.torch_potentials.build import (
     build_potential,
     build_potential_terms,
 )
-from md_simulations.torch_potentials.cgschnet import CGSchNetPotential
 from md_simulations.torch_potentials.potential import Potential
 from md_simulations.torch_potentials.protocol import PotentialLike
 from md_simulations.torch_potentials.resampled import (
     ResampledBondPotential,
     build_resampled_bond_potential,
 )
+
+
+def __getattr__(name: str):
+    """Resolve ``CGSchNetPotential`` on first use.
+
+    ``cgschnet.potential`` imports ``torch_potentials.bridge``, so an eager import here would be circular
+    whenever ``md_simulations.cgschnet.potential`` is imported first."""
+    if name == "CGSchNetPotential":
+        from md_simulations.cgschnet.potential import CGSchNetPotential
+
+        return CGSchNetPotential
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "CGSchNetPotential",

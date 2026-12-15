@@ -51,7 +51,7 @@ def build_engine(
 
             return AwsemEngine(config, data_root, logger, resume, tracker=tracker)
         case "cgschnet":
-            from md_simulations.engines.cgschnet import CGSchNetEngine
+            from md_simulations.cgschnet.engine import CGSchNetEngine
 
             return CGSchNetEngine(config, data_root, logger, resume, tracker=tracker)
         case "gromacs_native":

@@ -19,16 +19,16 @@ from typing import Literal
 import mdtraj as md
 import numpy as np
 
-from md_simulations.core.forces import FORCES_FILE, count_frames, read_forces
-from md_simulations.prep.cgschnet_dataset_io import (
+from md_simulations.cgschnet.dataset_io import (
     KJNM_TO_KCALA,
     NM_TO_ANGSTROM,
     cg_embeddings,
     prior_forces_from_config,
     write_h5,
 )
+from md_simulations.core.forces import FORCES_FILE, count_frames, read_forces
 
-logger = logging.getLogger("md_simulations.prep.cgschnet_dataset")
+logger = logging.getLogger("md_simulations.cgschnet.dataset")
 
 ForceMap = Literal["slice_optimize", "slice_aggregate"]
 

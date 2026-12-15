@@ -73,11 +73,11 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   eagerly and may need their extra: `md_simulations.torch_potentials` imports torch,
   the `md_simulations.core` submodules import openmm (except the numpy-only `core.forces`,
   `core.replica_exchange`, `core.logging`, which `prep/migrate_forces.py` and
-  `prep/cgschnet_dataset.py` rely on), and only `md_simulations.engines` raises
+  `cgschnet/dataset.py` rely on), and only `md_simulations.engines` raises
   `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`). Import them inside the function
   that needs them, never at module scope in `config`, `workspace`, `preflight` or `cli`.
-  `core/__init__` is a docstring and `torch_potentials/__init__` a plain eager re-export (no lazy
-  table); import from the defining submodule (`md_simulations.core.integrators`).
+  `core/__init__` is a docstring and `torch_potentials/__init__` an eager re-export (its one lazy name
+  is `CGSchNetPotential`, see below); import from the defining submodule (`md_simulations.core.integrators`).
   `md_simulations/_extras.py` (stdlib only) is the one home for the install hints:
   `extra_hint`, `TORCH_POTENTIALS_HINT`, `CGSCHNET_HINT`, `SIMULATE_MODULES` and
   `reraise_missing_extra`. `tests/test_packaging.py` pins the invariant.
@@ -142,18 +142,22 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `calculators/` — never a change to `Potential` or `bridge`. `protocol.py` holds `PotentialLike`,
   the contract both potentials satisfy. The exception is an engine whose native representation
   is *already* a differentiable, batched torch module: `cgschnet` therefore ships a
-  `CGSchNetPotential` in `cgschnet.py`, dispatched from `build_potential`, and still
+  `CGSchNetPotential` in `cgschnet/potential.py`, dispatched from `build_potential`, and still
   touches neither `Potential` nor `bridge`. It imports torch only — mlcg arrives via
   `torch.load` at build time, so the module stays importable without the extra. It always runs
   mlcg eagerly: the cuda-graph and compile paths and the `dim_size` scatter patch were removed
   once mlcg 0.3.0 made them redundant, and `prune_empty_terms` stays because mlcg's
   `QuarticBonds` still scatters without `dim_size`.
-- `src/md_simulations/prep/` — dataset and prior builders. `cgschnet_dataset.py` keeps `write_h5`,
-  `cg_embeddings` and `prior_forces_from_config` in `cgschnet_dataset_io.py`; `cgschnet_priors.py`
-  (the fitting) imports `cg_topology.py` (CG molecules, beads, neighbour lists) and
-  `priors_merge.py` (merging and coverage of fitted priors), and the `cgschnet-priors` mains live in
-  `cli/cgschnet_priors_cli.py`. `analysis/basins*.py` and `sampling/*h_bond*.py` are likewise split
-  by concern, each keeping its CLI `main()` where its entry point already pointed.
+- `src/md_simulations/cgschnet/` — everything CGSchNet, one subpackage whose `__init__` is a docstring
+  (importing it imports no torch): `engine.py` (`CGSchNetEngine`), `potential.py` (`CGSchNetPotential`),
+  `map.py`, `embeddings.py`, `reexport.py`, `finetune.py`, `dataset.py` (with `write_h5`, `cg_embeddings`
+  and `prior_forces_from_config` in `dataset_io.py`) and `priors.py` (the fitting), which imports
+  `topology.py` (CG molecules, beads, neighbour lists) and `priors_merge.py` (merging and coverage of fitted
+  priors); the `cgschnet-priors` mains live in `priors_cli.py`. `torch_potentials` exposes
+  `CGSchNetPotential` through a module `__getattr__`, because `potential.py` imports `torch_potentials.bridge`
+  and an eager import would be circular. `src/md_simulations/prep/` holds the other dataset builders.
+  `analysis/basins*.py` and `sampling/*h_bond*.py` are split by concern, each keeping its CLI `main()` where
+  its entry point already pointed.
 - This repo is the package only: `src/`, `tests/`, `examples/`, `docs/`. The per-system configs,
   the orchestration slurm scripts, the Beamtime tracker and store, `md-workspace.yaml` and `sites/<site>.yaml`
   live in the sibling `simulations` repo (`../simulations`), which installs this package and keeps the

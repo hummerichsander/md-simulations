@@ -168,7 +168,7 @@ def test_cgschnet_writer_logs_each_replica(tmp_path: Path) -> None:
     """The CGSchNet trajectory writer logs every saved frame to its replica's run."""
     import numpy as np
 
-    from md_simulations.engines.cgschnet import _IncrementalTrajectoryWriter
+    from md_simulations.cgschnet.engine import _IncrementalTrajectoryWriter
 
     config = CGSchNetConfig(
         system="ala5",

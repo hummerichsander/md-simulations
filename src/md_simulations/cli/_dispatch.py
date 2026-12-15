@@ -14,22 +14,22 @@ VERBS: dict[str, tuple[str, str, str]] = {
     ),
     "cgschnet-map": (
         "prep",
-        "md_simulations.prep.cgschnet_map:main",
+        "md_simulations.cgschnet.map:main",
         "Build the CG structure and embeddings a CGSchNet run needs from a PDB.",
     ),
     "cgschnet-embeddings": (
         "prep",
-        "md_simulations.prep.cgschnet_embeddings:main",
+        "md_simulations.cgschnet.embeddings:main",
         "Recover CGSchNet bead embeddings from a distributed artifact.",
     ),
     "cgschnet-reexport": (
         "prep",
-        "md_simulations.prep.cgschnet_reexport:main",
+        "md_simulations.cgschnet.reexport:main",
         "Re-export a legacy CGSchNet/mlcg checkpoint for the current stack.",
     ),
     "cgschnet-dataset": (
         "prep",
-        "md_simulations.prep.cgschnet_dataset:main",
+        "md_simulations.cgschnet.dataset:main",
         "Build a CGSchNet force-matching dataset from an all-atom run.",
     ),
     "migrate-forces": (
@@ -39,17 +39,17 @@ VERBS: dict[str, tuple[str, str, str]] = {
     ),
     "cgschnet-finetune": (
         "prep",
-        "md_simulations.prep.cgschnet_finetune:main",
+        "md_simulations.cgschnet.finetune:main",
         "Fine-tuning helpers for the CGSchNet transferable checkpoint.",
     ),
     "cgschnet-priors": (
         "prep",
-        "md_simulations.cli.cgschnet_priors_cli:main",
+        "md_simulations.cgschnet.priors_cli:main",
         "Fit the priors of a CGSchNet trained from scratch.",
     ),
     "cgschnet-transferable-priors": (
         "prep",
-        "md_simulations.cli.cgschnet_priors_cli:main_transferable",
+        "md_simulations.cgschnet.priors_cli:main_transferable",
         "Fit the transferable protein priors across many peptide topologies.",
     ),
     "tica": (

@@ -20,7 +20,7 @@ pytest.importorskip("mlcg", reason="requires the 'cgschnet-potentials' extra")
 import mdtraj as md  # noqa: E402
 from torch_geometric.data.collate import collate  # noqa: E402
 
-from md_simulations.prep.cgschnet_embeddings import extract_atom_types  # noqa: E402
+from md_simulations.cgschnet.embeddings import extract_atom_types  # noqa: E402
 from md_simulations.torch_potentials import build_potential  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"

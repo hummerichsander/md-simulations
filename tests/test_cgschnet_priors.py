@@ -8,18 +8,18 @@ md = pytest.importorskip("mdtraj")
 torch = pytest.importorskip("torch")
 pytest.importorskip("mlcg")
 
-from md_simulations.prep import cg_topology as cgt
-from md_simulations.prep import cgschnet_priors as cgp
-from md_simulations.prep import priors_merge as pm
-from md_simulations.prep.cg_topology import (
+from md_simulations.cgschnet import priors as cgp
+from md_simulations.cgschnet import priors_merge as pm
+from md_simulations.cgschnet import topology as cgt
+from md_simulations.cgschnet.dataset import bead_indices
+from md_simulations.cgschnet.priors import build_priors, fit_priors, fit_protein_priors
+from md_simulations.cgschnet.topology import (
     bead_types,
     cg_bonds,
     cg_topology,
     prior_neighbor_lists,
     protein_neighbor_lists,
 )
-from md_simulations.prep.cgschnet_dataset import bead_indices
-from md_simulations.prep.cgschnet_priors import build_priors, fit_priors, fit_protein_priors
 
 # AL_CG_MAP on the heavy atoms of _alanine_dipeptide(): ACE C, ALA N CA CB C, NME N.
 BEADS = np.array([1, 3, 4, 5, 6, 8])
@@ -141,7 +141,7 @@ def test_graph_fit_is_finite_with_a_stiff_omega() -> None:
 
     priors = fit_priors(coords, types, masses, lists, 330.0)
 
-    from md_simulations.prep.cgschnet_priors import prior_forces
+    from md_simulations.cgschnet.priors import prior_forces
 
     forces = prior_forces(priors, coords, types, masses, lists)
     assert set(priors) == {"bonds", "angles", "dihedrals", "omega", "repulsion"}
@@ -309,7 +309,7 @@ def test_protein_fit_is_finite() -> None:
 
     priors = fit_protein_priors(coords, types, masses, lists, 330.0)
 
-    from md_simulations.prep.cgschnet_priors import prior_forces
+    from md_simulations.cgschnet.priors import prior_forces
 
     forces = prior_forces(priors, coords, types, masses, lists)
     assert np.isfinite(forces).all()

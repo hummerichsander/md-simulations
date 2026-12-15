@@ -18,7 +18,7 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from md_simulations.torch_potentials.cgschnet import (
+from md_simulations.cgschnet.potential import (
     CGSchNetPotential,
     _check_backbone_embeddings,
     bead_permutation,
@@ -574,7 +574,7 @@ def test_module_does_not_import_mlcg() -> None:
     """Importing the module must not pull in mlcg or torch-geometric; run in a subprocess, since this session may already have imported mlcg."""
     code = (
         "import sys, importlib;"
-        "importlib.import_module('md_simulations.torch_potentials.cgschnet');"
+        "importlib.import_module('md_simulations.cgschnet.potential');"
         "assert 'mlcg' not in sys.modules, 'mlcg imported';"
         "assert 'torch_geometric' not in sys.modules, 'torch_geometric imported';"
         "print('ok')"

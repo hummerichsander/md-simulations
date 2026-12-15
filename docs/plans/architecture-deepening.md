@@ -204,7 +204,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 
 ## I. Structure
 
-### I1. A cgschnet subpackage (sonnet + review) — code
+### I1. A cgschnet subpackage (sonnet + review) — code — **done**
 
 - **Touches:** move with `git mv` into new `src/md_simulations/cgschnet/`:
   - `src/md_simulations/engines/cgschnet.py` → `engine.py`

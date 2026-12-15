@@ -2,7 +2,7 @@
 
 The counterpart to ``openmm_all_atom.py`` for the native-torch route: cgschnet has no
 ASE calculator, so ``build_potential`` returns a
-:class:`~md_simulations.torch_potentials.cgschnet.CGSchNetPotential` directly. The
+:class:`~md_simulations.cgschnet.potential.CGSchNetPotential` directly. The
 frontend is unchanged -- positions in nm, energies in kJ/mol, forces from
 ``backward()`` -- which is the point of the shared ``PotentialLike`` contract.
 

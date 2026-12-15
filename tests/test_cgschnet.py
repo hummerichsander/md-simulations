@@ -4,10 +4,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from md_simulations.cgschnet.embeddings import extract_atom_types, residue_type_table
+from md_simulations.cgschnet.map import build_cg_structure, load_mapping
 from md_simulations.config.base import CGSchNetConfig
 from md_simulations.engines import build_engine
-from md_simulations.prep.cgschnet_embeddings import extract_atom_types, residue_type_table
-from md_simulations.prep.cgschnet_map import build_cg_structure, load_mapping
 
 
 def _config() -> CGSchNetConfig:
@@ -102,7 +102,7 @@ def test_residue_type_table() -> None:
 
 def test_cgschnet_dispatch() -> None:
     """Selecting the cgschnet engine dispatches to CGSchNetEngine without importing torch or mlcg."""
-    from md_simulations.engines.cgschnet import CGSchNetEngine
+    from md_simulations.cgschnet.engine import CGSchNetEngine
 
     engine = build_engine(_config(), Path("/data"), logging.getLogger("test"))
     assert isinstance(engine, CGSchNetEngine)
@@ -110,7 +110,7 @@ def test_cgschnet_dispatch() -> None:
 
 def test_mlcg_time_units() -> None:
     """One AKMA time unit is 48.89 fs in kcal/mol and 100 fs in kJ/mol; friction scales inversely."""
-    from md_simulations.engines.cgschnet import mlcg_time_units
+    from md_simulations.cgschnet.engine import mlcg_time_units
 
     dt, friction = mlcg_time_units(0.04888821, 1.0, "kcal/mol")
     assert dt == pytest.approx(1.0, rel=1e-6)

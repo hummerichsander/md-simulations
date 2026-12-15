@@ -2,7 +2,7 @@
 """Recover CGSchNet bead embeddings (atom types) from a distributed artifact.
 
 Reads the CG ``atom_types`` out of a released model's ``configurations/*.pt`` into a ``.npy`` the
-``cgschnet`` engine consumes, and with ``--pdb`` also writes a ``cgschnet_map``-compatible
+``cgschnet`` engine consumes, and with ``--pdb`` also writes a ``map``-compatible
 residue -> type mapping JSON. Only the checkpoint loading needs PyTorch."""
 
 import argparse
@@ -116,7 +116,7 @@ def main() -> None:
     parser.add_argument(
         "--mapping-out",
         default=None,
-        help="Write a cgschnet_map-compatible mapping JSON (requires --pdb).",
+        help="Write a map-compatible mapping JSON (requires --pdb).",
     )
     args = parser.parse_args()
 

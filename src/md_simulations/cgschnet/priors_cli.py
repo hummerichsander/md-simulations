@@ -7,11 +7,11 @@ import logging
 import sys
 from pathlib import Path
 
-from md_simulations.prep.cgschnet_priors import build_priors, build_transferable_priors
+from md_simulations.cgschnet.priors import build_priors, build_transferable_priors
 
 PRIORS_DESCRIPTION = """Fit the fixed priors of a CGSchNet trained from scratch, and write its mlcg inputs.
 
-Takes a force-matching dataset from :mod:`.cgschnet_dataset` (built *without*
+Takes a force-matching dataset from :mod:`.dataset` (built *without*
 ``--cgschnet-config``) and writes ``priors.pt``, ``<name>_bysegment.h5`` (delta forces in
 contiguous blocks per run) and ``configurations.pt`` (a few ``AtomicData`` frames).
 

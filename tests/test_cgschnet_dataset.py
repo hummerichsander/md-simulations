@@ -3,8 +3,7 @@ import pytest
 
 mdtraj = pytest.importorskip("mdtraj")
 
-from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
-from md_simulations.prep.cgschnet_dataset import (
+from md_simulations.cgschnet.dataset import (
     _summary_constraints,
     _summary_temperature,
     bead_indices,
@@ -14,7 +13,8 @@ from md_simulations.prep.cgschnet_dataset import (
     project_run,
     read_all_atom,
 )
-from md_simulations.prep.cgschnet_dataset_io import KJNM_TO_KCALA, NM_TO_ANGSTROM
+from md_simulations.cgschnet.dataset_io import KJNM_TO_KCALA, NM_TO_ANGSTROM
+from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
 
 BEAD_NAMES = ["N", "CA", "CB", "C", "O"]
 
@@ -231,7 +231,7 @@ def test_summary_temperature_is_parsed(tmp_path):
 
 def test_write_h5_sets_the_attributes_mlcg_requires(tmp_path):
     h5py = pytest.importorskip("h5py")
-    from md_simulations.prep.cgschnet_dataset_io import write_h5
+    from md_simulations.cgschnet.dataset_io import write_h5
 
     coords = np.zeros((7, 5, 3), dtype=np.float32)
     delta = np.ones((7, 5, 3), dtype=np.float32)
@@ -250,7 +250,7 @@ def test_write_h5_sets_the_attributes_mlcg_requires(tmp_path):
 
 def test_write_h5_rejects_mismatched_embeddings(tmp_path):
     pytest.importorskip("h5py")
-    from md_simulations.prep.cgschnet_dataset_io import write_h5
+    from md_simulations.cgschnet.dataset_io import write_h5
 
     with pytest.raises(ValueError, match="entries but"):
         write_h5(
@@ -268,7 +268,7 @@ def test_written_h5_loads_through_mlcg(tmp_path):
     pytest.importorskip("mlcg")
     from mlcg.datasets.h5_dataset import MetaSet
 
-    from md_simulations.prep.cgschnet_dataset_io import write_h5
+    from md_simulations.cgschnet.dataset_io import write_h5
 
     n_frames, n_beads = 12, 5
     rng = np.random.default_rng(0)
@@ -289,9 +289,7 @@ def test_written_h5_loads_through_mlcg(tmp_path):
 
 def test_embedding_order_uses_an_inverse_scatter():
     """Pins the bead_permutation direction on a permuted case, since trp-cage's identity permutation cannot tell scatter from gather."""
-    bead_permutation = pytest.importorskip(
-        "md_simulations.torch_potentials.cgschnet"
-    ).bead_permutation
+    bead_permutation = pytest.importorskip("md_simulations.cgschnet.potential").bead_permutation
 
     model_top = mdtraj.Topology()
     chain = model_top.add_chain()
