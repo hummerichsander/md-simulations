@@ -445,7 +445,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 3. The three engines and both CLIs use them. `equilibrate_h_bonds.start_equilibration_run` keeps its own
    `tracker.start` call, because its config is the tool's, not a simulation's.
 
-### N2. One metric vocabulary (sonnet) — code
+### N2. One metric vocabulary (sonnet) — code — **done**
 
 - **Touches:** `src/md_simulations/core/thermo.py`, `src/md_simulations/core/reporters.py`
   (`TrackerReporter.report` 131-147), `src/md_simulations/core/remd.py` (`_log_runs` 483-505),

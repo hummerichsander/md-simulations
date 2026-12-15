@@ -21,7 +21,6 @@ import logging
 import math
 import os
 import struct
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -42,7 +41,7 @@ from md_simulations.core.replica_exchange import (
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.system import BuiltSystem
-from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
+from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_metrics
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun
 
@@ -262,7 +261,7 @@ class ReplicaExchange:
         self.stats = ExchangeStats(len(self.temperatures))
         self.writers: list[FrameWriter | None] = []
         self._exchanges = None
-        self._last_log: tuple[float, float] | None = None
+        self._clocks = [SpeedClock() for _ in runs]
 
     @property
     def indices(self) -> range:
@@ -473,24 +472,15 @@ class ReplicaExchange:
 
     def _log_runs(self, states: list[openmm.State]) -> None:
         """Log every temperature's state, and the exchange statistics, to its tracked run."""
-        now = time.time()
-        ps = states[0].getTime().value_in_unit(unit.picosecond)
-        speed = None
-        if self._last_log is not None and now > self._last_log[0]:
-            speed = (ps - self._last_log[1]) * 86.4 / (now - self._last_log[0])
-        self._last_log = (now, ps)
         for k, (run, state) in enumerate(zip(self.runs, states)):
-            potential = state.getPotentialEnergy().value_in_unit(_KJ)
-            kinetic = state.getKineticEnergy().value_in_unit(_KJ)
-            values = {
-                "energy/potential": potential,
-                "energy/kinetic": kinetic,
-                "energy/total": potential + kinetic,
-                "temperature": kinetic_temperature(kinetic, self.dof),
-                "exchange/round_trips": self.stats.round_trips,
-            }
-            if speed is not None:
-                values["speed/ns_per_day"] = speed
+            values = state_metrics(
+                state.getPotentialEnergy().value_in_unit(_KJ),
+                state.getKineticEnergy().value_in_unit(_KJ),
+                self.dof,
+                self._clocks[k],
+                state.getTime().value_in_unit(unit.picosecond),
+            )
+            values["exchange/round_trips"] = self.stats.round_trips
             if k < len(self.temperatures) - 1:
                 values["exchange/acceptance"] = self.stats.acceptance(k)
             run.log(values, step=self.step)

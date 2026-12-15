@@ -1,6 +1,5 @@
 import logging
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +9,7 @@ import openmm.app as app
 import openmm.unit as unit
 
 from md_simulations.core.forces import ForceWriter
-from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
+from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_metrics
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun
 
@@ -121,7 +120,7 @@ class TrackerReporter:
         self.run = run
         self.report_interval = report_interval
         self.dof: int | None = None
-        self.last: tuple[float, float] | None = None
+        self.clock = SpeedClock()
 
     def describeNextReport(self, simulation: app.Simulation) -> dict[str, Any]:
         """Ask for energies at the next multiple of the report interval."""
@@ -134,15 +133,11 @@ class TrackerReporter:
             self.dof = degrees_of_freedom(simulation.system)
         potential = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
         kinetic = state.getKineticEnergy().value_in_unit(unit.kilojoule_per_mole)
-        values = {
-            "energy/potential": potential,
-            "energy/kinetic": kinetic,
-            "energy/total": potential + kinetic,
-            "temperature": kinetic_temperature(kinetic, self.dof),
-        }
-
-        now, ps = time.time(), state.getTime().value_in_unit(unit.picosecond)
-        if self.last is not None and now > self.last[0]:
-            values["speed/ns_per_day"] = (ps - self.last[1]) * 86.4 / (now - self.last[0])
-        self.last = (now, ps)
+        values = state_metrics(
+            potential,
+            kinetic,
+            self.dof,
+            self.clock,
+            state.getTime().value_in_unit(unit.picosecond),
+        )
         self.run.log(values, step=simulation.currentStep)

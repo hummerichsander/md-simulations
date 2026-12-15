@@ -24,6 +24,7 @@ from md_simulations.core.replica_exchange import (
     geometric_ladder,
     swap_probability,
 )
+from md_simulations.core.thermo import state_metrics
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
 TEMPERATURES = [300.0, 400.0, 550.0]
@@ -315,6 +316,8 @@ def test_remd_smoke(tmp_path: Path, other_output: str) -> None:
         assert list(logged) == list(range(4, 41, 4))
         assert all(row["temperature"] > 0 for row in logged.values())
         assert all("exchange/round_trips" in row for row in logged.values())
+        shared = set(state_metrics(0.0, 0.0, 1, None))
+        assert all(shared <= set(row) for row in logged.values())
         has_upper = d.name != "T02_550K"
         assert all(("exchange/acceptance" in row) == has_upper for row in logged.values())
 

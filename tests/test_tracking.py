@@ -10,7 +10,7 @@ import pytest
 from openmm import Vec3
 
 from md_simulations.config.base import AmberConfig, CGSchNetConfig
-from md_simulations.core.thermo import degrees_of_freedom
+from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_metrics
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 from md_simulations.tracking import CsvTracker, TrackerError, open_runs, select_tracker
 
@@ -278,3 +278,23 @@ def test_select_tracker_wraps_every_failure(tmp_path: Path, monkeypatch) -> None
     (tmp_path / "md-workspace.yaml").write_text("run_store: beamtime\n")
     with pytest.raises(TrackerError, match="run_store"):
         select_tracker(None)
+
+
+def test_first_report_has_no_speed() -> None:
+    """The first tick of a clock has no previous report to measure a speed against."""
+    clock = SpeedClock()
+    first = state_metrics(1.0, 2.0, 3, clock, 0.0)
+    assert set(first) == {"energy/potential", "energy/kinetic", "energy/total", "temperature"}
+    assert first["energy/total"] == 3.0
+    assert clock.tick(2.0, now=clock.last[1] + 86.4) == pytest.approx(2.0)
+    assert state_metrics(1.0, 2.0, 3, None)["energy/total"] == 3.0
+    assert "speed/ns_per_day" not in state_metrics(1.0, 2.0, 3, None)
+
+
+def test_state_metrics_adds_speed_from_the_second_report() -> None:
+    """A clock that has ticked gives ``speed/ns_per_day``, in ns per wall-clock day."""
+    clock = SpeedClock()
+    assert clock.tick(0.0, now=100.0) is None
+    assert clock.tick(1.0, now=100.0) is None  # no wall-clock time passed
+    assert clock.tick(2.0, now=186.4) == pytest.approx(86.4 / 86.4)
+    assert "speed/ns_per_day" in state_metrics(1.0, 2.0, 3, clock, 3.0)
