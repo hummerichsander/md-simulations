@@ -93,7 +93,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   reporters, run loop). Engines depend on core, never the reverse. `core/system.py` holds
   `BuiltSystem` (re-exported by `engines.base`), whose `simulation(temperature, *, friction,
   timestep, integrator, seed, platform)` is the one place an OpenMM `Simulation` is made from a
-  built system (the umbrella script is the exception until it is routed through it);
+  built system (the umbrella script wraps its solvated system in a `BuiltSystem` too);
   `OpenMMEngine.build()` is `build_system()` plus `config.frozen_atoms`, and `simulate` and
   replica exchange (`ReplicaExchange(built=...)`) start from it.
 - `src/md_simulations/tracking.py` — stdlib only, importable on a core install. `Tracker` and

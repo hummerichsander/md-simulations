@@ -491,7 +491,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
    and REMD call `build()`.
 3. `ReplicaExchange` keeps a `BuiltSystem` and calls `built.simulation(T_r, seed=..., ...)`.
 
-### Q2. Umbrella builds through BuiltSystem (sonnet) — code
+### Q2. Umbrella builds through BuiltSystem (sonnet) — code — **done**
 
 - **Touches:** `src/md_simulations/sampling/umbrella.py` (`setup_system` 152-185, `run_single_umbrella_window`
   187-230, `run_grid_umbrella_sampling` 352-366), `tests/test_analysis.py` or a new `tests/test_umbrella.py`

@@ -4,6 +4,7 @@
 One harmonic-biased window per grid point. Standalone CLI, not YAML-config driven."""
 
 import argparse
+import dataclasses
 import logging
 import math
 import os
@@ -16,8 +17,8 @@ import openmm.app as app
 import openmm.unit as unit
 from tqdm import tqdm
 
-from md_simulations.core.integrators import create_integrator
 from md_simulations.core.logging import setup_logger
+from md_simulations.core.system import BuiltSystem
 
 logger = logging.getLogger("md_simulations.umbrella")
 
@@ -155,11 +156,11 @@ def setup_system(
     ph: float = 7.0,
     padding: float = 1.0,
     water_model: str = "tip3p",
-) -> tuple[app.Modeller, openmm.System, app.ForceField]:
+) -> BuiltSystem:
     """Set up a solvated all-atom system for umbrella sampling.
 
     :param padding: Water-box padding around the solute (nm).
-    :return: A tuple (Modeller, System, ForceField)."""
+    :return: The solvated topology, system and positions, with the Modeller's box vectors."""
     logger.info(f"Loading PDB structure: {pdb_file}")
     pdb = app.PDBFile(pdb_file)
 
@@ -181,13 +182,39 @@ def setup_system(
         constraints=app.HBonds,
         ewaldErrorTolerance=0.0005,
     )
-    return modeller, system, forcefield
+    return BuiltSystem(
+        modeller.topology,
+        system,
+        modeller.positions,
+        box_vectors=modeller.topology.getPeriodicBoxVectors(),
+    )
+
+
+def window_simulation(
+    built: BuiltSystem,
+    phi_atoms: tuple[int, ...],
+    psi_atoms: tuple[int, ...],
+    phi_target: float,
+    psi_target: float,
+    args: argparse.Namespace,
+) -> app.Simulation:
+    """Build the biased simulation of one window on its own copy of ``built.system``.
+
+    The copy is an XML round trip, so no window's umbrella forces reach another window or *built*."""
+    system = openmm.XmlSerializer.deserialize(openmm.XmlSerializer.serialize(built.system))
+    add_umbrella_potential(
+        system, phi_atoms, psi_atoms, phi_target, psi_target, args.force_constant
+    )
+    return dataclasses.replace(built, system=system).simulation(
+        args.temperature,
+        friction=args.friction,
+        timestep=args.timestep,
+        platform=getattr(args, "platform", None),
+    )
 
 
 def run_single_umbrella_window(
-    modeller: app.Modeller,
-    system: openmm.System,
-    integrator: openmm.Integrator,
+    built: BuiltSystem,
     phi_atoms: tuple[int, ...],
     psi_atoms: tuple[int, ...],
     phi_target: float,
@@ -201,8 +228,8 @@ def run_single_umbrella_window(
     window_name = f"phi_{phi_target:+07.2f}_psi_{psi_target:+07.2f}"
     logger.info(f"Starting umbrella window: φ={phi_target:.1f}°, ψ={psi_target:.1f}°")
 
-    simulation = app.Simulation(modeller.topology, system, integrator)
-    simulation.context.setPositions(modeller.positions)
+    simulation = window_simulation(built, phi_atoms, psi_atoms, phi_target, psi_target, args)
+    integrator = simulation.integrator
 
     logger.debug("Minimizing energy (may take longer for strained configurations)...")
     try:
@@ -322,17 +349,15 @@ def run_grid_umbrella_sampling(args: argparse.Namespace) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info("Setting up base system...")
-    modeller, system_base, _ = setup_system(
-        args.input_pdb, args.forcefield, args.ph, args.padding, args.water_model
-    )
+    built = setup_system(args.input_pdb, args.forcefield, args.ph, args.padding, args.water_model)
 
     logger.info("Identifying phi and psi dihedral atoms...")
-    phi_atoms, psi_atoms = identify_dihedral_atoms(modeller.topology)
+    phi_atoms, psi_atoms = identify_dihedral_atoms(built.topology)
 
     topology_pdb = output_dir / "topology.pdb"
     logger.info(f"Saving topology to: {topology_pdb}")
     with open(topology_pdb, "w") as f:
-        app.PDBFile.writeFile(modeller.topology, modeller.positions, f)
+        app.PDBFile.writeFile(built.topology, built.positions, f)
 
     phi_values = np.linspace(-180, 180, args.num_grid_points, endpoint=False)
     psi_values = np.linspace(-180, 180, args.num_grid_points, endpoint=False)
@@ -352,16 +377,8 @@ def run_grid_umbrella_sampling(args: argparse.Namespace) -> None:
 
     for phi_target in phi_values:
         for psi_target in psi_values:
-            # Deep-copy the base system per window via XML (round)-trip serialization.
-            system = openmm.XmlSerializer.deserialize(openmm.XmlSerializer.serialize(system_base))
-            add_umbrella_potential(
-                system, phi_atoms, psi_atoms, phi_target, psi_target, args.force_constant
-            )
-            integrator = create_integrator(args.temperature, args.friction, args.timestep)
             success = run_single_umbrella_window(
-                modeller,
-                system,
-                integrator,
+                built,
                 phi_atoms,
                 psi_atoms,
                 phi_target,
@@ -441,6 +458,7 @@ def main() -> None:
     parser.add_argument("--temperature", "-T", type=float, default=300.0, help="Temperature (K).")
     parser.add_argument("--friction", type=float, default=1.0, help="Friction coefficient (ps⁻¹).")
     parser.add_argument("--timestep", "-dt", type=float, default=0.002, help="Timestep (ps).")
+    parser.add_argument("--platform", default=None, help="OpenMM platform name (default: fastest).")
     parser.add_argument("--output-dir", "-o", default="output", help="Output directory.")
     parser.add_argument(
         "--log-level",

@@ -124,6 +124,7 @@ tracker's own tools (Beamtime's MCP server, in the lab repo). The `simulations` 
 
 - **Umbrella sampling**, a specialised grid workflow with its own CLI:
   `md-sim-umbrella input.pdb --num-grid-points 36 --output-dir out`
+  (each window's simulation comes from `BuiltSystem.simulation`; `--platform` picks the OpenMM platform)
 - **Prep helpers** in `md_simulations.prep`: `extract_frames` (frames of a trajectory out as
   PDBs, i.e. starting structures for new runs: `md-sim-extract-frames --trajectory t.trr
   --topology top.pdb --frames 0 1 2 -o data/pdbs/start`), `martini_cg_map` (CG mapping matrix,
