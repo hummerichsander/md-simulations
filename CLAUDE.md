@@ -50,7 +50,7 @@ overrides for this project:
 - Keep smoke tests tiny (a handful of MD steps) so the suite stays fast.
 - **Lint and size**: `ruff check . && ruff format --check .` covers the whole tree including
   `tests/` (rules `E4`, `E7`, `E9`, `F`, `I`, `UP`, `B`); only `prep/_vendor/` is excluded. No
-  module of ours exceeds 700 lines (the largest, `cgschnet/dataset.py`, is near 600); a module that outgrows the bar is split by moving code, not by editing it.
+  module of ours exceeds 700 lines (the largest, `cgschnet/dataset.py`, is 635 lines); a module that outgrows the bar is split by moving code, not by editing it.
 - **Docstrings** follow `../claude-instructions/python-style.md`: a one-line summary on every public
   class, method and function; `:param`/`:return:` only where the name and annotation do not already
   say it; never `:return: None`.
@@ -123,7 +123,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `tracker.resume_group`; a tracker that does not know an id starts a new run. The OpenMM reporter
   is `TrackerReporter` in `core/reporters.py`.
 - `src/md_simulations/engines/` — one module per force field / engine, each an `Engine`
-  subclass building `(topology, system, positions)`.
+  subclass building `(topology, system, positions)`. `constraints.py` holds
+  `constrained_bond_parameters`, which `sampling` and `torch_potentials` both import.
 - `src/md_simulations/config/` — typed pydantic config models loaded from YAML. Each config class
   has a `summary_sections()` that `core/summary.py` renders into `simulation_summary.txt`, so
   the summary reads fields by name and a new config field is added to its class's sections.

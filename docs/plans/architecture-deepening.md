@@ -623,7 +623,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 
 ## Z. Close
 
-### Z2. Docs and CLAUDE.md match the tree (haiku) — code
+### Z2. Docs and CLAUDE.md match the tree (haiku) — code — **done**
 
 - **Touches:** CLAUDE.md, `docs/engines.md`, `docs/cli.md`, `docs/potentials.md`, `docs/index.md`
 - **Check:** `.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pytest -q` and the Goal's
