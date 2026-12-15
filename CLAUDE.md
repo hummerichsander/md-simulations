@@ -109,7 +109,9 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
 - `src/md_simulations/run_layout.py` — stdlib only. `RunLayout(output_dir, suffix="")` is the one place
   that names a run directory's files (`trajectory`, `energies`, `forces`, `initial`, `final`, `summary`,
   `facts`, `exchanges`, `checkpoint_dir`), `replica(k, names)` its replica folders and `outputs()` the list a
-  tracked run references. No other module in `src/` spells out one of those file names; a writer or reader
+  tracked run references; `write_facts`/`read_facts` handle `run_facts.json` (`engine`, `temperature`,
+  `n_constraints`, `n_particles`), which every engine writes beside its summary and prep reads before
+  falling back to the summary text. No other module in `src/` spells out one of those file names; a writer or reader
   takes the path from the layout.
 - Every engine takes a `tracker=` (default `CsvTracker()`), opens its run(s) through it and hands
   them to `simulate()`. Hierarchy: system group → simulation run, or replica-set group → `rNN`

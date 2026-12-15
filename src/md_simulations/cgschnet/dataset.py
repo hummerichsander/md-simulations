@@ -327,7 +327,7 @@ def build_dataset(
         fit_forces,
         cg_matrix,
         force_map,
-        expected_constraints=_summary_constraints(runs[0]),
+        expected_constraints=_run_constraints(runs[0]),
     )
 
     coords_blocks, forces_blocks, per_run = [], [], []
@@ -338,7 +338,7 @@ def build_dataset(
         coords_blocks.append(c)
         forces_blocks.append(f)
         per_run.append(
-            {"run_dir": str(run), "n_frames": int(len(c)), "temperature": _summary_temperature(run)}
+            {"run_dir": str(run), "n_frames": int(len(c)), "temperature": _run_temperature(run)}
         )
         logger.info(f"{run.name}: projected {len(c)} frames")
 
@@ -455,6 +455,24 @@ def cg_coverage(
         "rg_std": float(rg.std()),
         "q_min_seq_sep": 6,
     }
+
+
+def _run_temperature(run_dir: Path) -> float | None:
+    """The run's temperature (K) from ``run_facts.json``, else from its summary text, else None."""
+
+    facts = RunLayout(run_dir).read_facts()
+    if facts is not None:
+        return facts.get("temperature")
+    return _summary_temperature(run_dir)
+
+
+def _run_constraints(run_dir: Path) -> int | None:
+    """The run's applied constraint count from ``run_facts.json``, else from its summary text, else None."""
+
+    facts = RunLayout(run_dir).read_facts()
+    if facts is not None:
+        return facts.get("n_constraints")
+    return _summary_constraints(run_dir)
 
 
 def _summary_temperature(run_dir: Path) -> float | None:

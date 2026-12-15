@@ -39,6 +39,14 @@ def _render(title: str, sections: dict[str, list[tuple[str, str]]]) -> str:
     return "\n".join(lines)
 
 
+def _first_float(text: str | None) -> float | None:
+    """The first whitespace-separated number of *text*, or ``None`` if there is none."""
+    try:
+        return float((text or "").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
 def _now() -> str:
     """Return the current UTC time as an ISO-8601 string like ``2026-07-15T13:20:00Z``."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -99,12 +107,15 @@ def write_simulation_summary(
     simulation: app.Simulation,
     logger: logging.Logger | None = None,
     extra_sections: dict[str, list[tuple[str, str | None]]] | None = None,
+    temperature: float | None = None,
 ) -> Path:
     """Write a concise parameter summary for an OpenMM run, early so it exists as soon as the job starts.
 
     Combines the declared config with facts read back from the built system.
 
-    :param extra_sections: Further titled key/value sections appended after the standard ones."""
+    :param extra_sections: Further titled key/value sections appended after the standard ones.
+    :param temperature: The temperature (K) recorded in ``run_facts.json``; ``config.temperature``
+        if omitted (a replica-exchange run passes its target temperature)."""
     _log = logger or logging.getLogger(__name__)
     info = _inspect_system(simulation)
     declared = config.summary_sections()
@@ -151,8 +162,15 @@ def write_simulation_summary(
 
     sections |= extra_sections or {}
 
-    path = RunLayout(output_dir).summary
+    layout = RunLayout(output_dir)
+    path = layout.summary
     path.write_text(_render(f"{config.system} ({config.engine})", sections), encoding="utf-8")
+    layout.write_facts(
+        config.engine,
+        config.temperature if temperature is None else temperature,
+        info["n_constraints"],
+        info["n_particles"],
+    )
     _log.info(f"Wrote simulation summary → {path}")
     return path
 
@@ -220,7 +238,9 @@ def write_gromacs_native_summary(
         ],
     }
 
-    path = RunLayout(output_dir).summary
+    layout = RunLayout(output_dir)
+    path = layout.summary
     path.write_text(_render(f"{config.system} ({config.engine})", sections), encoding="utf-8")
+    layout.write_facts(config.engine, _first_float(mdp("ref-t", "ref_t")), None, n_atoms)
     _log.info(f"Wrote simulation summary → {path}")
     return path

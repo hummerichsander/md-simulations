@@ -338,7 +338,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 5. Add `test_remd_outputs_match_disk`, `test_replica_suffix_layout`, and a test that each recorded artifact exists
    after a tiny OpenMM run.
 
-### G2. Machine-readable run facts (sonnet) — code
+### G2. Machine-readable run facts (sonnet) — code — **done**
 
 - **Touches:**
   - `src/md_simulations/run_layout.py`

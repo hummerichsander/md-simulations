@@ -274,7 +274,7 @@ class CGSchNetEngine(Engine):
         # run) so the folder is populated immediately — as the OpenMM engines do —
         # rather than only once the whole simulation finishes.
         self._write_initial_structures(output_dir, initial, topology)
-        self._write_summary(output_dir)
+        self._write_summary(output_dir, n_beads)
 
         beta = 1.0 / (_KB[cfg.model_energy_unit] * cfg.temperature)
         dt, friction = mlcg_time_units(cfg.timestep, cfg.friction, cfg.model_energy_unit)
@@ -356,8 +356,8 @@ class CGSchNetEngine(Engine):
             pdb = RunLayout(output_dir, _replica_suffix(r, n)).final
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
 
-    def _write_summary(self, output_dir: Path) -> None:
-        """Write a concise parameter summary matching the other engines' output."""
+    def _write_summary(self, output_dir: Path, n_beads: int) -> None:
+        """Write a concise parameter summary and the run facts (CGSchNet has no constraints)."""
         cfg = self.config
         sim_time_ns = cfg.num_steps * cfg.timestep / 1000.0
         lines = [
@@ -376,4 +376,6 @@ class CGSchNetEngine(Engine):
             f"Save interval:    every {cfg.output_freq} steps",
             "Units:            model Å/kcal·mol⁻¹ → output nm/kJ·mol⁻¹",
         ]
-        RunLayout(output_dir).summary.write_text("\n".join(lines) + "\n")
+        layout = RunLayout(output_dir)
+        layout.summary.write_text("\n".join(lines) + "\n")
+        layout.write_facts(cfg.engine, cfg.temperature, 0, n_beads)

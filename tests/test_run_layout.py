@@ -1,6 +1,7 @@
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_replica_exchange import _config as _remd_config
@@ -8,8 +9,12 @@ from test_replica_exchange import _engine as _remd_engine
 from test_tracking import ArgonEngine
 from test_tracking import _config as _md_config
 
+from md_simulations.cgschnet.dataset import _run_constraints, _run_temperature
 from md_simulations.cgschnet.engine import _replica_suffix
+from md_simulations.config import CGSchNetConfig
 from md_simulations.core.forces import FORCES_FILE
+from md_simulations.core.summary import write_gromacs_native_summary
+from md_simulations.engines import build_engine
 from md_simulations.run_layout import RunLayout
 
 
@@ -109,3 +114,77 @@ def test_remd_outputs_match_disk(tmp_path: Path, other_output: str) -> None:
         assert sorted(runs[name]) == sorted(expected + [layout.summary, layout.exchanges])
         assert not folder.initial.exists() and not folder.final.exists()
         assert all(path.exists() for path in runs[name])
+
+
+def test_facts_round_trip(tmp_path: Path) -> None:
+    """Facts come back as written, nulls included; a missing file reads as None."""
+    layout = RunLayout(tmp_path / "run")
+    assert layout.read_facts() is None
+    layout.write_facts("amber", 300.0, None, 12)
+    assert layout.read_facts() == {
+        "engine": "amber",
+        "temperature": 300.0,
+        "n_constraints": None,
+        "n_particles": 12,
+    }
+    assert not list(layout.output_dir.glob("*.tmp"))
+
+
+def test_openmm_facts_round_trip(tmp_path: Path) -> None:
+    """A real OpenMM run's summary and facts agree, and prep reads the facts back."""
+    root = ArgonEngine(_md_config(), tmp_path, logging.getLogger("test")).run()
+    facts = RunLayout(root).read_facts()
+    assert facts is not None and facts["engine"] == "amber"
+    assert facts["n_particles"] == 2 and facts["n_constraints"] == 0
+    assert "Constraints:" in RunLayout(root).summary.read_text()
+    assert _run_temperature(root) == facts["temperature"] == _md_config().temperature
+    assert _run_constraints(root) == 0
+
+
+def test_remd_facts_temperature(tmp_path: Path) -> None:
+    """A REMD run's facts hold the target temperature, the bottom of the ladder."""
+    root = _remd_engine(tmp_path).run()
+    facts = RunLayout(root).read_facts()
+    assert facts is not None
+    assert facts["temperature"] == _remd_config().replica_exchange.temperatures[0] == 300.0
+    assert _run_temperature(root) == 300.0
+
+
+def test_gromacs_native_facts(tmp_path: Path) -> None:
+    """gromacs_native takes ref-t from the mdp and leaves the constraint count unknown."""
+    config = SimpleNamespace(
+        gmx="gmx",
+        engine="gromacs_native",
+        system="s",
+        input_gro="a.gro",
+        top="a.top",
+        mdp="a.mdp",
+        mdrun_extra=[],
+    )
+    write_gromacs_native_summary(tmp_path, config, {"ref-t": "310 310"}, 99)
+    assert RunLayout(tmp_path).read_facts() == {
+        "engine": "gromacs_native",
+        "temperature": 310.0,
+        "n_constraints": None,
+        "n_particles": 99,
+    }
+
+
+def test_cgschnet_facts(tmp_path: Path) -> None:
+    """A CGSchNet run records 0 constraints, not a missing value, and its bead count."""
+    config = CGSchNetConfig(
+        system="s",
+        output_subdir="s/cg",
+        model_file="m.pt",
+        configurations_file="c.pt",
+        input_pdb="a.pdb",
+        temperature=320.0,
+    )
+    build_engine(config, tmp_path, logging.getLogger("test"))._write_summary(tmp_path, 7)
+    assert RunLayout(tmp_path).read_facts() == {
+        "engine": "cgschnet",
+        "temperature": 320.0,
+        "n_constraints": 0,
+        "n_particles": 7,
+    }
+    assert _run_constraints(tmp_path) == 0

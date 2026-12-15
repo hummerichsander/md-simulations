@@ -15,6 +15,7 @@ Every run writes the same files to `<data_root>/<output_subdir>/`, regardless of
 | `initial_structure.pdb` | first frame, written up front — use it as the topology for viewing the DCD |
 | `final_structure.pdb` | last frame, and the restart point for a follow-up run |
 | `simulation_summary.txt` | force field, ensemble, thermostat, timestep, simulated time |
+| `run_facts.json` | the same run's `engine`, `temperature`, `n_constraints` and `n_particles` for programs (`null` when an engine cannot tell; a replica-exchange run holds the target temperature); prep reads it and parses the summary text only for older runs |
 
 Data never lives in the package; a repo that runs simulations keeps it in its own git-ignored `data/`. The data root is set by
 `--data-root`, `MD_DATA_ROOT`, the workspace descriptor or the config's `data_root`, in that order

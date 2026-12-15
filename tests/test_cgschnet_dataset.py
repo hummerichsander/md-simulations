@@ -8,6 +8,8 @@ mdtraj = pytest.importorskip("mdtraj")
 
 import md_simulations.cgschnet.dataset as dataset_module
 from md_simulations.cgschnet.dataset import (
+    _run_constraints,
+    _run_temperature,
     _summary_constraints,
     _summary_temperature,
     bead_indices,
@@ -21,6 +23,7 @@ from md_simulations.cgschnet.dataset import (
 )
 from md_simulations.cgschnet.dataset_io import KJNM_TO_KCALA, NM_TO_ANGSTROM
 from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
+from md_simulations.run_layout import RunLayout
 
 BEAD_NAMES = ["N", "CA", "CB", "C", "O"]
 
@@ -361,3 +364,23 @@ def test_config_without_any_root_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(ValueError, match="No data root"):
         main()
+
+
+def test_summary_text_fallback(tmp_path):
+    """A run without run_facts.json still gives its temperature and constraints from the text."""
+    (tmp_path / "simulation_summary.txt").write_text("Temperature: 310.0 K\nConstraints:  1,234\n")
+    assert RunLayout(tmp_path).read_facts() is None
+    assert _run_temperature(tmp_path) == 310.0
+    assert _run_constraints(tmp_path) == 1234
+
+
+def test_run_facts_win_over_the_text(tmp_path):
+    """With run_facts.json present the text is not consulted, and a null fact stays None."""
+    (tmp_path / "simulation_summary.txt").write_text("Temperature: 310.0 K\nConstraints:  7\n")
+    RunLayout(tmp_path).write_facts("amber", 350.0, 0, 10)
+    assert _run_temperature(tmp_path) == 350.0
+    assert _run_constraints(tmp_path) == 0
+
+    RunLayout(tmp_path).write_facts("gromacs_native", None, None, None)
+    assert _run_temperature(tmp_path) is None
+    assert _run_constraints(tmp_path) is None

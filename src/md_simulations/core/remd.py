@@ -571,6 +571,7 @@ class ReplicaExchange:
             self.simulations[self.replica_at[0]],
             self.logger,
             extra_sections={"Replica exchange": rows},
+            temperature=self.temperatures[0],
         )
 
     def _log_statistics(self) -> None:

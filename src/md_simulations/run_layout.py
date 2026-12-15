@@ -4,6 +4,8 @@ Every engine writes, and every reader finds, the same run directory. ``RunLayout
 names and its replica folders, so no other module spells one out. Stdlib only, so numpy-only prep
 code and the core config layer can import it."""
 
+import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,3 +89,31 @@ class RunLayout:
             self.summary,
         ]
         return files + [self.output_dir / name for name in extra]
+
+    def write_facts(
+        self,
+        engine: str,
+        temperature: float | None,
+        n_constraints: int | None,
+        n_particles: int | None,
+    ) -> Path:
+        """Write ``run_facts.json``, the machine-readable counterpart of the summary, atomically.
+
+        Each value may be ``None`` when the engine cannot tell it (``null`` in the file)."""
+        facts = {
+            "engine": engine,
+            "temperature": temperature,
+            "n_constraints": n_constraints,
+            "n_particles": n_particles,
+        }
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.facts.with_name(self.facts.name + ".tmp")
+        tmp.write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, self.facts)
+        return self.facts
+
+    def read_facts(self) -> dict | None:
+        """The facts :meth:`write_facts` stored, or ``None`` when the run has no ``run_facts.json``."""
+        if not self.facts.exists():
+            return None
+        return json.loads(self.facts.read_text(encoding="utf-8"))
