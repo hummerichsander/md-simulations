@@ -114,9 +114,9 @@ parameters; the other 51 are fixed analytic priors for bonds, angles and torsion
 useful target isn't the CG force but whatever the priors get wrong. With
 `--cgschnet-config` the tool evaluates the priors, subtracts them, and stores the remainder
 as `cg_delta_forces`. The prior and the starting structure's bead types come from the
-checkpoint's `replica`-th configuration, like the engine's. On trp-cage the priors already cover 82 % of the force (RMS 22.4 →
-9.5 kcal/mol/Å) — which doubles as a sanity check, since delta forces nearly as large as
-the total mean something upstream is off.
+checkpoint's `replica`-th configuration, like the engine's. On trp-cage the priors already
+cover 82 % of the force (RMS 22.4 → 9.5 kcal/mol/Å) — which doubles as a sanity check,
+since delta forces nearly as large as the total mean something upstream is off.
 
 For training, start from mlcg's worked example in `examples/h5_pl/single_molecule/`
 ([mlcg](https://github.com/ClementiGroup/mlcg)). Conveniently it's trp-cage as well, at the

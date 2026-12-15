@@ -1,7 +1,7 @@
 """Prior forces, mlcg embeddings and the ``.h5`` writer for :mod:`.dataset`.
 
-Positions are in Angstrom and forces in ``<model unit>/Angstrom``: kcal/mol for a dataset built without
-a CGSchNet config, otherwise the energy unit of that config's model."""
+Positions are in Angstrom and forces in ``<model unit>/Angstrom``: kcal/mol for a dataset built
+without a CGSchNet config, otherwise the energy unit of that config's model."""
 
 import logging
 from pathlib import Path
@@ -38,7 +38,8 @@ def prior_forces_from_config(
     :param data_root: Data root the config's relative paths resolve against.
     :param device: Where the model is loaded and evaluated.
     :return: Prior forces (frames, n_beads, 3) in ``<model unit>/Angstrom``, the model's
-        ``model_energy_unit``, so they subtract from MD forces converted with :func:`force_scale`."""
+        ``model_energy_unit``, so they subtract from MD forces converted with
+        :func:`force_scale`."""
 
     import torch
 
@@ -115,7 +116,7 @@ def write_h5(
 
 
 def cg_embeddings(cgschnet_config: Path, data_root: Path, bead_pdb: Path) -> np.ndarray:
-    """Per-bead embedding types for a CG topology, taken from the configuration at ``config.replica``.
+    """Per-bead embedding types for a CG topology, from the configuration at ``config.replica``.
 
     ``bead_permutation`` gives ``perm`` with ``perm[j]`` the caller-bead index at model slot ``j``,
     so recovering caller order is a scatter (``embeds[perm] = types``), not a gather.

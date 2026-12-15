@@ -229,7 +229,9 @@ def read_all_atom(
     selection: np.ndarray,
     energy_unit: str = "kcal/mol",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Read selected all-atom coordinates and forces, unprojected, in float64, the forces in ``<energy_unit>/Angstrom``.
+    """Read selected all-atom coordinates and forces, unprojected, in float64.
+
+    The forces are in ``<energy_unit>/Angstrom``.
 
     :raises ValueError: If no frame survived the selection."""
 
