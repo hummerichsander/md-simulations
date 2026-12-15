@@ -3,7 +3,8 @@
 
 Projects the trajectory and forces onto the CG bead set and writes the ``.npy`` arrays (and
 optionally an mlcg ``.h5``) that ``mlcg``'s training scripts consume. Everything here is in
-Angstrom and kcal/mol, as ``aggforce``/``mlcg`` expect; OpenMM is nm and kJ/mol/nm.
+Angstrom and ``<model unit>/Angstrom`` (kcal/mol, or the unit of the ``--cgschnet-config`` model),
+as ``aggforce``/``mlcg`` expect; OpenMM is nm and kJ/mol/nm.
 ``guess_pairwise_constraints`` thresholds a distance variance, so feeding it nm over-detects
 (602 instead of 136 constraints on trp-cage); the detected count is always logged as a check.
 
@@ -20,9 +21,9 @@ import mdtraj as md
 import numpy as np
 
 from md_simulations.cgschnet.dataset_io import (
-    KJNM_TO_KCALA,
     NM_TO_ANGSTROM,
     cg_embeddings,
+    force_scale,
     prior_forces_from_config,
     write_h5,
 )
@@ -147,7 +148,7 @@ def build_force_map(
     """Fit the all-atom -> CG force projection matrix.
 
     :param coords: All-atom coordinates (frames, n_atoms, 3) in Angstrom.
-    :param forces: All-atom forces (frames, n_atoms, 3) in kcal/mol/Angstrom.
+    :param forces: All-atom forces (frames, n_atoms, 3) in ``<model unit>/Angstrom``.
     :param kind: ``slice_optimize`` (lower variance) or ``slice_aggregate``.
     :return: The force map (n_beads, n_atoms) and the detected constraint count."""
 
@@ -187,12 +188,18 @@ def build_force_map(
 
 
 def iter_paired_blocks(
-    run_dir: Path, aa_pdb: Path, n_atoms: int, chunk: int, selection: np.ndarray
+    run_dir: Path,
+    aa_pdb: Path,
+    n_atoms: int,
+    chunk: int,
+    selection: np.ndarray,
+    energy_unit: str = "kcal/mol",
 ):
-    """Yield selected all-atom coordinate/force blocks, in Angstrom and kcal/mol/Angstrom.
+    """Yield selected all-atom coordinate/force blocks, in Angstrom and ``<energy_unit>/Angstrom``.
 
     Both readers advance unstrided in lockstep; the selection masks each paired block."""
 
+    scale = force_scale(energy_unit)
     layout = RunLayout(run_dir)
     dcd = layout.trajectory
     force_blocks = iter_force_frames(layout.forces, n_atoms, chunk)
@@ -210,19 +217,25 @@ def iter_paired_blocks(
             continue
         yield (
             (block.xyz[local] * NM_TO_ANGSTROM).astype(np.float64),
-            (f_block[local] * KJNM_TO_KCALA).astype(np.float64),
+            (f_block[local] * scale).astype(np.float64),
         )
 
 
 def read_all_atom(
-    run_dir: Path, aa_pdb: Path, n_atoms: int, chunk: int, selection: np.ndarray
+    run_dir: Path,
+    aa_pdb: Path,
+    n_atoms: int,
+    chunk: int,
+    selection: np.ndarray,
+    energy_unit: str = "kcal/mol",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Read selected all-atom coordinates and forces, unprojected, in float64.
+    """Read selected all-atom coordinates and forces, unprojected, in float64, the forces in ``<energy_unit>/Angstrom``.
 
     :raises ValueError: If no frame survived the selection."""
 
     coords, forces = [], []
-    for positions, f_atoms in iter_paired_blocks(run_dir, aa_pdb, n_atoms, chunk, selection):
+    blocks = iter_paired_blocks(run_dir, aa_pdb, n_atoms, chunk, selection, energy_unit)
+    for positions, f_atoms in blocks:
         coords.append(positions)
         forces.append(f_atoms)
     if not coords:
@@ -238,14 +251,16 @@ def project_run(
     n_atoms: int,
     chunk: int,
     selection: np.ndarray,
+    energy_unit: str = "kcal/mol",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Project one run's selected frames onto the CG beads.
 
-    :return: ``(cg_coords, cg_forces)`` in Angstrom and kcal/mol/Angstrom.
+    :return: ``(cg_coords, cg_forces)`` in Angstrom and ``<energy_unit>/Angstrom``.
     :raises ValueError: If no frame survived the selection."""
 
     coords, forces = [], []
-    for positions, f_atoms in iter_paired_blocks(run_dir, aa_pdb, n_atoms, chunk, selection):
+    blocks = iter_paired_blocks(run_dir, aa_pdb, n_atoms, chunk, selection, energy_unit)
+    for positions, f_atoms in blocks:
         coords.append(np.einsum("mn,ind->imd", cg_matrix, positions).astype(np.float32))
         forces.append(np.einsum("mn,ind->imd", projection, f_atoms).astype(np.float32))
 
@@ -279,7 +294,9 @@ def build_dataset(
 
     :param topology: All-atom topology; defaults to the first run's ``initial_structure.pdb``.
     :param cgschnet_config: cgschnet config; when given, prior forces are subtracted and an
-        mlcg-ready ``.h5`` is written alongside the arrays.
+        mlcg-ready ``.h5`` is written alongside the arrays. The forces, the prior and the delta are
+        then in the model's ``model_energy_unit`` per Angstrom (the ``.h5`` records it as the
+        ``energy_unit`` attribute); without it they stay in kcal/mol/Angstrom.
     :param data_root: Root the config's relative paths resolve against; required with ``cgschnet_config``.
     :param name: Molecule name for the h5 groups; defaults to the first run's name.
     :param frame_indices: ``.npy`` of explicit indices, applied to every run.
@@ -287,6 +304,11 @@ def build_dataset(
 
     if cgschnet_config is not None and data_root is None:
         raise ValueError("cgschnet_config needs a data_root")
+    energy_unit = (
+        "kcal/mol"
+        if cgschnet_config is None
+        else load_config(str(cgschnet_config)).model_energy_unit
+    )
     runs = [run_dirs] if isinstance(run_dirs, Path) else list(run_dirs)
     if not runs:
         raise ValueError("At least one run directory is required.")
@@ -321,7 +343,9 @@ def build_dataset(
     # once on the first run's selected prefix and reused everywhere. Reusing it is also
     # required: a per-run map would make the pooled forces inconsistent.
     first = selections[0][:fit_frames]
-    fit_coords, fit_forces = read_all_atom(runs[0], aa_pdb, aa_topology.n_atoms, chunk, first)
+    fit_coords, fit_forces = read_all_atom(
+        runs[0], aa_pdb, aa_topology.n_atoms, chunk, first, energy_unit
+    )
     projection, n_constraints = build_force_map(
         fit_coords,
         fit_forces,
@@ -333,7 +357,7 @@ def build_dataset(
     coords_blocks, forces_blocks, per_run = [], [], []
     for run, selection in zip(runs, selections):
         c, f = project_run(
-            run, aa_pdb, cg_matrix, projection, aa_topology.n_atoms, chunk, selection
+            run, aa_pdb, cg_matrix, projection, aa_topology.n_atoms, chunk, selection, energy_unit
         )
         coords_blocks.append(c)
         forces_blocks.append(f)
@@ -378,11 +402,11 @@ def build_dataset(
         delta = forces_out - priors
         np.save(out_dir / "cg_delta_forces.npy", delta)
         embeds = cg_embeddings(cgschnet_config, data_root, bead_pdb)
-        write_h5(out_dir / f"{name}.h5", name, coords_out, delta, embeds)
+        write_h5(out_dir / f"{name}.h5", name, coords_out, delta, embeds, energy_unit)
         delta_written = True
         logger.info(
             f"delta forces: RMS {np.sqrt((delta**2).mean()):.2f} vs total "
-            f"{np.sqrt((forces_out**2).mean()):.2f} kcal/mol/A "
+            f"{np.sqrt((forces_out**2).mean()):.2f} {energy_unit}/A "
             f"(prior explains {100 * (1 - (delta**2).mean() / (forces_out**2).mean()):.1f}%)"
         )
 
@@ -421,7 +445,7 @@ def build_dataset(
         "cg_embeds": None if embeds is None else embeds.tolist(),
         "temperature": sorted(temperatures)[0] if len(temperatures) == 1 else sorted(temperatures),
         "cg_coverage": coverage,
-        "units": {"positions": "angstrom", "forces": "kcal/mol/angstrom"},
+        "units": {"positions": "angstrom", "forces": f"{energy_unit}/angstrom"},
     }
     (out_dir / "dataset.json").write_text(json.dumps(meta, indent=2))
     logger.info(f"wrote {n_frames} frames to {out_dir}")

@@ -594,7 +594,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 2. `from_config` becomes `load` followed by the permutation and pruning it does today.
 3. `CGSchNetEngine.simulate` uses `ckpt.model`, `ckpt.initial(cfg.n_replicas)` and `units.kb(ckpt.energy_unit)`.
 
-### X3. prep starts from the checkpoint; datasets follow the model unit (sonnet + review) — code
+### X3. prep starts from the checkpoint; datasets follow the model unit (sonnet + review) — code — **done**
 
 - **Touches:**
   - `src/md_simulations/cgschnet/dataset_io.py` (`prior_forces_from_config` 21-84, `write_h5` 87-117,

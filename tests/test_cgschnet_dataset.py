@@ -21,11 +21,12 @@ from md_simulations.cgschnet.dataset import (
     project_run,
     read_all_atom,
 )
-from md_simulations.cgschnet.dataset_io import KJNM_TO_KCALA, NM_TO_ANGSTROM
+from md_simulations.cgschnet.dataset_io import NM_TO_ANGSTROM, force_scale
 from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
 from md_simulations.run_layout import RunLayout
 
 BEAD_NAMES = ["N", "CA", "CB", "C", "O"]
+KJNM_TO_KCALA = force_scale("kcal/mol")
 
 
 def _topologies(n_res: int = 3):
@@ -384,3 +385,134 @@ def test_run_facts_win_over_the_text(tmp_path):
     RunLayout(tmp_path).write_facts("gromacs_native", None, None, None)
     assert _run_temperature(tmp_path) is None
     assert _run_constraints(tmp_path) is None
+
+
+def test_force_scale_is_kjmol_per_nm_to_the_model_unit_per_angstrom():
+    """The kcal factor is the historical 1 / 4.184 / 10; a kJ model only changes the length unit."""
+    assert force_scale("kcal/mol") == pytest.approx(1.0 / 4.184 / 10.0)
+    assert force_scale("kJ/mol") == pytest.approx(0.1)
+    with pytest.raises(ValueError):
+        force_scale("hartree")
+
+
+def test_md_forces_follow_the_model_unit(tmp_path):
+    """The same run read for a kJ/mol model gives kJ/mol/A forces, 4.184 times the kcal ones."""
+    run, aa, n_atoms = _fake_run(tmp_path, n_frames=10)
+    selection = frame_selection(10)
+    pdb = run / "initial_structure.pdb"
+    _, kcal = read_all_atom(run, pdb, n_atoms, 4, selection, "kcal/mol")
+    _, kj = read_all_atom(run, pdb, n_atoms, 4, selection, "kJ/mol")
+
+    assert np.allclose(kj[:, 0, 0], -selection * 0.1)
+    assert np.allclose(kj, kcal * 4.184)
+
+
+def _cg_pdb(tmp_path, n_res: int = 2):
+    """Write the CG bead topology of :func:`_topologies` as a PDB."""
+    _, cg = _topologies(n_res)
+    path = tmp_path / "bead.pdb"
+    mdtraj.Trajectory(np.zeros((1, cg.n_atoms, 3), dtype=np.float32), cg).save_pdb(str(path))
+    return path
+
+
+def _stub_dataset_steps(monkeypatch, prior_value: float, written: dict) -> None:
+    """Replace the aggforce fit and the checkpoint-reading steps of ``build_dataset``.
+
+    The force map becomes the bead selection itself, the prior a constant, and the h5 write a
+    recorder; ``written`` receives the ``energy_unit`` the writer was given."""
+
+    def fit(coords, forces, cg_matrix, kind, expected_constraints=None):
+        return cg_matrix, 0
+
+    def prior(coords, *args, **kwargs):
+        return np.full(coords.shape, prior_value, dtype=np.float32)
+
+    def embeds(*args, **kwargs):
+        return np.arange(10, dtype=np.int64)
+
+    def record(path, name, coords, delta, cg_embeds, energy_unit="kcal/mol"):
+        written["energy_unit"] = energy_unit
+
+    monkeypatch.setattr(dataset_module, "build_force_map", fit)
+    monkeypatch.setattr(dataset_module, "prior_forces_from_config", prior)
+    monkeypatch.setattr(dataset_module, "cg_embeddings", embeds)
+    monkeypatch.setattr(dataset_module, "write_h5", record)
+
+
+def _write_cgschnet_yaml(tmp_path, energy_unit: str):
+    """A minimal cgschnet config naming the given model energy unit."""
+    path = tmp_path / "cgschnet.yaml"
+    path.write_text(
+        "engine: cgschnet\nsystem: s\noutput_subdir: s/out\ninput_pdb: cg.pdb\n"
+        f"model_file: m.pt\nconfigurations_file: c.pt\nmodel_energy_unit: {energy_unit}\n"
+    )
+    return path
+
+
+def test_kj_model_dataset_is_kj_throughout(tmp_path, monkeypatch):
+    """For a kJ/mol model the MD forces, the delta forces and the h5 unit are all kJ/mol/A."""
+    run, _, _ = _fake_run(tmp_path, n_frames=6, n_res=2)
+    written: dict = {}
+    _stub_dataset_steps(monkeypatch, prior_value=0.25, written=written)
+    out = tmp_path / "out"
+    meta = build_dataset(
+        run,
+        _cg_pdb(tmp_path),
+        out,
+        cgschnet_config=_write_cgschnet_yaml(tmp_path, "kJ/mol"),
+        data_root=tmp_path,
+    )
+
+    forces = np.load(out / "cg_forces.npy")
+    delta = np.load(out / "cg_delta_forces.npy")
+    assert np.allclose(forces[:, 0, 0], -np.arange(6) * 0.1)  # kJ/mol/nm -> kJ/mol/A
+    assert np.allclose(delta, forces - 0.25)
+    assert written["energy_unit"] == "kJ/mol"
+    assert meta["units"] == {"positions": "angstrom", "forces": "kJ/mol/angstrom"}
+
+
+def test_default_unit_kcal(tmp_path, monkeypatch):
+    """Without --cgschnet-config the dataset stays in kcal/mol/A."""
+    run, _, _ = _fake_run(tmp_path, n_frames=6, n_res=2)
+    _stub_dataset_steps(monkeypatch, prior_value=0.0, written={})
+    out = tmp_path / "out"
+    meta = build_dataset(run, _cg_pdb(tmp_path), out)
+
+    forces = np.load(out / "cg_forces.npy")
+    assert np.allclose(forces[:, 0, 0], -np.arange(6) * KJNM_TO_KCALA)
+    assert meta["units"]["forces"] == "kcal/mol/angstrom"
+    assert not (out / "cg_delta_forces.npy").exists()
+
+
+def test_kcal_model_dataset_keeps_the_kcal_scale(tmp_path, monkeypatch):
+    """A kcal/mol model gives exactly the arrays a build without the unit logic gave."""
+    run, _, _ = _fake_run(tmp_path, n_frames=6, n_res=2)
+    written: dict = {}
+    _stub_dataset_steps(monkeypatch, prior_value=0.0, written=written)
+    out = tmp_path / "out"
+    build_dataset(
+        run,
+        _cg_pdb(tmp_path),
+        out,
+        cgschnet_config=_write_cgschnet_yaml(tmp_path, "kcal/mol"),
+        data_root=tmp_path,
+    )
+
+    assert np.allclose(np.load(out / "cg_forces.npy")[:, 0, 0], -np.arange(6) / 41.84)
+    assert written["energy_unit"] == "kcal/mol"
+
+
+def test_write_h5_records_the_energy_unit(tmp_path):
+    """The group carries ``energy_unit``: kcal/mol by default, the given unit otherwise."""
+    h5py = pytest.importorskip("h5py")
+    from md_simulations.cgschnet.dataset_io import write_h5
+
+    coords = np.zeros((3, 5, 3), dtype=np.float32)
+    embeds = np.arange(5, dtype=np.int64)
+    write_h5(tmp_path / "a.h5", "mol", coords, coords, embeds)
+    write_h5(tmp_path / "b.h5", "mol", coords, coords, embeds, energy_unit="kJ/mol")
+
+    with h5py.File(tmp_path / "a.h5") as handle:
+        assert handle["mol/mol"].attrs["energy_unit"] == "kcal/mol"
+    with h5py.File(tmp_path / "b.h5") as handle:
+        assert handle["mol/mol"].attrs["energy_unit"] == "kJ/mol"

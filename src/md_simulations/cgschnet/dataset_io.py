@@ -1,21 +1,24 @@
 """Prior forces, mlcg embeddings and the ``.h5`` writer for :mod:`.dataset`.
 
-Everything here is in Angstrom and kcal/mol, like the rest of the dataset builder."""
+Positions are in Angstrom and forces in ``<model unit>/Angstrom``: kcal/mol for a dataset built without
+a CGSchNet config, otherwise the energy unit of that config's model."""
 
-import copy
 import logging
 from pathlib import Path
 
 import mdtraj as md
 import numpy as np
 
-from md_simulations.units import KCALMOL_TO_KJMOL, NM_TO_ANG
+from md_simulations.units import NM_TO_ANG, energy_to_kjmol
 
 logger = logging.getLogger("md_simulations.cgschnet.dataset")
 
-# OpenMM nm / kJ mol^-1 nm^-1  ->  aggforce Angstrom / kcal mol^-1 A^-1
 NM_TO_ANGSTROM = NM_TO_ANG
-KJNM_TO_KCALA = 1.0 / KCALMOL_TO_KJMOL / NM_TO_ANG
+
+
+def force_scale(energy_unit: str) -> float:
+    """The factor from OpenMM forces (kJ/mol/nm) to ``<energy_unit>/Angstrom``."""
+    return 1.0 / energy_to_kjmol(energy_unit) / NM_TO_ANG
 
 
 def prior_forces_from_config(
@@ -33,47 +36,37 @@ def prior_forces_from_config(
 
     :param cg_coords_angstrom: CG coordinates (frames, n_beads, 3) in Angstrom.
     :param data_root: Data root the config's relative paths resolve against.
-    :return: Prior forces (frames, n_beads, 3) in kcal/mol/Angstrom."""
+    :param device: Where the model is loaded and evaluated.
+    :return: Prior forces (frames, n_beads, 3) in ``<model unit>/Angstrom``, the model's
+        ``model_energy_unit``, so they subtract from MD forces converted with :func:`force_scale`."""
 
     import torch
 
     from md_simulations.cgschnet.potential import (
+        CGSchNetCheckpoint,
         CGSchNetPotential,
         bead_permutation,
         prune_empty_terms,
-        unwrap_energy_models,
     )
     from md_simulations.config.load import load_config
 
     config = load_config(str(cgschnet_config))
-    topology = md.load(str(bead_pdb)).topology
-    model = torch.load(
-        str(config.resolve(data_root, config.model_file)), map_location=device, weights_only=False
-    )
-    configurations = torch.load(
-        str(config.resolve(data_root, config.configurations_file)),
-        map_location="cpu",
-        weights_only=False,
-    )
-    template = configurations[0] if isinstance(configurations, (list, tuple)) else configurations
-
-    terms = unwrap_energy_models(model)
-    dropped = terms.pop("SchNet", None)
-    if dropped is None:
-        raise ValueError("model has no 'SchNet' term; cannot separate prior from learned part.")
+    ckpt = CGSchNetCheckpoint.load(config, data_root, model_device=device, logger=logger)
+    terms = ckpt.terms(priors_only=True)
     logger.info(f"prior-only potential keeps {len(terms)} terms, dropped SchNet")
 
-    template = copy.deepcopy(template)
+    template = ckpt.template()
     kept_models, kept_neighbor_list, _ = prune_empty_terms(terms, template.neighbor_list)
     template.neighbor_list = kept_neighbor_list
 
-    model_top = md.load(str(config.resolve(data_root, config.input_pdb))).topology
+    topology = md.load(str(bead_pdb)).topology
     potential = CGSchNetPotential(
         kept_models,
         template,
         topology,
-        permutation=bead_permutation(model_top, topology),
+        permutation=bead_permutation(ckpt.bead_topology, topology),
         device=device,
+        energy_to_kjmol=energy_to_kjmol(ckpt.energy_unit),
     )
 
     out = []
@@ -83,7 +76,7 @@ def prior_forces_from_config(
         potential(positions).sum().backward()
         out.append((-positions.grad).detach().cpu().numpy())
 
-    return (np.concatenate(out) * KJNM_TO_KCALA).astype(np.float32)
+    return (np.concatenate(out) * force_scale(ckpt.energy_unit)).astype(np.float32)
 
 
 def write_h5(
@@ -92,14 +85,16 @@ def write_h5(
     cg_coords: np.ndarray,
     cg_delta_forces: np.ndarray,
     cg_embeds: np.ndarray,
+    energy_unit: str = "kcal/mol",
 ) -> None:
     """Write a single-molecule H5 dataset in the layout mlcg's training scripts expect.
 
     Layout is ``<name>/<name>/``. The attributes ``N_frames`` and ``cg_embeds`` are mandatory:
     ``mlcg.datasets.h5_dataset`` reads both unconditionally, and a file without them raises on load.
+    ``energy_unit`` records the unit the forces are in, which mlcg ignores.
 
     :param cg_coords: CG coordinates (frames, n_beads, 3) in Angstrom.
-    :param cg_delta_forces: Delta forces (frames, n_beads, 3) in kcal/mol/Angstrom.
+    :param cg_delta_forces: Delta forces (frames, n_beads, 3) in ``<energy_unit>/Angstrom``.
     :raises ValueError: If the embedding length does not match the bead count."""
 
     import h5py
@@ -116,10 +111,11 @@ def write_h5(
         group.create_dataset("cg_delta_forces", data=cg_delta_forces.astype(np.float32))
         group.attrs["cg_embeds"] = np.asarray(cg_embeds, dtype=np.int64)
         group.attrs["N_frames"] = int(cg_coords.shape[0])
+        group.attrs["energy_unit"] = energy_unit
 
 
 def cg_embeddings(cgschnet_config: Path, data_root: Path, bead_pdb: Path) -> np.ndarray:
-    """Per-bead embedding types for a CG topology, taken from the model's configurations.
+    """Per-bead embedding types for a CG topology, taken from the configuration at ``config.replica``.
 
     ``bead_permutation`` gives ``perm`` with ``perm[j]`` the caller-bead index at model slot ``j``,
     so recovering caller order is a scatter (``embeds[perm] = types``), not a gather.
@@ -127,23 +123,16 @@ def cg_embeddings(cgschnet_config: Path, data_root: Path, bead_pdb: Path) -> np.
     :param data_root: Data root the config's relative paths resolve against.
     :return: 1-D ``np.int64`` array of length ``n_beads``."""
 
-    import torch
-
     from md_simulations.cgschnet.embeddings import extract_atom_types
-    from md_simulations.cgschnet.potential import bead_permutation
+    from md_simulations.cgschnet.potential import CGSchNetCheckpoint, bead_permutation
     from md_simulations.config.load import load_config
 
     config = load_config(str(cgschnet_config))
-    configurations = torch.load(
-        str(config.resolve(data_root, config.configurations_file)),
-        map_location="cpu",
-        weights_only=False,
-    )
-    types = extract_atom_types(configurations)
+    ckpt = CGSchNetCheckpoint.load(config, data_root, logger=logger)
+    types = extract_atom_types(ckpt.template())
 
-    model_top = md.load(str(config.resolve(data_root, config.input_pdb))).topology
     bead_top = md.load(str(bead_pdb)).topology
-    permutation = bead_permutation(model_top, bead_top)
+    permutation = bead_permutation(ckpt.bead_topology, bead_top)
     if len(types) != len(permutation):
         raise ValueError(
             f"configurations carry {len(types)} bead types but the topology has "

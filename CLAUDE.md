@@ -174,7 +174,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
 - `src/md_simulations/cgschnet/` — everything CGSchNet, one subpackage whose `__init__` is a docstring
   (importing it imports no torch): `engine.py` (`CGSchNetEngine`), `potential.py` (`CGSchNetPotential`),
   `map.py`, `embeddings.py`, `reexport.py`, `finetune.py`, `dataset.py` (with `write_h5`, `cg_embeddings`
-  and `prior_forces_from_config` in `dataset_io.py`) and `priors.py` (the fitting), which imports
+  and `prior_forces_from_config` in `dataset_io.py`; both start from `CGSchNetCheckpoint`, and the arrays and the
+  `.h5` `energy_unit` attribute are in the model's energy unit, kcal/mol without a config) and `priors.py` (the fitting), which imports
   `topology.py` (CG molecules, beads, neighbour lists) and `priors_merge.py` (merging and coverage of fitted
   priors); the `cgschnet-priors` mains live in `priors_cli.py`. `torch_potentials` re-exports
   `CGSchNetPotential` eagerly (`potential.py` takes its factors from `units`, so there is no cycle).

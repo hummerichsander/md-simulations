@@ -53,8 +53,9 @@ md-sim run trpcage-cgschnet-300K.yaml
 
 The config wants three things: `model_file` (re-exported), `configurations_file`, and
 `input_pdb`. `configurations_file` is not optional — that mlcg `List[AtomicData]` is the
-only place the bead embedding indices and prior neighbour lists come from. `input_pdb`, by
-contrast, only labels the output trajectory.
+only place the bead embedding indices and prior neighbour lists come from. `input_pdb` is
+the model's bead order: it must exist, and the run's topology is matched to it by residue and
+bead name. All three files load through `CGSchNetCheckpoint`, which names the missing one.
 
 **Set `n_replicas`.** One CG molecule is ~100 beads, which leaves the GPU almost idle and
 lets per-step overhead dominate. mlcg batches independent replicas into a single forward at
@@ -86,7 +87,7 @@ Out comes an `.h5` that mlcg's training script reads directly, plus the same arr
 `.npy` if you want to poke at them. Forces are memory-mapped and read in blocks, so a
 multi-GB `forces.npy` never has to fit in memory.
 
-Three things to know:
+Four things to know:
 
 *Read the constraint count it prints.* It reports how many rigid bonds it found and checks
 that against what OpenMM actually applied — on trp-cage both say 136. That agreement is the
@@ -101,11 +102,19 @@ training signal noisier. The default `slice_optimize` is about a third quieter t
 `slice_aggregate` on trp-cage, which helps when frames are scarce, but both converge to the
 same force field.
 
+*The dataset follows the model's energy unit.* Positions are in Å. With `--cgschnet-config`
+the MD forces, the prior forces and `cg_delta_forces` are all in the config's
+`model_energy_unit` per Å (kcal/mol/Å or kJ/mol/Å), and the `.h5` group records it as the
+`energy_unit` attribute (mlcg ignores the attribute). Without a config the arrays stay in
+kcal/mol/Å and `dataset.json` says so under `units`. Rebuild a kJ/mol dataset made before this:
+its delta forces mixed kcal and kJ.
+
 *The network only learns the leftovers.* Of the 52 terms in the checkpoint, only SchNet has
 parameters; the other 51 are fixed analytic priors for bonds, angles and torsions. So the
 useful target isn't the CG force but whatever the priors get wrong. With
 `--cgschnet-config` the tool evaluates the priors, subtracts them, and stores the remainder
-as `cg_delta_forces`. On trp-cage the priors already cover 82 % of the force (RMS 22.4 →
+as `cg_delta_forces`. The prior and the starting structure's bead types come from the
+checkpoint's `replica`-th configuration, like the engine's. On trp-cage the priors already cover 82 % of the force (RMS 22.4 →
 9.5 kcal/mol/Å) — which doubles as a sanity check, since delta forces nearly as large as
 the total mean something upstream is off.
 
