@@ -258,7 +258,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 4. The lab repo imports the moved modules (see Not verified). Update those call sites in `../simulations` as a
    second, separate commit there — never in this repo's ticket commit — and name it in the ticket's report.
 
-### I2. constrained_bond_parameters moves into engines (haiku) — code
+### I2. constrained_bond_parameters moves into engines (haiku) — code — **done**
 
 - **Touches:**
   - `src/md_simulations/sampling/resample_h_bonds.py` (`_build` 31-38 and `constrained_bond_parameters` 40-109

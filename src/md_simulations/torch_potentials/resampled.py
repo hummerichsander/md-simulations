@@ -86,7 +86,7 @@ def build_resampled_bond_potential(
     :param config: The ``constraints: none`` config the trajectory was resampled with, or the
         path of its YAML file.
     :param platform: OpenMM platform name, or ``None`` for the default."""
-    from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
+    from md_simulations.engines.constraints import constrained_bond_parameters
 
     config = load_config(config) if isinstance(config, (str, Path)) else config
     root = resolve_data_root(config, None if data_root is None else str(data_root))

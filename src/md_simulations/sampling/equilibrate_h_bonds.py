@@ -40,6 +40,7 @@ from md_simulations.config import (
     resolve_data_root,
 )
 from md_simulations.core.logging import setup_logger
+from md_simulations.engines.constraints import constrained_bond_parameters
 from md_simulations.sampling.h_bond_system import (
     bond_groups,
     build_frozen_system,
@@ -49,7 +50,6 @@ from md_simulations.sampling.h_bond_system import (
     equilibrate_frames,
     shard_bounds,
 )
-from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
 from md_simulations.tracking import TrackedRun, Tracker, load_tracker, record_outputs
 from md_simulations.workspace import WorkspaceError, WorkspaceNotFound, load_workspace
 
