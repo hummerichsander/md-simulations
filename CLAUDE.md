@@ -50,7 +50,7 @@ overrides for this project:
 - Keep smoke tests tiny (a handful of MD steps) so the suite stays fast.
 - **Lint and size**: `ruff check . && ruff format --check .` covers the whole tree including
   `tests/` (rules `E4`, `E7`, `E9`, `F`, `I`, `UP`, `B`); only `prep/_vendor/` is excluded. No
-  module of ours exceeds 700 lines (the largest, `core/remd.py`, is near 600); a module that outgrows the bar is split by moving code, not by editing it.
+  module of ours exceeds 700 lines (the largest, `cgschnet/dataset.py`, is near 600); a module that outgrows the bar is split by moving code, not by editing it.
 - **Docstrings** follow `../claude-instructions/python-style.md`: a one-line summary on every public
   class, method and function; `:param`/`:return:` only where the name and annotation do not already
   say it; never `:return: None`.
@@ -72,7 +72,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   none of `openmm`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
   eagerly and may need their extra: `md_simulations.torch_potentials` imports torch,
   the `md_simulations.core` submodules import openmm (except the numpy-only `core.forces`,
-  `core.replica_exchange`, `core.logging`, which `prep/migrate_forces.py` and
+  `core.remd.exchange`, `core.logging`, which `prep/migrate_forces.py` and
   `cgschnet/dataset.py` rely on), and only `md_simulations.engines` raises
   `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`). Import them inside the function
   that needs them, never at module scope in `config`, `workspace`, `preflight` or `cli`.
@@ -96,6 +96,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   built system (the umbrella script wraps its solvated system in a `BuiltSystem` too);
   `OpenMMEngine.build()` is `build_system()` plus `config.frozen_atoms`, and `simulate` and
   replica exchange (`ReplicaExchange(built=...)`) start from it.
+  `core/remd/` is replica exchange: a docstring-only `__init__`, `exchange.py` (numpy-only maths), `io.py`
+  (`FrameWriter`, DCD/CSV truncation, checkpoint read and write) and `driver.py` (`ReplicaExchange`, the ladder helpers).
 - `src/md_simulations/tracking.py` — stdlib only, importable on a core install. `Tracker` and
   `TrackedRun` are the interface, `CsvTracker` the built-in default (`<output_dir>/tracking/<run>/`
   with `metrics.csv` as `step,key,value` and `run.json`), and `load_tracker(name)` returns it for

@@ -14,10 +14,11 @@ from openmm import Vec3
 from pydantic import TypeAdapter, ValidationError
 
 from md_simulations.config.base import AmberConfig, ReplicaExchangeConfig, SimulationConfig
-from md_simulations.core import remd
 from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
-from md_simulations.core.remd import ReplicaExchange, rescale_velocities
-from md_simulations.core.replica_exchange import (
+from md_simulations.core.remd import driver as remd
+from md_simulations.core.remd import io as remd_io
+from md_simulations.core.remd.driver import ReplicaExchange, rescale_velocities
+from md_simulations.core.remd.exchange import (
     ExchangeStats,
     attempt_swaps,
     attempted_pairs,
@@ -391,7 +392,7 @@ def test_resume_matches_a_straight_run(tmp_path: Path, monkeypatch: pytest.Monke
 def test_resume_cuts_the_files_back(tmp_path: Path) -> None:
     """Text outputs and the DCD are cut back to the checkpointed step before appending."""
     root = _engine(tmp_path, _config(checkpoint_interval=24)).run()
-    state = remd.read_checkpoint(root)
+    state = remd_io.read_checkpoint(root)
     assert state is not None and state["step"] == 24
 
     # the run reached step 40; the checkpoint is at 24, so resuming has 16 steps to redo.
@@ -399,7 +400,7 @@ def test_resume_cuts_the_files_back(tmp_path: Path) -> None:
     assert before["energies"][-1] == 40
     _engine(tmp_path, _config(checkpoint_interval=24), resume=True).run()
     assert _outputs(root) == before
-    assert remd.read_checkpoint(root)["step"] == 24  # type: ignore[index]
+    assert remd_io.read_checkpoint(root)["step"] == 24  # type: ignore[index]
 
 
 @pytest.mark.parametrize("name", [FORCES_FILE, "energies.csv", "exchanges.csv"])

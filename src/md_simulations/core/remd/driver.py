@@ -2,7 +2,7 @@
 
 One simulation per replica runs at a rung of a temperature ladder; every ``exchange_interval``
 steps neighbouring temperatures attempt to swap (Metropolis criterion of
-:mod:`md_simulations.core.replica_exchange`). A swap exchanges the *temperatures* of two replicas
+:mod:`md_simulations.core.remd.exchange`). A swap exchanges the *temperatures* of two replicas
 (``integrator.setTemperature``) and rescales their velocities by ``sqrt(T_new / T_old)``; no
 coordinates move and ``replica_at[k]`` is all the bookkeeping. Frames are written before the swap
 of the same step. The system must be NVT: the criterion uses the potential energy only.
@@ -14,14 +14,13 @@ Every ``checkpoint_interval`` steps ``checkpoint/`` receives each replica's cont
 ``state.json``, written last and atomically, after every open output is fsynced. ``md-sim run
 --resume`` cuts every output back to the checkpointed step and appends; the output intervals must
 be unchanged and the platform and OpenMM version the same, and a checkpoint without ``--resume``
-is an error. The resumed run is a valid continuation, not bitwise identical."""
+is an error. The resumed run is a valid continuation, not bitwise identical. The files and the checkpoint
+format are in :mod:`md_simulations.core.remd.io`."""
 
 import json
 import logging
 import math
 import os
-import struct
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -31,12 +30,18 @@ import openmm.app as app
 import openmm.unit as unit
 from tqdm import tqdm
 
-from md_simulations.core.forces import ForceWriter
-from md_simulations.core.replica_exchange import (
+from md_simulations.core.remd.exchange import (
     ExchangeStats,
     attempt_swaps,
     attempted_pairs,
     geometric_ladder,
+)
+from md_simulations.core.remd.io import (
+    CHECKPOINT_STATE,
+    KJ,
+    FrameWriter,
+    atomic_write,
+    complete_rows,
 )
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
@@ -45,11 +50,6 @@ from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_met
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun
 
-CHECKPOINT_STATE = "state.json"
-ENERGIES_HEADER = '#"Step","Potential Energy (kJ/mole)"\n'
-
-_KJ = unit.kilojoules_per_mole
-_FORCE = unit.kilojoules_per_mole / unit.nanometer
 _R = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole / unit.kelvin)
 _BAROSTATS = (
     openmm.MonteCarloBarostat,
@@ -57,20 +57,6 @@ _BAROSTATS = (
     openmm.MonteCarloMembraneBarostat,
     openmm.MonteCarloFlexibleBarostat,
 )
-
-
-def _complete_rows(path: Path, step: int, rows: int) -> None:
-    """Cut a CSV with a header and a ``step`` first column back to the rows up to *step*.
-
-    A trailing line a kill cut short is dropped as well. Fewer than *rows* rows is an error, since
-    appending after missing rows would shift this file against the others."""
-    kept = _rewrite_lines(
-        path, lambda i, line: i == 0 or (line.endswith("\n") and int(line.split(",")[0]) <= step)
-    )
-    if kept - 1 != rows:
-        raise ValueError(
-            f"{path} holds {kept - 1} rows up to step {step}, the checkpoint needs {rows}"
-        )
 
 
 def resolve_ladder(config: Any) -> list[float]:
@@ -90,121 +76,6 @@ def rescale_velocities(simulation: app.Simulation, factor: float) -> None:
     """Scale the velocities of a simulation, which scales its kinetic energy by ``factor**2``."""
     velocities = simulation.context.getState(getVelocities=True).getVelocities(asNumpy=True)
     simulation.context.setVelocities(velocities * factor)
-
-
-def read_checkpoint(output_dir: Path) -> dict | None:
-    """Read ``checkpoint/state.json`` of an output directory, or ``None`` without a checkpoint."""
-    path = RunLayout(output_dir).checkpoint_dir / CHECKPOINT_STATE
-    return json.loads(path.read_text()) if path.exists() else None
-
-
-def _atomic_write(path: Path, data: bytes) -> None:
-    """Write a file so that readers see the old or the new content, never a part."""
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def _rewrite_lines(path: Path, keep: Callable[[int, str], bool]) -> int:
-    """Keep only some lines of a text file, streaming; the file is replaced in place."""
-    tmp = path.with_name(path.name + ".tmp")
-    kept = 0
-    with open(path) as src, open(tmp, "w") as dst:
-        for i, line in enumerate(src):
-            if keep(i, line):
-                dst.write(line)
-                kept += 1
-    os.replace(tmp, path)
-    return kept
-
-
-def truncate_dcd(path: Path, frames: int) -> None:
-    """Cut a DCD back to its first frames and fix its header, so it can be appended to."""
-    with open(path, "r+b") as f:
-        header = f.read(276)
-        first_step, interval = struct.unpack_from("<ii", header, 12)
-        box = struct.unpack_from("<i", header, 48)[0]
-        n_atoms = struct.unpack_from("<i", header, 268)[0]
-        frame_size = (56 if box else 0) + 3 * (8 + 4 * n_atoms)
-        end = len(header) + frames * frame_size
-        if os.fstat(f.fileno()).st_size < end:
-            raise ValueError(f"{path} has fewer than the {frames} frames its checkpoint expects")
-        f.truncate(end)
-        f.seek(8)
-        f.write(struct.pack("<i", frames))
-        f.seek(20)
-        f.write(struct.pack("<i", first_step + (frames - 1) * interval if frames else 0))
-
-
-class FrameWriter:
-    """The files of one temperature: ``energies.csv``, plus trajectory and forces when ``full``."""
-
-    def __init__(
-        self,
-        layout: RunLayout,
-        topology: app.Topology,
-        timestep: Any,
-        interval: int,
-        full: bool,
-        resume_step: int | None = None,
-    ) -> None:
-        layout.output_dir.mkdir(parents=True, exist_ok=True)
-        self.interval = interval
-        self.full = full
-        self._dcd: app.DCDFile | None = None
-        self._dcd_file = None
-        self._forces = None
-        energies, dcd, forces = layout.energies, layout.trajectory, layout.forces
-        frames = 0 if resume_step is None else resume_step // interval
-        if resume_step is None:
-            self._energies = open(energies, "w")
-            self._energies.write(ENERGIES_HEADER)
-        else:
-            _complete_rows(energies, resume_step, frames)
-            self._energies = open(energies, "a")
-        if full:
-            if resume_step is None:
-                self._dcd_file = open(dcd, "wb")
-                self._forces = ForceWriter(forces, topology.getNumAtoms())
-            else:
-                truncate_dcd(dcd, frames)
-                self._forces = ForceWriter(forces, topology.getNumAtoms(), append=True)
-                self._forces.truncate(frames)
-                self._dcd_file = open(dcd, "r+b")
-            self._dcd = app.DCDFile(
-                self._dcd_file, topology, timestep, interval, interval, resume_step is not None
-            )
-
-    def due(self, step: int) -> bool:
-        """Whether a frame is written at *step*."""
-        return step % self.interval == 0
-
-    def write(self, step: int, state: openmm.State) -> None:
-        """Write one frame; *state* carries positions and forces if ``full``."""
-        self._energies.write(f"{step},{state.getPotentialEnergy().value_in_unit(_KJ)}\n")
-        self._energies.flush()
-        if self._dcd is not None and self._forces is not None:
-            self._dcd.writeModel(
-                state.getPositions(asNumpy=True), periodicBoxVectors=state.getPeriodicBoxVectors()
-            )
-            self._forces.write(state.getForces(asNumpy=True).value_in_unit(_FORCE))
-
-    def sync(self) -> None:
-        """Force everything written so far to disk."""
-        for f in (self._energies, self._forces, self._dcd_file):
-            if f is not None:
-                f.flush()
-                os.fsync(f.fileno())
-
-    def close(self) -> None:
-        """Close the files."""
-        self._energies.close()
-        if self._forces is not None and self._dcd_file is not None:
-            self._forces.close()
-            self._dcd_file.close()
 
 
 class ReplicaExchange:
@@ -389,7 +260,7 @@ class ReplicaExchange:
             header += [f"accepted_T{k:02d}_T{k + 1:02d}" for k in range(n - 1)]
             self._exchanges.write(",".join(header) + "\n")
         else:
-            _complete_rows(path, resume_step, resume_step // self.rex.exchange_interval)
+            complete_rows(path, resume_step, resume_step // self.rex.exchange_interval)
             self._exchanges = open(path, "a")
 
     def _close_outputs(self) -> None:
@@ -436,7 +307,7 @@ class ReplicaExchange:
             state = self.simulations[r].context.getState(
                 getEnergy=True, getPositions=full, getForces=full, enforcePeriodicBox=self.periodic
             )
-            if not math.isfinite(state.getPotentialEnergy().value_in_unit(_KJ)):
+            if not math.isfinite(state.getPotentialEnergy().value_in_unit(KJ)):
                 raise ValueError(
                     f"non-finite potential energy at step {self.step}, replica {r} "
                     f"({self.temperatures[k]:.1f} K)"
@@ -446,7 +317,7 @@ class ReplicaExchange:
 
     def _exchange(self, states: list[openmm.State]) -> None:
         """Attempt the swaps of the current parity and move the temperatures."""
-        energies = [s.getPotentialEnergy().value_in_unit(_KJ) for s in states]
+        energies = [s.getPotentialEnergy().value_in_unit(KJ) for s in states]
         new_replica_at, accepted = attempt_swaps(
             energies, self.betas, self.replica_at, self.parity, self.rng
         )
@@ -474,8 +345,8 @@ class ReplicaExchange:
         """Log every temperature's state, and the exchange statistics, to its tracked run."""
         for k, (run, state) in enumerate(zip(self.runs, states)):
             values = state_metrics(
-                state.getPotentialEnergy().value_in_unit(_KJ),
-                state.getKineticEnergy().value_in_unit(_KJ),
+                state.getPotentialEnergy().value_in_unit(KJ),
+                state.getKineticEnergy().value_in_unit(KJ),
                 self.dof,
                 self._clocks[k],
                 state.getTime().value_in_unit(unit.picosecond),
@@ -511,7 +382,7 @@ class ReplicaExchange:
         directory.mkdir(exist_ok=True)
         files = [f"replica_{r:02d}_{self.step}.chk" for r in self.indices]
         for simulation, name in zip(self.simulations, files):
-            _atomic_write(directory / name, simulation.context.createCheckpoint())
+            atomic_write(directory / name, simulation.context.createCheckpoint())
         state = {
             "step": self.step,
             "replica_at": self.replica_at,
@@ -525,7 +396,7 @@ class ReplicaExchange:
             "grid": self._grid(),
             "run_ids": [run.id for run in self.runs],
         }
-        _atomic_write(directory / CHECKPOINT_STATE, json.dumps(state).encode())
+        atomic_write(directory / CHECKPOINT_STATE, json.dumps(state).encode())
         for old in directory.glob("replica_*.chk"):
             if old.name not in files:
                 old.unlink()

@@ -165,7 +165,7 @@ def test_core_numpy_submodules_import_without_openmm() -> None:
     proc = _run(
         _BLOCK_SIMULATE + "import md_simulations.core\n"
         "from md_simulations.core.forces import FORCES_FILE, ForceWriter, read_forces\n"
-        "from md_simulations.core.replica_exchange import swap_probability\n"
+        "from md_simulations.core.remd.exchange import swap_probability\n"
         "from md_simulations.core.logging import setup_logger\n"
         "import md_simulations.prep.migrate_forces, md_simulations.cgschnet.dataset\n"
         "assert 'openmm' not in sys.modules\n"

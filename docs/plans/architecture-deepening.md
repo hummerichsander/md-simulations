@@ -278,7 +278,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
    `constrained_bond_parameters` from there, so `from md_simulations.sampling.resample_h_bonds import
    constrained_bond_parameters` keeps working for one release.
 
-### I3. REMD becomes core/remd/ (sonnet) — code
+### I3. REMD becomes core/remd/ (sonnet) — code — **done**
 
 - **Touches:**
   - `src/md_simulations/core/remd.py` → `src/md_simulations/core/remd/driver.py` (`git mv`), split into new
