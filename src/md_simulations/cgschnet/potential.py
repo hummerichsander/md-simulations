@@ -19,7 +19,7 @@ ASE calculator. A thin wrapper is impossible for three reasons:
    reordering and :class:`CGSchNetPotential` applies it as an autograd op.
 
 The model is native Angstrom + kcal/mol and non-periodic, so a unit cell is rejected. Only
-``torch`` is imported here; mlcg arrives via ``torch.load`` in :meth:`CGSchNetPotential.from_config`."""
+``torch`` is imported here; mlcg arrives via ``torch.load`` in :meth:`CGSchNetCheckpoint.load`."""
 
 import copy
 import logging
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from md_simulations.config import CGSchNetConfig
 
 logger = logging.getLogger(__name__)
+_DEFAULT_LOGGER = logger
 
 # Key mlcg's models write their energy under in ``data.out[name]``.
 _ENERGY_KEY = "energy"
@@ -142,6 +143,123 @@ def prune_empty_terms(
     return kept_models, kept_nl, pruned
 
 
+class CGSchNetCheckpoint:
+    """A CGSchNet checkpoint as a config names it: model, starting configurations, bead topology.
+
+    The one place a ``model_file`` / ``configurations_file`` / ``input_pdb`` triple is read; the
+    engine, :meth:`CGSchNetPotential.from_config`, the prior-force dataset step and the embedding
+    extraction all start from it. Only ``torch`` is imported here; mlcg arrives via
+    ``torch.load``."""
+
+    def __init__(
+        self,
+        config: "CGSchNetConfig",
+        model: nn.Module,
+        configurations: Any,
+        bead_topology: "mdtraj.Topology",  # noqa: F821
+        *,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        """Bind already-loaded parts; :meth:`load` is the usual way in.
+
+        :param configurations: One mlcg ``AtomicData`` or a sequence of them."""
+        self.config = config
+        self.model = model
+        self.configurations: list[Any] = (
+            list(configurations) if isinstance(configurations, (list, tuple)) else [configurations]
+        )
+        self.bead_topology = bead_topology
+        self._logger = logger or _DEFAULT_LOGGER
+
+    @classmethod
+    def load(
+        cls,
+        config: "CGSchNetConfig",
+        data_root: Path,
+        *,
+        model_device: str | torch.device = "cpu",
+        logger: logging.Logger | None = None,
+    ) -> "CGSchNetCheckpoint":
+        """Read the model, the configurations and the bead topology a config names.
+
+        :param model_device: Where the model is loaded. Configurations always load on the CPU.
+            A ~390 MB pickle loaded straight onto a GPU that holds a training run can OOM, so a
+            caller that wants CPU says so by default and only the engine asks for the device.
+        :raises FileNotFoundError: If any of the three inputs is missing."""
+        import mdtraj as md
+
+        log = logger or _DEFAULT_LOGGER
+        model_path = config.resolve(data_root, config.model_file)
+        configs_path = config.resolve(data_root, config.configurations_file)
+        bead_pdb = config.resolve(data_root, config.input_pdb)
+        for path, role in (
+            (model_path, "model_file (the re-exported model + prior checkpoint)"),
+            (configs_path, "configurations_file (atom types and prior neighbour lists)"),
+            (bead_pdb, "input_pdb (the model's coarse-grained bead order)"),
+        ):
+            if not path.exists():
+                raise FileNotFoundError(f"{role} not found: {path}")
+
+        log.info(f"Loading CG model:       {model_path}")
+        model = torch.load(str(model_path), map_location=model_device, weights_only=False)
+        log.info(f"Loading configurations: {configs_path}")
+        configurations = torch.load(str(configs_path), map_location="cpu", weights_only=False)
+        return cls(config, model, configurations, md.load_topology(str(bead_pdb)), logger=log)
+
+    @property
+    def energy_unit(self) -> str:
+        """The model's energy unit, ``"kcal/mol"`` or ``"kJ/mol"``."""
+        return self.config.model_energy_unit
+
+    def template(self, replica: int | None = None) -> Any:
+        """A deep copy of one starting configuration, ``config.replica`` by default.
+
+        :raises ValueError: If ``replica`` is outside the available configurations."""
+        replica = self._checked(self.config.replica if replica is None else replica)
+        return copy.deepcopy(self.configurations[replica])
+
+    def _checked(self, replica: int) -> int:
+        """``replica`` if it indexes a configuration, else a ``ValueError``."""
+        if not 0 <= replica < len(self.configurations):
+            raise ValueError(
+                f"replica {replica} out of range for {len(self.configurations)} configurations."
+            )
+        return replica
+
+    def initial(self, n: int) -> list[Any]:
+        """``n`` independent starting configurations, tiled from ``config.replica``.
+
+        Each is a deep copy even when tiling repeats a configuration: mlcg's prior specialization
+        deepcopies the whole list (preserving aliasing) and pops neighbour-list keys per element,
+        so a shared reference would be popped twice and raise ``KeyError``. The loaded
+        configurations are also never mutated in place.
+
+        :raises ValueError: If ``n < 1`` or ``config.replica`` is out of range."""
+        if n < 1:
+            raise ValueError(f"n_replicas must be >= 1 (got {n}).")
+        available = len(self.configurations)
+        start = self._checked(self.config.replica)
+        if n > available:
+            self._logger.warning(
+                f"n_replicas ({n}) exceeds available configurations ({available}); some starting "
+                "structures are reused (decorrelated only by independent random velocities)."
+            )
+        return [self.template((start + i) % available) for i in range(n)]
+
+    def terms(self, *, priors_only: bool = False) -> dict[str, nn.Module]:
+        """The bare energy terms (see :func:`unwrap_energy_models`).
+
+        :param priors_only: Drop the trainable ``SchNet`` term, leaving the fixed prior.
+        :raises ValueError: If ``priors_only`` is set and the model has no ``SchNet`` term."""
+        terms = unwrap_energy_models(self.model)
+        if priors_only:
+            if terms.pop(_SCHNET_KEY, None) is None:
+                raise ValueError(
+                    f"model has no {_SCHNET_KEY!r} term; cannot separate prior from learned part."
+                )
+        return terms
+
+
 class CGSchNetPotential:
     """Batched, differentiable CG energy of a CGSchNet/mlcg model (nm in, kJ/mol out).
 
@@ -221,33 +339,8 @@ class CGSchNetPotential:
             ``config.dtype``.
         :raises FileNotFoundError: If any of the three inputs is missing.
         :raises ValueError: On a bead-count, permutation or embedding inconsistency."""
-        import mdtraj as md
-
-        model_path = config.resolve(data_root, config.model_file)
-        configs_path = config.resolve(data_root, config.configurations_file)
-        bead_pdb = config.resolve(data_root, config.input_pdb)
-        for path, role in (
-            (model_path, "model_file (the re-exported model + prior checkpoint)"),
-            (configs_path, "configurations_file (atom types and prior neighbour lists)"),
-            (bead_pdb, "input_pdb (the model's coarse-grained bead order)"),
-        ):
-            if not path.exists():
-                raise FileNotFoundError(f"{role} not found: {path}")
-
-        logger.info(f"Loading CG model:       {model_path}")
-        # map_location='cpu' then .to(device): loading a ~390 MB pickle straight onto
-        # the GPU can OOM a device that is already holding a training run.
-        model = torch.load(str(model_path), map_location="cpu", weights_only=False)
-
-        logger.info(f"Loading configurations: {configs_path}")
-        configurations = torch.load(str(configs_path), map_location="cpu", weights_only=False)
-        if not isinstance(configurations, (list, tuple)):
-            configurations = [configurations]
-        if not 0 <= config.replica < len(configurations):
-            raise ValueError(
-                f"replica {config.replica} out of range for {len(configurations)} configurations."
-            )
-        template = copy.deepcopy(configurations[config.replica])
+        ckpt = CGSchNetCheckpoint.load(config, data_root, logger=logger)
+        template = ckpt.template()
 
         n_beads = int(template.n_atoms.reshape(-1)[0])
         if n_beads != topology.n_atoms:
@@ -256,18 +349,16 @@ class CGSchNetPotential:
                 f"{topology.n_atoms}; these are different systems."
             )
 
-        bead_topology = md.load_topology(str(bead_pdb))
+        bead_topology = ckpt.bead_topology
         permutation = bead_permutation(bead_topology, topology)
         _check_backbone_embeddings(bead_topology, template.atom_types)
         if permutation != list(range(n_beads)):
             logger.info(
-                f"Reordering beads to the model's order (from {bead_pdb.name}): "
+                f"Reordering beads to the model's order (from {config.input_pdb}): "
                 f"first indices {permutation[:5]}"
             )
 
-        models, neighbor_list, pruned = prune_empty_terms(
-            unwrap_energy_models(model), template.neighbor_list
-        )
+        models, neighbor_list, pruned = prune_empty_terms(ckpt.terms(), template.neighbor_list)
         template.neighbor_list = neighbor_list
         if pruned:
             logger.info(f"Pruned {len(pruned)} zero-interaction prior terms: {', '.join(pruned)}")
@@ -287,7 +378,7 @@ class CGSchNetPotential:
             device=config.device if device is None else device,
             dtype=dtype,
             max_batch_frames=max_batch_frames,
-            energy_to_kjmol=energy_to_kjmol(config.model_energy_unit),
+            energy_to_kjmol=energy_to_kjmol(ckpt.energy_unit),
         )
 
     @property

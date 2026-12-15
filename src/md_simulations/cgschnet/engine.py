@@ -6,7 +6,6 @@ mlcg's own Langevin integrator and converts the output to the usual ``trajectory
 for the current torch-geometric (``md-sim-cgschnet-reexport``), and ``LangevinSimulation`` uses
 ``specialize_priors=True``. Runs in Ångström / kcal·mol⁻¹; output is nm / kJ·mol⁻¹."""
 
-import copy
 import logging
 import math
 from contextlib import ExitStack
@@ -54,18 +53,16 @@ def _preload_nvrtc_libraries() -> None:
                 ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
 
 
-def _build_output_topology(pdb_path: Path, n_beads: int, logger: logging.Logger):
-    """Return an mdtraj topology from *pdb_path* if its atom count matches, else a generic chain."""
+def _build_output_topology(bead_topology, n_beads: int, logger: logging.Logger):
+    """Return *bead_topology* if its atom count matches the CG beads, else a generic chain."""
     import mdtraj as md
 
-    if pdb_path.exists():
-        top = md.load(str(pdb_path)).topology
-        if top.n_atoms == n_beads:
-            return top
-        logger.warning(
-            f"input_pdb has {top.n_atoms} atoms != {n_beads} CG beads; "
-            "synthesizing a generic bead topology for output."
-        )
+    if bead_topology.n_atoms == n_beads:
+        return bead_topology
+    logger.warning(
+        f"input_pdb has {bead_topology.n_atoms} atoms != {n_beads} CG beads; "
+        "synthesizing a generic bead topology for output."
+    )
     top = md.Topology()
     chain = top.add_chain()
     for _ in range(n_beads):
@@ -225,47 +222,18 @@ class CGSchNetEngine(Engine):
     def simulate(self, output_dir: Path, runs: list[TrackedRun]) -> None:
         """Run all replicas batched in mlcg's Langevin integrator, logging to *runs*."""
         _preload_nvrtc_libraries()
-        import torch
         from mlcg.simulation import LangevinSimulation
 
-        cfg = self.config
-        model_path = cfg.resolve(self.data_root, cfg.model_file)
-        configs_path = cfg.resolve(self.data_root, cfg.configurations_file)
+        from md_simulations.cgschnet.potential import CGSchNetCheckpoint
 
-        self.logger.info(f"Loading model:          {model_path}")
-        model = torch.load(str(model_path), map_location=cfg.device, weights_only=False)
-        self.logger.info(f"Loading configurations: {configs_path}")
-        configurations = torch.load(str(configs_path), map_location="cpu", weights_only=False)
-        if not isinstance(configurations, (list, tuple)):
-            configurations = [configurations]
-        n_available = len(configurations)
-        if not 0 <= cfg.replica < n_available:
-            raise ValueError(
-                f"replica {cfg.replica} out of range for {n_available} configurations."
-            )
-        if cfg.n_replicas < 1:
-            raise ValueError(f"n_replicas must be >= 1 (got {cfg.n_replicas}).")
-        # Take n_replicas starting structures from the list, tiling if necessary.
-        # mlcg batches them into one forward per step — the throughput lever.
-        # deepcopy each: when tiling repeats a configuration, mlcg's prior
-        # specialization deepcopies the whole list (preserving aliasing) and pops
-        # neighbor-list keys per element, so a shared reference would be popped
-        # twice and raise KeyError. Independent copies also avoid mutating the
-        # loaded configurations in place.
-        initial = [
-            copy.deepcopy(configurations[(cfg.replica + i) % n_available])
-            for i in range(cfg.n_replicas)
-        ]
-        if cfg.n_replicas > n_available:
-            self.logger.warning(
-                f"n_replicas ({cfg.n_replicas}) exceeds available configurations "
-                f"({n_available}); some starting structures are reused (decorrelated "
-                "only by independent random velocities)."
-            )
-        n_beads = int(initial[0].pos.shape[0])
-        topology = _build_output_topology(
-            cfg.resolve(self.data_root, cfg.input_pdb), n_beads, self.logger
+        cfg = self.config
+        # mlcg batches the replicas into one forward per step, the throughput lever.
+        ckpt = CGSchNetCheckpoint.load(
+            cfg, self.data_root, model_device=cfg.device, logger=self.logger
         )
+        initial = ckpt.initial(cfg.n_replicas)
+        n_beads = int(initial[0].pos.shape[0])
+        topology = _build_output_topology(ckpt.bead_topology, n_beads, self.logger)
 
         # Write the starting structures and parameter summary up front (before the
         # run) so the folder is populated immediately — as the OpenMM engines do —
@@ -273,13 +241,13 @@ class CGSchNetEngine(Engine):
         self._write_initial_structures(output_dir, initial, topology)
         self._write_summary(output_dir, n_beads)
 
-        beta = 1.0 / (kb(cfg.model_energy_unit) * cfg.temperature)
-        dt, friction = mlcg_time_units(cfg.timestep, cfg.friction, cfg.model_energy_unit)
+        beta = 1.0 / (kb(ckpt.energy_unit) * cfg.temperature)
+        dt, friction = mlcg_time_units(cfg.timestep, cfg.friction, ckpt.energy_unit)
         n_saved = cfg.num_steps // cfg.output_freq
         raw_dir = output_dir / "_mlcg_raw"
         raw_dir.mkdir(exist_ok=True)
         prefix = "sim"
-        energy_to_kj = energy_to_kjmol(cfg.model_energy_unit)
+        energy_to_kj = energy_to_kjmol(ckpt.energy_unit)
 
         # Flush mlcg's raw arrays to disk in chunks (bounded memory), and stream
         # each chunk into the standard output files via a save_subroutine so the
@@ -319,7 +287,7 @@ class CGSchNetEngine(Engine):
                 export_interval=export_interval,
                 save_subroutine=writer,
             )
-            simulation.attach_model_and_configurations(model, initial, beta=beta)
+            simulation.attach_model_and_configurations(ckpt.model, initial, beta=beta)
             simulation.simulate()
         finally:
             writer.close()

@@ -116,3 +116,25 @@ def test_mlcg_time_units() -> None:
     assert dt == pytest.approx(1.0, rel=1e-6)
     assert friction == pytest.approx(0.04888821, rel=1e-6)
     assert mlcg_time_units(0.002, 1.0, "kJ/mol") == pytest.approx((0.02, 0.1))
+
+
+def test_output_topology_follows_the_checkpoint_bead_topology(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The checkpoint's bead topology is the output topology when its bead count matches, else a generic chain."""
+    import mdtraj as md
+
+    from md_simulations.cgschnet.engine import _build_output_topology
+
+    pdb = tmp_path / "tiny.pdb"
+    pdb.write_text(_TINY_PDB)
+    top = md.load_topology(str(pdb))
+    logger = logging.getLogger("test")
+
+    assert _build_output_topology(top, top.n_atoms, logger) is top
+
+    with caplog.at_level(logging.WARNING):
+        generic = _build_output_topology(top, 3, logger)
+    assert generic.n_atoms == 3
+    assert {a.name for a in generic.atoms} == {"CA"}
+    assert "synthesizing a generic bead topology" in caplog.text

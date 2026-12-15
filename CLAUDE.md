@@ -164,7 +164,10 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   is *already* a differentiable, batched torch module: `cgschnet` therefore ships a
   `CGSchNetPotential` in `cgschnet/potential.py`, dispatched from `build_potential`, and still
   touches neither `Potential` nor `bridge`. It imports torch only — mlcg arrives via
-  `torch.load` at build time, so the module stays importable without the extra. It always runs
+  `torch.load` at build time, so the module stays importable without the extra. Reading a
+  checkpoint (model, configurations, bead topology) is `CGSchNetCheckpoint.load` in the same
+  module; the engine and `CGSchNetPotential.from_config` call no `torch.load` themselves, and
+  each passes its own `model_device` (the engine the run device, the potential the CPU). It always runs
   mlcg eagerly: the cuda-graph and compile paths and the `dim_size` scatter patch were removed
   once mlcg 0.3.0 made them redundant, and `prune_empty_terms` stays because mlcg's
   `QuarticBonds` still scatters without `dim_size`.

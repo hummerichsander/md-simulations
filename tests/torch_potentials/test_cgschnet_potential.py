@@ -10,8 +10,11 @@ The directory ``conftest`` already skips on a missing torch and defaults to floa
 
 import copy
 import importlib
+import inspect
+import logging
 import subprocess
 import sys
+from pathlib import Path
 
 import mdtraj as md
 import pytest
@@ -19,12 +22,14 @@ import torch
 from torch import Tensor, nn
 
 from md_simulations.cgschnet.potential import (
+    CGSchNetCheckpoint,
     CGSchNetPotential,
     _check_backbone_embeddings,
     bead_permutation,
     prune_empty_terms,
     unwrap_energy_models,
 )
+from md_simulations.config.base import CGSchNetConfig
 from md_simulations.torch_potentials.protocol import PotentialLike
 
 MODEL_ORDER = ("N", "CA", "CB", "C", "O")
@@ -589,3 +594,190 @@ def test_package_root_exports_cgschnet_potential() -> None:
     package = importlib.import_module("md_simulations.torch_potentials")
     assert package.CGSchNetPotential is CGSchNetPotential
     assert "CGSchNetPotential" in package.__all__
+
+
+def _bead_types(i: int) -> Tensor:
+    """Embedding indices of configuration ``i``: residue-independent per bead name, offset by ``10 * i``."""
+    return torch.tensor([1, 2, 3, 1, 2, 3]) + 10 * i
+
+
+def _write_checkpoint(
+    directory: Path, *, n_configurations: int = 2, with_schnet: bool = True, bare: bool = False
+) -> None:
+    """Write ``model.pt``, ``configs.pt`` and ``cg.pdb`` for a 6-bead fake system.
+
+    Configuration ``i`` has ``atom_types`` starting at ``10 * i + 1``, so a copy is identifiable.
+
+    :param n_configurations: How many configurations ``configs.pt`` holds; 0 writes one bare
+        ``AtomicData`` instead of a list.
+    :param with_schnet: Keep the ``SchNet`` term; ``False`` writes a priors-only checkpoint."""
+    models, _ = _system(6)
+    if not with_schnet:
+        models.pop("SchNet")
+    torch.save(_FakeSumOut(models), directory / "model.pt")
+
+    configurations = []
+    for i in range(max(n_configurations, 1)):
+        _, template = _system(6)
+        template.atom_types = _bead_types(i)
+        configurations.append(template)
+    torch.save(configurations if n_configurations else configurations[0], directory / "configs.pt")
+
+    top = _topology(["ALA", "ALA"], MODEL_ORDER[:3])
+    md.Trajectory(torch.zeros(1, 6, 3).numpy(), top).save_pdb(str(directory / "cg.pdb"))
+
+
+def _checkpoint_config(**overrides) -> CGSchNetConfig:
+    """A cgschnet config pointing at the files :func:`_write_checkpoint` writes."""
+    return CGSchNetConfig(
+        system="fake",
+        output_subdir="fake/CGSchNet",
+        input_pdb="cg.pdb",
+        model_file="model.pt",
+        configurations_file="configs.pt",
+        **overrides,
+    )
+
+
+def test_checkpoint_loads_the_three_files(tmp_path: Path) -> None:
+    """``load`` exposes the model, a configuration list, the bead topology and the energy unit."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+
+    assert isinstance(ckpt.model, _FakeSumOut)
+    assert len(ckpt.configurations) == 2
+    assert ckpt.bead_topology.n_atoms == 6
+    assert ckpt.energy_unit == "kcal/mol"
+
+
+def test_checkpoint_wraps_a_bare_configuration_in_a_list(tmp_path: Path) -> None:
+    """A ``configurations_file`` holding one ``AtomicData`` loads as a one-element list."""
+    _write_checkpoint(tmp_path, n_configurations=0)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    assert isinstance(ckpt.configurations, list)
+    assert len(ckpt.configurations) == 1
+
+
+@pytest.mark.parametrize("missing", ["model.pt", "configs.pt", "cg.pdb"])
+def test_checkpoint_names_a_missing_input(tmp_path: Path, missing: str) -> None:
+    """Each of the three inputs is checked, and the error names the missing file."""
+    _write_checkpoint(tmp_path)
+    (tmp_path / missing).unlink()
+    with pytest.raises(FileNotFoundError, match=missing):
+        CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+
+
+def test_checkpoint_energy_unit_follows_the_config(tmp_path: Path) -> None:
+    """``energy_unit`` is the config's ``model_energy_unit``."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(model_energy_unit="kJ/mol"), tmp_path)
+    assert ckpt.energy_unit == "kJ/mol"
+
+
+def test_template_defaults_to_the_config_replica(tmp_path: Path) -> None:
+    """``template()`` is ``config.replica``; an explicit index overrides it."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(replica=1), tmp_path)
+    assert ckpt.template().atom_types[0].item() == 11
+    assert ckpt.template(0).atom_types[0].item() == 1
+
+
+def test_template_is_a_deep_copy(tmp_path: Path) -> None:
+    """Mutating a template leaves the loaded configurations untouched."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    template = ckpt.template()
+    template.neighbor_list.pop("bonds")
+    assert "bonds" in ckpt.configurations[0].neighbor_list
+
+
+@pytest.mark.parametrize("replica", [-1, 2])
+def test_template_rejects_an_out_of_range_replica(tmp_path: Path, replica: int) -> None:
+    """The replica index is bounds-checked, for the argument and for the config default."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    with pytest.raises(ValueError, match="out of range"):
+        ckpt.template(replica)
+    with pytest.raises(ValueError, match="out of range"):
+        CGSchNetCheckpoint.load(_checkpoint_config(replica=replica), tmp_path).initial(1)
+
+
+def test_initial_tiles_independent_copies(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """More replicas than configurations tile from ``config.replica``, each a distinct deep copy."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(replica=1), tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        initial = ckpt.initial(5)
+
+    assert [d.atom_types[0].item() for d in initial] == [11, 1, 11, 1, 11]
+    assert len({id(d) for d in initial}) == 5
+    assert len({id(d.neighbor_list) for d in initial}) == 5
+    # Popping a neighbour-list key on one tile (as mlcg's prior specialization does) is
+    # invisible to the others and to the loaded configurations.
+    initial[0].neighbor_list.pop("bonds")
+    assert "bonds" in initial[2].neighbor_list
+    assert "bonds" in ckpt.configurations[1].neighbor_list
+    assert "exceeds available configurations" in caplog.text
+
+
+def test_initial_does_not_warn_without_tiling(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Asking for no more than the available configurations is silent."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    with caplog.at_level(logging.WARNING):
+        assert len(ckpt.initial(2)) == 2
+    assert caplog.text == ""
+
+
+def test_initial_rejects_no_replicas(tmp_path: Path) -> None:
+    """``n < 1`` is an error rather than an empty list."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    with pytest.raises(ValueError, match="n_replicas"):
+        ckpt.initial(0)
+
+
+def test_terms_priors_only_pops_schnet(tmp_path: Path) -> None:
+    """``terms()`` keeps ``SchNet``; ``priors_only`` leaves just the fixed prior."""
+    _write_checkpoint(tmp_path)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    assert list(ckpt.terms()) == ["SchNet", "bonds"]
+    assert list(ckpt.terms(priors_only=True)) == ["bonds"]
+    assert "SchNet" in ckpt.terms()  # popping from one result does not touch the model
+
+
+def test_terms_priors_only_needs_schnet(tmp_path: Path) -> None:
+    """A model without a ``SchNet`` term cannot be split into prior and learned part."""
+    _write_checkpoint(tmp_path, with_schnet=False)
+    ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
+    assert list(ckpt.terms()) == ["bonds"]
+    with pytest.raises(ValueError, match="SchNet"):
+        ckpt.terms(priors_only=True)
+
+
+def test_from_config_builds_the_potential_from_the_checkpoint(tmp_path: Path) -> None:
+    """``from_config`` agrees with a potential bound by hand to the same terms and template."""
+    _write_checkpoint(tmp_path)
+    config = _checkpoint_config(model_energy_unit="kJ/mol")
+    top = _topology(["ALA", "ALA"], MODEL_ORDER[:3])
+    built = CGSchNetPotential.from_config(config, tmp_path, top, device="cpu", dtype=torch.float64)
+
+    models, template = _system(6)
+    template.atom_types = _bead_types(0)
+    by_hand = CGSchNetPotential(
+        models, template, top, device="cpu", dtype=torch.float64, energy_to_kjmol=1.0
+    )
+    torch.manual_seed(0)
+    xyz = torch.rand(3, 6, 3, dtype=torch.float64)
+    assert torch.allclose(built(xyz), by_hand(xyz))
+
+
+def test_engine_and_from_config_do_not_load_checkpoints_themselves() -> None:
+    """Reading a checkpoint is the class's job: neither the engine nor ``from_config`` calls ``torch.load``."""
+    from md_simulations.cgschnet import engine
+
+    assert "torch.load" not in inspect.getsource(engine)
+    assert "torch.load" not in inspect.getsource(CGSchNetPotential.from_config)

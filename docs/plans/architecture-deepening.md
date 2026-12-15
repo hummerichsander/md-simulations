@@ -571,7 +571,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
    `CGSchNetPotential` eagerly again and drops its `__getattr__`; CLAUDE.md's Torch-potentials and Project-shape
    bullets lose the lazy-name sentences. `test_cgschnet_potential_imports_before_torch_potentials` keeps passing.
 
-### X2. CGSchNetCheckpoint for the engine and the potential (sonnet + review) — code
+### X2. CGSchNetCheckpoint for the engine and the potential (sonnet + review) — code — **done**
 
 - **Touches:**
   - `src/md_simulations/cgschnet/potential.py` (new class; `from_config` 225-291)

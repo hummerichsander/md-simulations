@@ -95,6 +95,14 @@ empty term collapses the entire energy sum — so they get pruned (18 of 51 term
 trp-cage). And the model is non-periodic, so passing `unitcell_lengths` raises rather than
 being silently dropped.
 
+Reading the three inputs (`model_file`, `configurations_file`, `input_pdb`) is
+`CGSchNetCheckpoint.load(config, data_root, model_device=...)`, shared by the potential and
+the `cgschnet` engine: it checks all three files exist and exposes the model, the
+configurations (always a list), the bead topology and the energy unit, plus `template()`,
+`initial(n)` (independent deep copies, tiled from `config.replica`) and
+`terms(priors_only=...)`. The potential loads the model on the CPU, as a 390 MB pickle loaded
+straight onto a busy GPU can run out of memory; the engine loads it on the run device.
+
 Build the potential once and hold onto it: construction unpickles roughly 390 MB. After
 that, frames batch into one on-device forward with no numpy round trip, chunked at
 `max_batch_frames=64`, though the 15 Å radius graph is rebuilt every forward so cost does
