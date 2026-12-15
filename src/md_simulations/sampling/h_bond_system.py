@@ -11,7 +11,6 @@ from tqdm import tqdm
 
 from md_simulations.config import FrozenAtomsConfig, SimulationConfig
 from md_simulations.core.freezing import freeze_atoms
-from md_simulations.core.integrators import create_integrator
 from md_simulations.engines import build_engine
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 
@@ -94,8 +93,8 @@ def equilibrate_frames(
     if simulation is None:
         if friction is None:
             raise ValueError("give either a `simulation` to reuse or a `friction` to build one")
-        simulation = build_simulation(
-            system, topology, temperature, friction, timestep, platform, seed
+        simulation = BuiltSystem(topology, system, positions[0]).simulation(
+            temperature, friction=friction, timestep=timestep, seed=seed, platform=platform
         )
     if logger is not None:
         logger.info(
@@ -132,25 +131,6 @@ def equilibrate_frames(
         energies[i, 1] = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
 
     return (out, energies) if return_energies else out
-
-
-def build_simulation(
-    system: openmm.System,
-    topology: app.Topology,
-    temperature: float,
-    friction: float,
-    timestep: float,
-    platform: str | None = None,
-    seed: int = 42,
-) -> app.Simulation:
-    """Build the reusable simulation the frames are equilibrated in; *friction* is in ps^-1."""
-    integrator = create_integrator(temperature, friction, timestep, kind="langevin_middle")
-    integrator.setRandomNumberSeed(seed)
-    if platform is not None:
-        return app.Simulation(
-            topology, system, integrator, openmm.Platform.getPlatformByName(platform)
-        )
-    return app.Simulation(topology, system, integrator)
 
 
 def bond_groups(

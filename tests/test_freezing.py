@@ -14,8 +14,8 @@ _LOG = logging.getLogger("test")
 _SLOW_NAMES = ["N", "CA", "CB", "C", "O"]
 
 
-def _build(tmp_path: Path, constraints: str):
-    """Build the implicit-solvent AMBER system of the test tripeptide."""
+def _engine(tmp_path: Path, constraints: str, **extra) -> AmberEngine:
+    """The AMBER engine of the implicit-solvent test tripeptide."""
     (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
     config = AmberConfig(
         system="ala3",
@@ -25,9 +25,15 @@ def _build(tmp_path: Path, constraints: str):
         implicit_solvent=True,
         nonbonded_cutoff=2.0,
         constraints=constraints,  # type: ignore[arg-type]
+        **extra,
     )
+    return AmberEngine(config, tmp_path, _LOG)
+
+
+def _build(tmp_path: Path, constraints: str):
+    """Build the implicit-solvent AMBER system of the test tripeptide."""
     try:
-        return AmberEngine(config, tmp_path, _LOG).build_system()
+        return _engine(tmp_path, constraints).build_system()
     except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
         pytest.skip(f"amber14 force field unavailable: {exc}")
 
@@ -97,23 +103,35 @@ def test_freezing_zeroes_masses_and_the_degree_of_freedom_count(tmp_path: Path) 
     assert degrees_of_freedom(built.system) == 3 * (n_atoms - len(indices))
 
 
+def test_engine_build_freezes_and_build_system_does_not(tmp_path: Path) -> None:
+    """``build()`` applies ``config.frozen_atoms`` to the built system; ``build_system()`` leaves it."""
+    import openmm.unit as unit
+
+    frozen = {"frozen_atoms": FrozenAtomsConfig(names=_SLOW_NAMES)}
+    try:
+        engine = _engine(tmp_path, "none", **frozen)
+        plain = engine.build_system()
+        built = engine.build()
+    except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
+        pytest.skip(f"amber14 force field unavailable: {exc}")
+
+    def n_massless(system) -> int:
+        masses = (system.getParticleMass(i) for i in range(system.getNumParticles()))
+        return sum(m.value_in_unit(unit.dalton) == 0.0 for m in masses)
+
+    assert n_massless(plain.system) == 0
+    assert n_massless(built.system) > 0
+
+
 def test_frozen_atoms_do_not_move(tmp_path: Path) -> None:
     """A few steps of dynamics leave the frozen atoms exactly where they started."""
     import numpy as np
-    import openmm
-    import openmm.app as app
     import openmm.unit as unit
 
     built = _build(tmp_path, "none")
     indices = freeze_atoms(built.system, built.topology, FrozenAtomsConfig(names=_SLOW_NAMES), _LOG)
 
-    integrator = openmm.LangevinMiddleIntegrator(
-        330 * unit.kelvin, 1.0 / unit.picosecond, 0.0005 * unit.picoseconds
-    )
-    simulation = app.Simulation(
-        built.topology, built.system, integrator, openmm.Platform.getPlatformByName("Reference")
-    )
-    simulation.context.setPositions(built.positions)
+    simulation = built.simulation(330.0, friction=1.0, timestep=0.0005, platform="Reference")
     simulation.context.setVelocitiesToTemperature(330 * unit.kelvin)
     before = np.array(built.positions.value_in_unit(unit.nanometer))
     simulation.step(10)

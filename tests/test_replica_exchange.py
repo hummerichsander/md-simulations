@@ -225,10 +225,7 @@ def test_exchange_moves_temperatures_not_coordinates(
     """An accepted swap sets the integrators' temperatures, rescales velocities, keeps positions."""
     built = _argon_pair()
     driver = ReplicaExchange(
-        topology=built.topology,
-        system=built.system,
-        positions=built.positions,
-        box_vectors=None,
+        built=built,
         config=_config(),
         output_dir=tmp_path,
         runs=[None] * 3,  # type: ignore[list-item]
@@ -451,10 +448,7 @@ def test_barostat_is_rejected(tmp_path: Path) -> None:
     built.system.addForce(openmm.MonteCarloBarostat(1.0 * unit.bar, 300 * unit.kelvin))
     with pytest.raises(NotImplementedError, match="barostat"):
         ReplicaExchange(
-            topology=built.topology,
-            system=built.system,
-            positions=built.positions,
-            box_vectors=None,
+            built=built,
             config=_config(),
             output_dir=tmp_path,
             runs=[None] * 3,  # type: ignore[list-item]

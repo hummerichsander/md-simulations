@@ -33,7 +33,6 @@ import openmm.unit as unit
 from tqdm import tqdm
 
 from md_simulations.core.forces import ForceWriter
-from md_simulations.core.integrators import create_integrator
 from md_simulations.core.replica_exchange import (
     ExchangeStats,
     attempt_swaps,
@@ -42,6 +41,7 @@ from md_simulations.core.replica_exchange import (
 )
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
+from md_simulations.core.system import BuiltSystem
 from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun
@@ -211,22 +211,20 @@ class FrameWriter:
 class ReplicaExchange:
     """Run T-REMD on one system, see the module docstring.
 
-    :param box_vectors: Periodic box vectors to set on every context, or ``None``.
+    :param built: The (already frozen) system; each replica's simulation is built from it.
     :param runs: One tracked run per temperature, in ladder order."""
 
     def __init__(
         self,
         *,
-        topology: app.Topology,
-        system: openmm.System,
-        positions: Any,
-        box_vectors: Any | None,
+        built: BuiltSystem,
         config: Any,
         output_dir: Path,
         runs: list[TrackedRun],
         logger: logging.Logger,
         initialize_velocities: bool = True,
     ) -> None:
+        system = built.system
         if any(isinstance(force, _BAROSTATS) for force in system.getForces()):
             raise NotImplementedError("replica exchange needs an NVT system, but it has a barostat")
         self.config = config
@@ -236,7 +234,7 @@ class ReplicaExchange:
         self.runs = runs
         self.logger = logger
         self.initialize_velocities = initialize_velocities
-        self.topology = topology
+        self.built = built
         self.system = system
 
         self.temperatures = resolve_ladder(config)
@@ -253,9 +251,7 @@ class ReplicaExchange:
         self.log_every = self.chunk * max(1, round(config.report_interval / self.chunk))
         self.other_freq = other_freq
 
-        self.simulations = [
-            self._create_simulation(r, positions, box_vectors) for r in self.indices
-        ]
+        self.simulations = [self._create_simulation(r) for r in self.indices]
         self.periodic = system.usesPeriodicBoundaryConditions()
         self.dof = degrees_of_freedom(system)
 
@@ -273,19 +269,16 @@ class ReplicaExchange:
         """The replica indices, which are also the starting temperature indices."""
         return range(len(self.temperatures))
 
-    def _create_simulation(self, r: int, positions: Any, box_vectors: Any | None) -> app.Simulation:
+    def _create_simulation(self, r: int) -> app.Simulation:
         """Build the simulation of replica *r*, starting at temperature ``r``."""
         cfg = self.config
-        integrator = create_integrator(
-            self.temperatures[r], cfg.friction, cfg.timestep, kind=cfg.integrator
+        return self.built.simulation(
+            self.temperatures[r],
+            friction=cfg.friction,
+            timestep=cfg.timestep,
+            integrator=cfg.integrator,
+            seed=None if self.rex.seed is None else self.rex.seed + 1 + r,
         )
-        if self.rex.seed is not None:
-            integrator.setRandomNumberSeed(self.rex.seed + 1 + r)
-        simulation = app.Simulation(self.topology, self.system, integrator)
-        simulation.context.setPositions(positions)
-        if box_vectors is not None:
-            simulation.context.setPeriodicBoxVectors(*box_vectors)
-        return simulation
 
     def run(self, resume: dict | None = None) -> None:
         """Run to ``num_steps``, from the start or from a checkpoint state (:func:`read_checkpoint`)."""
@@ -369,7 +362,9 @@ class ReplicaExchange:
         resume_step = None if resume is None else resume["step"]
         timestep = self.simulations[0].integrator.getStepSize()
         self.writers = [
-            FrameWriter(self.layout, self.topology, timestep, cfg.output_freq, True, resume_step)
+            FrameWriter(
+                self.layout, self.built.topology, timestep, cfg.output_freq, True, resume_step
+            )
         ]
         for k in range(1, len(self.temperatures)):
             if rex.other_output == "none":
@@ -378,7 +373,7 @@ class ReplicaExchange:
             self.writers.append(
                 FrameWriter(
                     self.layout.replica(k, self.names),
-                    self.topology,
+                    self.built.topology,
                     timestep,
                     self.other_freq,
                     rex.other_output == "full",

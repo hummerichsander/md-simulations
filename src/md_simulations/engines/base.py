@@ -1,15 +1,11 @@
 import logging
 from abc import ABC, abstractmethod
 from contextlib import ExitStack
-from dataclasses import dataclass
 from pathlib import Path
 
-import openmm
-import openmm.app as app
 import openmm.unit as unit
 
 from md_simulations.core.freezing import freeze_atoms
-from md_simulations.core.integrators import create_integrator
 from md_simulations.core.remd import (
     ReplicaExchange,
     read_checkpoint,
@@ -22,20 +18,9 @@ from md_simulations.core.runner import (
     save_structure,
 )
 from md_simulations.core.summary import write_simulation_summary
+from md_simulations.core.system import BuiltSystem
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import CsvTracker, TrackedRun, Tracker, open_runs, record_outputs
-
-
-@dataclass
-class BuiltSystem:
-    """The pieces an OpenMM engine produces before simulation starts.
-
-    :param box_vectors: Periodic box vectors to set on the context, if any (needed for GRO systems)."""
-
-    topology: app.Topology
-    system: openmm.System
-    positions: object
-    box_vectors: object | None = None
 
 
 class Engine(ABC):
@@ -75,6 +60,13 @@ class OpenMMEngine(Engine):
         """Build the OpenMM system for this engine."""
         raise NotImplementedError
 
+    def build(self) -> BuiltSystem:
+        """Build the system and hold ``config.frozen_atoms``, if any, at zero mass."""
+        built = self.build_system()
+        if self.config.frozen_atoms is not None:
+            freeze_atoms(built.system, built.topology, self.config.frozen_atoms, self.logger)
+        return built
+
     def run(self) -> Path:
         """Run the simulation as one tracked run, or as a group of runs for replica exchange."""
         output_dir = self.config.output_dir(self.data_root)
@@ -92,19 +84,12 @@ class OpenMMEngine(Engine):
     def simulate(self, output_dir: Path, run: TrackedRun) -> None:
         """Build, minimise, equilibrate and run the simulation, logging to *run*."""
         cfg = self.config
-        built = self.build_system()
-        if cfg.frozen_atoms is not None:
-            freeze_atoms(built.system, built.topology, cfg.frozen_atoms, self.logger)
-
-        integrator = create_integrator(
-            cfg.temperature, cfg.friction, cfg.timestep, kind=cfg.integrator
-        )
+        built = self.build()
 
         self.logger.info("Creating simulation...")
-        simulation = app.Simulation(built.topology, built.system, integrator)
-        simulation.context.setPositions(built.positions)
-        if built.box_vectors is not None:
-            simulation.context.setPeriodicBoxVectors(*built.box_vectors)
+        simulation = built.simulation(
+            cfg.temperature, friction=cfg.friction, timestep=cfg.timestep, integrator=cfg.integrator
+        )
 
         # Save the starting frame and parameter summary up front, before the run.
         save_structure(simulation, RunLayout(output_dir).initial, self.logger, "initial structure")
@@ -165,14 +150,8 @@ class OpenMMEngine(Engine):
             runs = open_runs(self.tracker, cfg, output_dir, names=names, resume=resume)
             runs = [stack.enter_context(run) for run in runs]
 
-            built = self.build_system()
-            if cfg.frozen_atoms is not None:
-                freeze_atoms(built.system, built.topology, cfg.frozen_atoms, self.logger)
             ReplicaExchange(
-                topology=built.topology,
-                system=built.system,
-                positions=built.positions,
-                box_vectors=built.box_vectors,
+                built=self.build(),
                 config=cfg,
                 output_dir=output_dir,
                 runs=runs,

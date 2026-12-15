@@ -462,7 +462,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 
 ## Q. Simulation setup
 
-### Q1. BuiltSystem.simulation and Engine.build (sonnet + review) — code
+### Q1. BuiltSystem.simulation and Engine.build (sonnet + review) — code — **done**
 
 - **Touches:**
   - new `src/md_simulations/core/system.py`

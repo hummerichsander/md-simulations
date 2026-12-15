@@ -10,11 +10,11 @@ import pytest
 from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig
+from md_simulations.core.system import BuiltSystem
 from md_simulations.sampling.equilibrate_h_bonds import equilibrate_trajectory
 from md_simulations.sampling.h_bond_system import (
     bond_groups,
     build_frozen_system,
-    build_simulation,
     count_trajectory_frames,
     equilibrate_frames,
     shard_bounds,
@@ -87,8 +87,8 @@ class TestEquilibrateFrames:
         """Equilibrate a couple of jittered copies of the input structure."""
         config, system, topology, movers, _anchors, _r0, x = built
         positions = np.repeat(x[None], n_frames, axis=0)
-        simulation = build_simulation(
-            system, topology, config.temperature, 1.0, 0.0005, "Reference", seed
+        simulation = BuiltSystem(topology, system, x).simulation(
+            config.temperature, friction=1.0, timestep=0.0005, seed=seed, platform="Reference"
         )
         out = equilibrate_frames(
             positions,
@@ -153,8 +153,8 @@ class TestEquilibrateTrajectory:
         traj_path = tmp_path / "in.trr"
         md.Trajectory(positions.astype(np.float32), top).save(str(traj_path))
 
-        simulation = build_simulation(
-            system, topology, config.temperature, 1.0, 0.0005, "Reference", 3
+        simulation = BuiltSystem(topology, system, x).simulation(
+            config.temperature, friction=1.0, timestep=0.0005, seed=3, platform="Reference"
         )
         out_path = tmp_path / "out" / "equilibrated.trr"
         n, before, after, final = equilibrate_trajectory(

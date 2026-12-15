@@ -44,7 +44,6 @@ from md_simulations.engines.constraints import constrained_bond_parameters
 from md_simulations.sampling.h_bond_system import (
     bond_groups,
     build_frozen_system,
-    build_simulation,
     count_trajectory_frames,
     diagnostics,
     equilibrate_frames,
@@ -329,14 +328,12 @@ def main() -> None:
 
     built = build_frozen_system(config, data_root, movers, logger)
     friction = config.friction if args.friction is None else args.friction
-    simulation = build_simulation(
-        built.system,
-        built.topology,
+    simulation = built.simulation(
         config.temperature,
-        friction,
-        args.timestep,
-        args.platform,
-        args.seed,
+        friction=friction,
+        timestep=args.timestep,
+        seed=args.seed,
+        platform=args.platform,
     )
     logger.info(
         f"Equilibrating for {args.time} ps per frame "

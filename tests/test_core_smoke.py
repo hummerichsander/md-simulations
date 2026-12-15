@@ -7,13 +7,13 @@ import openmm.unit as unit
 from openmm import Vec3
 
 from md_simulations.config.base import AmberConfig
-from md_simulations.core.integrators import create_integrator
 from md_simulations.core.reporters import add_standard_reporters
 from md_simulations.core.runner import run_simulation_loop, save_structure
 from md_simulations.core.summary import write_simulation_summary
+from md_simulations.core.system import BuiltSystem
 
 
-def _tiny_simulation() -> app.Simulation:
+def _tiny_built() -> BuiltSystem:
     """Build a self-contained 2-particle harmonic system (no data files needed)."""
     topology = app.Topology()
     chain = topology.addChain()
@@ -29,10 +29,45 @@ def _tiny_simulation() -> app.Simulation:
     bond.addBond(0, 1, 0.2, 1000.0)
     system.addForce(bond)
 
-    integrator = create_integrator(300.0, 1.0, 0.002)
-    simulation = app.Simulation(topology, system, integrator)
-    simulation.context.setPositions([Vec3(0, 0, 0), Vec3(0.2, 0, 0)] * unit.nanometer)
-    return simulation
+    return BuiltSystem(topology, system, [Vec3(0, 0, 0), Vec3(0.2, 0, 0)] * unit.nanometer)
+
+
+def _tiny_simulation() -> app.Simulation:
+    """The 2-particle system as a simulation on OpenMM's default platform."""
+    return _tiny_built().simulation(300.0, friction=1.0, timestep=0.002)
+
+
+def test_simulation_seed_platform_and_box() -> None:
+    """``BuiltSystem.simulation`` seeds the integrator, honours the platform and sets the box."""
+    built = _tiny_built()
+    built.box_vectors = (Vec3(3, 0, 0), Vec3(0, 3, 0), Vec3(0, 0, 3)) * unit.nanometer
+
+    def make() -> app.Simulation:
+        return built.simulation(
+            300.0,
+            friction=1.0,
+            timestep=0.002,
+            integrator="langevin",
+            seed=7,
+            platform="Reference",
+        )
+
+    positions = []
+    for _ in range(2):  # one after the other: the Reference platform shares one RNG
+        simulation = make()
+        assert isinstance(simulation.integrator, openmm.LangevinIntegrator)
+        assert simulation.context.getPlatform().getName() == "Reference"
+        assert simulation.integrator.getRandomNumberSeed() == 7
+        box = simulation.context.getState().getPeriodicBoxVectors(asNumpy=True)
+        assert box.value_in_unit(unit.nanometer)[0][0] == 3.0
+        simulation.context.setVelocitiesToTemperature(300.0, 1)
+        simulation.step(5)
+        state = simulation.context.getState(getPositions=True)
+        positions.append(state.getPositions(asNumpy=True).value_in_unit(unit.nanometer))
+    assert (positions[0] == positions[1]).all()
+
+    default = built.simulation(300.0, friction=1.0, timestep=0.002)
+    assert isinstance(default.integrator, openmm.LangevinMiddleIntegrator)
 
 
 def test_core_reporters_and_loop(tmp_path: Path) -> None:
