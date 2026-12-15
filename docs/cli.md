@@ -79,8 +79,8 @@ property of a cluster and a campaign, so it lives in the repo that runs one.
 `md-sim check-job <script.sh> [--data-root P] [--json]` reads the `#SBATCH` header and the
 `md-sim run <config>` commands of a script and checks them against the workspace, the site profile
 and the configs, one line per check: `directives` (a `#SBATCH` after the first command is ignored by
-slurm), `config` (the path exists and validates), `inputs` (`input_pdb`/`input_gro`/`top`/`model_file`
-exist under the data root), `partition` (in the site's `partitions`), `gres` (a GPU is requested; `--require-gpu` fails the check if none is),
+slurm), `config` (the path exists and validates), `inputs` (every path the config declares as an input, files and directories
+alike, exists under the data root), `partition` (in the site's `partitions`), `gres` (a GPU is requested; `--require-gpu` fails the check if none is),
 `output` (the `--output`/`--error` directory exists; slurm does not create it) and `venv` (the site's
 `venv_activate` exists). It exits 0 unless a check failed, 1 if one did and 2 if the script or the
 workspace cannot be read. A fact the script does not state statically (a config path in a shell

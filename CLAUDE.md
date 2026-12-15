@@ -113,8 +113,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `md_simulations.workspace`, not from `config`.
 - `src/md_simulations/cli/` — the `md-sim` noun/verb dispatcher. `main.py` parses `run` and `check-job`
   itself and routes the `config` group to `config_cmds.py` (`schema|validate|describe|ls|new`, a
-  `verb -> (summary, handler)` table, core-only, no alias); `config describe` lists input paths by
-  the field names in its `_INPUT_FIELDS`, so a new path-valued config field is added there; `prep`, `analysis` and `sampling` pass everything after the verb to
+  `verb -> (summary, handler)` table, core-only, no alias); `config describe` and `check-job` list input paths from
+  `input_paths()`, so a new path-valued config field is marked `Field(..., json_schema_extra={"input": "file" | "dir"})`; `prep`, `analysis` and `sampling` pass everything after the verb to
   the standalone script via `_dispatch.py`, whose one `VERBS` table maps each verb to
   `(group, "module:function", summary)` (the target is a *string*, so a verb's module is imported
   only when chosen and help and listings load no torch/openmm) and sets `sys.argv[0]` to

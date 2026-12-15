@@ -25,20 +25,6 @@ from md_simulations.workspace import (
 
 _ADAPTER: TypeAdapter = TypeAdapter(SimulationConfig)
 
-# Config fields that name an input file or directory, resolved against the data root.
-_INPUT_FIELDS = (
-    "input_pdb",
-    "input_gro",
-    "input_top",
-    "top",
-    "mdp",
-    "index",
-    "include_dir",
-    "parameters_dir",
-    "model_file",
-    "configurations_file",
-)
-
 
 def _parser(verb: str, summary: str) -> argparse.ArgumentParser:
     """Build the parser of one verb, with ``--json``; its usage line reads ``md-sim config <verb>``."""
@@ -132,10 +118,10 @@ def _find_workspace() -> Workspace | None:
         return None
 
 
-def _exists(path: Path) -> bool:
-    """Whether a path exists, never raising on an unreadable or missing tree."""
+def _exists(path: Path, kind: str = "file") -> bool:
+    """Whether a path exists as a file (any kind) or, for ``kind == "dir"``, a directory; never raises."""
     try:
-        return path.exists()
+        return path.is_dir() if kind == "dir" else path.exists()
     except OSError:
         return False
 
@@ -173,12 +159,9 @@ def _describe(argv: list[str]) -> int:
         return config.resolve(data_root, p) if data_root is not None else Path(p)
 
     inputs = []
-    for field in _INPUT_FIELDS:
-        value = getattr(config, field, None)
-        if value is None:
-            continue
+    for field, (value, kind) in config.input_paths().items():
         resolved = resolve(value)
-        found = _exists(resolved) and (data_root is not None or resolved.is_absolute())
+        found = _exists(resolved, kind) and (data_root is not None or resolved.is_absolute())
         inputs.append({"field": field, "path": value, "resolved": str(resolved), "exists": found})
     payload = {
         "path": args.path,

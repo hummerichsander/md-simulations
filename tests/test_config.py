@@ -135,3 +135,24 @@ def test_summary_sections_name_each_engines_own_fields() -> None:
     )
     assert rows(gromacs, "Nonbonded") == {"Switch distance": "0.9 nm"}
     assert rows(amber, "Nonbonded") == {}
+
+
+def test_input_paths_report_set_fields_with_their_kind(write_yaml, sample_configs) -> None:
+    """``input_paths`` lists the path fields a config sets, as files or directories."""
+    cfg = {**sample_configs["gromacs_native"], "index": "n.ndx"}
+    assert load_config(write_yaml(cfg)).input_paths() == {
+        "input_gro": ("a.gro", "file"),
+        "top": ("a.top", "file"),
+        "mdp": ("m.mdp", "file"),
+        "index": ("n.ndx", "file"),
+    }
+    martini = load_config(write_yaml({**sample_configs["martini"], "include_dir": "inc"}))
+    assert martini.input_paths()["include_dir"] == ("inc", "dir")
+    awsem = load_config(write_yaml({**sample_configs["awsem"], "parameters_dir": "prm"}))
+    assert awsem.input_paths() == {"input_pdb": ("a.pdb", "file"), "parameters_dir": ("prm", "dir")}
+
+
+def test_unset_optional_input(write_yaml, sample_configs) -> None:
+    """An optional path field left unset is not an input."""
+    assert "index" not in load_config(write_yaml(sample_configs["gromacs_native"])).input_paths()
+    assert "parameters_dir" not in load_config(write_yaml(sample_configs["awsem"])).input_paths()

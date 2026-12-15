@@ -184,6 +184,20 @@ class _Common(BaseModel):
         p = Path(path)
         return p if p.is_absolute() else data_root / p
 
+    def input_paths(self) -> dict[str, tuple[str, Literal["file", "dir"]]]:
+        """Return the input paths this config sets, as ``{field: (value, "file" | "dir")}``.
+
+        A field is an input when its ``json_schema_extra`` carries ``{"input": "file" | "dir"}``; unset
+        optional ones are left out."""
+        found: dict[str, tuple[str, Literal["file", "dir"]]] = {}
+        for name, info in type(self).model_fields.items():
+            extra = info.json_schema_extra
+            kind = extra.get("input") if isinstance(extra, dict) else None
+            value = getattr(self, name, None)
+            if kind in ("file", "dir") and value:
+                found[name] = (value, kind)
+        return found
+
     def output_dir(self, data_root: Path) -> Path:
         """Return the output directory ``<data_root>/<output_subdir>``."""
         return self.resolve(data_root, self.output_subdir)
@@ -225,7 +239,7 @@ class AmberConfig(_Common):
     """All-atom AMBER simulation, explicit solvent (PME) or implicit GB."""
 
     engine: Literal["amber"] = "amber"
-    input_pdb: str
+    input_pdb: str = Field(..., json_schema_extra={"input": "file"})
     forcefield: list[str] = Field(
         default_factory=lambda: ["amber14-all.xml", "amber14/tip3pfb.xml"]
     )
@@ -261,7 +275,7 @@ class PureLiquidConfig(_Common):
     """NPT simulation of a pre-built, fully periodic box (no solvation)."""
 
     engine: Literal["pure_liquid"] = "pure_liquid"
-    input_pdb: str
+    input_pdb: str = Field(..., json_schema_extra={"input": "file"})
     forcefield: list[str] = Field(default_factory=lambda: ["charmm36.xml", "charmm36/water.xml"])
     pressure: float = 1.0
 
@@ -279,9 +293,9 @@ class MartiniConfig(_Common):
     """MARTINI3 coarse-grained simulation from GROMACS GRO/TOP inputs."""
 
     engine: Literal["martini"] = "martini"
-    input_gro: str
-    top: str
-    include_dir: str = "."
+    input_gro: str = Field(..., json_schema_extra={"input": "file"})
+    top: str = Field(..., json_schema_extra={"input": "file"})
+    include_dir: str = Field(".", json_schema_extra={"input": "dir"})
     cutoff: float = 1.1
     pressure: float | None = None
     timestep: float = 0.020
@@ -298,8 +312,8 @@ class GromacsInputConfig(_Common):
     """OpenMM run directly from GROMACS-format inputs (e.g. FreeSolv)."""
 
     engine: Literal["gromacs_input"] = "gromacs_input"
-    input_gro: str
-    input_top: str
+    input_gro: str = Field(..., json_schema_extra={"input": "file"})
+    input_top: str = Field(..., json_schema_extra={"input": "file"})
     nonbonded_cutoff: float = 1.0
     switch_distance: float = 0.9
     ewald_error_tolerance: float = 1.0e-6
@@ -322,11 +336,11 @@ class AwsemConfig(_Common):
     """OpenAWSEM coarse-grained simulation (requires the ``awsem`` extra)."""
 
     engine: Literal["awsem"] = "awsem"
-    input_pdb: str
+    input_pdb: str = Field(..., json_schema_extra={"input": "file"})
     prepare: bool = False
     cis_proline: bool = False
     chains: str = "A"
-    parameters_dir: str | None = None
+    parameters_dir: str | None = Field(None, json_schema_extra={"input": "dir"})
     k_awsem: float = 1.0
 
     use_contact: bool = True
@@ -368,9 +382,9 @@ class CGSchNetConfig(_Common):
 
     engine: Literal["cgschnet"] = "cgschnet"
     supports_replica_exchange: ClassVar[bool] = False
-    input_pdb: str
-    model_file: str
-    configurations_file: str
+    input_pdb: str = Field(..., json_schema_extra={"input": "file"})
+    model_file: str = Field(..., json_schema_extra={"input": "file"})
+    configurations_file: str = Field(..., json_schema_extra={"input": "file"})
 
     device: str = "cuda"
     dtype: Literal["float32", "float64"] = "float32"
@@ -399,10 +413,10 @@ class GromacsNativeConfig(_Common):
 
     engine: Literal["gromacs_native"] = "gromacs_native"
     supports_replica_exchange: ClassVar[bool] = False
-    input_gro: str
-    top: str
-    mdp: str
-    index: str | None = None
+    input_gro: str = Field(..., json_schema_extra={"input": "file"})
+    top: str = Field(..., json_schema_extra={"input": "file"})
+    mdp: str = Field(..., json_schema_extra={"input": "file"})
+    index: str | None = Field(None, json_schema_extra={"input": "file"})
     gmx: str = "gmx"
     mdrun_extra: list[str] = Field(default_factory=list)
 

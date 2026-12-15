@@ -49,7 +49,6 @@ _PREFIXES = {"then", "do", "else", "!", "{", "exec", "time", "nohup", "srun", "i
 _DYNAMIC = set("$`*?[{(~")
 _GPU_GRES = re.compile(r"(^|,)gpu(:|,|$)")
 _ZERO_GPU = re.compile(r"(^|,)gpu(:[A-Za-z0-9_.-]+)*:0(,|$)")
-_INPUT_FIELDS = ("input_pdb", "input_gro", "top", "model_file")
 
 
 @dataclass(frozen=True)
@@ -363,10 +362,10 @@ def _check_inputs(
             notes.append(f"{run.config}: {why}")
             continue
         missing = []
-        for name in _INPUT_FIELDS:
-            value = getattr(config, name, None)
-            if value and not config.resolve(root, value).exists():
-                missing.append(f"{name} {config.resolve(root, value)}")
+        for name, (value, kind) in config.input_paths().items():
+            path = config.resolve(root, value)
+            if not (path.is_dir() if kind == "dir" else path.exists()):
+                missing.append(f"{name} {path}")
         if missing:
             statuses.append("fail")
             notes.append(f"{run.config}: missing under {root}: " + ", ".join(missing))

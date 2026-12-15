@@ -3,8 +3,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import SAMPLE_CONFIGS
+from pydantic import TypeAdapter
 
 from md_simulations.cli import main
+from md_simulations.cli.main import run_cli
+from md_simulations.config import SimulationConfig
 from md_simulations.preflight import Check, check_job, format_checks, parse_script
 from md_simulations.workspace import Workspace
 
@@ -392,3 +396,77 @@ def test_cli_exit_codes_and_json(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(Path("/"))
     assert run(str(good)) == 0
     assert ws.root == tmp_path
+
+
+_OPTIONAL_INPUTS = {
+    "martini": {"include_dir": "inc"},
+    "awsem": {"parameters_dir": "prm"},
+    "gromacs_native": {"index": "n.ndx"},
+}
+
+
+def load_config_dict(config: dict):
+    """Validate a config payload."""
+    return TypeAdapter(SimulationConfig).validate_python(config)
+
+
+def _every_input_case() -> list[tuple[str, str]]:
+    """Return ``(engine, field)`` for each input field of each engine, with its optional ones set."""
+    cases = []
+    for engine in SAMPLE_CONFIGS:
+        config = {**SAMPLE_CONFIGS[engine], **_OPTIONAL_INPUTS.get(engine, {})}
+        cases += [(engine, name) for name in load_config_dict(config).input_paths()]
+    return cases
+
+
+@pytest.mark.parametrize(("engine", "field"), _every_input_case())
+def test_each_declared_input_is_checked_and_described(
+    engine: str, field: str, tmp_path: Path, sample_configs, capsys
+) -> None:
+    """Deleting any declared input makes ``check-job`` fail naming it, and ``config describe`` lists it."""
+    config = {**sample_configs[engine], **_OPTIONAL_INPUTS.get(engine, {})}
+    data = tmp_path / "data"
+    data.mkdir()
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "slurm" / "output").mkdir(parents=True)
+    config_path = tmp_path / "configs" / "x.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    inputs = load_config_dict(config).input_paths()
+    for value, kind in inputs.values():
+        (data / value).mkdir(parents=True) if kind == "dir" else (data / value).write_text("")
+    (tmp_path / "md-workspace.yaml").write_text(yaml.safe_dump({"data_root": "data"}))
+    ws = Workspace(root=tmp_path, data_root="data")
+    script = _script(tmp_path, "md-sim run configs/x.yaml\n")
+
+    assert _by_name(check_job(script, ws))["inputs"].status == "ok"
+    assert (
+        run_cli(["config", "describe", str(config_path), "--data-root", str(data), "--json"]) == 0
+    )
+    described = {i["field"]: i for i in json.loads(capsys.readouterr().out)["inputs"]}
+    assert set(described) == set(inputs) and all(i["exists"] for i in described.values())
+
+    value, kind = inputs[field]
+    target = data / value
+    target.rmdir() if kind == "dir" else target.unlink()
+    result = _by_name(check_job(script, ws))["inputs"]
+    assert result.status == "fail" and f"{field} {target}" in result.detail
+    assert (
+        run_cli(["config", "describe", str(config_path), "--data-root", str(data), "--json"]) == 0
+    )
+    described = {i["field"]: i for i in json.loads(capsys.readouterr().out)["inputs"]}
+    assert described[field]["exists"] is False
+
+
+def test_dir_input_must_be_a_directory(tmp_path: Path, sample_configs) -> None:
+    """A file where a directory input is declared fails the check."""
+    config = {**sample_configs["awsem"], "parameters_dir": "prm"}
+    (tmp_path / "data").mkdir()
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "slurm" / "output").mkdir(parents=True)
+    (tmp_path / "data" / "a.pdb").write_text("")
+    (tmp_path / "data" / "prm").write_text("")
+    (tmp_path / "configs" / "x.yaml").write_text(yaml.safe_dump(config))
+    ws = Workspace(root=tmp_path, data_root="data")
+    script = _script(tmp_path, "md-sim run configs/x.yaml\n")
+    result = _by_name(check_job(script, ws))["inputs"]
+    assert result.status == "fail" and "parameters_dir" in result.detail
