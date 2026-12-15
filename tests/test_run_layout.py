@@ -60,7 +60,7 @@ def test_outputs_list(tmp_path: Path) -> None:
 
 
 def test_replica_suffix_layout(tmp_path: Path) -> None:
-    """A CGSchNet run with one replica has no suffix and with several has ``_rNN``."""
+    """A CGSchNet run with one replica has no suffix and with several has ``_NN``."""
     assert _replica_suffix(0, 1) == ""
     assert RunLayout(tmp_path, _replica_suffix(0, 1)).forces.name == "forces.npy"
     suffixes = [_replica_suffix(r, 3) for r in range(3)]

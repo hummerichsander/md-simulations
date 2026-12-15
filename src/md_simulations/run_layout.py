@@ -16,8 +16,9 @@ class RunLayout:
     """The files of one run directory.
 
     :param output_dir: The folder holding the files.
-    :param suffix: Inserted before the extension of the per-replica files, e.g. ``_r01`` for
-        ``trajectory_r01.dcd``. ``summary``, ``facts`` and ``exchanges`` never take it."""
+    :param suffix: Inserted before the extension of the per-replica files, e.g. ``_01`` for
+        ``trajectory_01.dcd`` (a CGSchNet replica). ``summary``, ``facts`` and ``exchanges``
+        never take it."""
 
     output_dir: Path
     suffix: str = ""
