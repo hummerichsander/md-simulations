@@ -51,8 +51,9 @@ from md_simulations.core.system import BuiltSystem
 from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_metrics
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun, Tracker, open_runs, record_outputs
+from md_simulations.units import R_KJMOL
 
-_R = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole / unit.kelvin)
+_R = R_KJMOL
 _BAROSTATS = (
     openmm.MonteCarloBarostat,
     openmm.MonteCarloAnisotropicBarostat,

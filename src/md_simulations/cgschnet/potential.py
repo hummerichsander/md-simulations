@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from torch import Tensor, nn
 
-from md_simulations.torch_potentials.bridge import KCALMOL_TO_KJMOL, NM_TO_ANG
+from md_simulations.units import KCALMOL_TO_KJMOL, NM_TO_ANG, energy_to_kjmol
 
 if TYPE_CHECKING:
     from md_simulations.config import CGSchNetConfig
@@ -287,7 +287,7 @@ class CGSchNetPotential:
             device=config.device if device is None else device,
             dtype=dtype,
             max_batch_frames=max_batch_frames,
-            energy_to_kjmol=KCALMOL_TO_KJMOL if config.model_energy_unit == "kcal/mol" else 1.0,
+            energy_to_kjmol=energy_to_kjmol(config.model_energy_unit),
         )
 
     @property

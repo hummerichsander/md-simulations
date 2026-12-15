@@ -13,6 +13,8 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from md_simulations.units import NM_TO_ANG
+
 # pairs this many bonds apart or closer are covered by the bond, angle and dihedral terms.
 MAX_BONDED_SEPARATION = 3
 CAP_RESIDUES = ("ACE", "NME")
@@ -273,7 +275,7 @@ GLY_CA_TYPE = CB_TYPES["GLY"]
 PROTEIN_BEAD_NAMES = ("N", "CA", "CB", "C", "O")
 
 # Trajectories are stored in nm (OpenMM's unit, and mdtraj's); mlcg fits in Angstrom.
-NM_TO_ANGSTROM = 10.0
+NM_TO_ANGSTROM = NM_TO_ANG
 
 
 @dataclass(frozen=True)

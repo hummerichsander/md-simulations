@@ -43,10 +43,11 @@ from md_simulations.cgschnet.topology import (
     term_order,
     union_terms,
 )
+from md_simulations.units import R_KCALMOL
 
 logger = logging.getLogger("md_simulations.cgschnet.priors")
 
-KB_KCAL = 0.0019872041
+KB_KCAL = R_KCALMOL
 
 
 # Omega is a ~6 deg wide peak at 180 deg; the 6-degree fit gave it |k| ~ 3e5 on ala5.

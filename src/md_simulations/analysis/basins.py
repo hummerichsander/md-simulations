@@ -14,11 +14,12 @@ from pathlib import Path
 import numpy as np
 
 from md_simulations.analysis.fes import free_energy_1d
+from md_simulations.units import R_KJMOL
 
 logger = logging.getLogger("md_simulations.analysis.basins")
 
 # kJ mol^-1 K^-1 — melting-curve enthalpies come out in kJ/mol.
-GAS_CONSTANT = 0.0083144626
+GAS_CONSTANT = R_KJMOL
 
 UNFOLDED, FOLDED, UNASSIGNED = 0, 1, -1
 

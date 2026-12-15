@@ -63,7 +63,9 @@ overrides for this project:
 Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere):
 
 - Keep the public torch API in **nm / kJ·mol⁻¹ / kJ·mol⁻¹·nm⁻¹**. Every conversion
-  factor is *defined* in `bridge.py`, never per-calculator. ASE-backed engines convert
+  factor and physical constant (kcal/mol, nm/Å, the gas constant) is *defined* in `units.py`
+  (stdlib only), never per-calculator or per-module; `bridge.py` re-exports the two it uses and
+  keeps only the ASE/eV factors. ASE-backed engines convert
   inside `bridge.EnergyFn`; native-torch engines apply the factors as autograd ops at
   their own module boundary, so their force conversion is derived rather than
   hand-written
@@ -76,8 +78,7 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `cgschnet/dataset.py` rely on), and only `md_simulations.engines` raises
   `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`). Import them inside the function
   that needs them, never at module scope in `config`, `workspace`, `preflight` or `cli`.
-  `core/__init__` is a docstring and `torch_potentials/__init__` an eager re-export (its one lazy name
-  is `CGSchNetPotential`, see below); import from the defining submodule (`md_simulations.core.integrators`).
+  `core/__init__` is a docstring and `torch_potentials/__init__` an eager re-export; import from the defining submodule (`md_simulations.core.integrators`).
   `md_simulations/_extras.py` (stdlib only) is the one home for the install hints:
   `extra_hint`, `TORCH_POTENTIALS_HINT`, `CGSCHNET_HINT`, `SIMULATE_MODULES` and
   `reraise_missing_extra`. `tests/test_packaging.py` pins the invariant.
@@ -172,9 +173,9 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `map.py`, `embeddings.py`, `reexport.py`, `finetune.py`, `dataset.py` (with `write_h5`, `cg_embeddings`
   and `prior_forces_from_config` in `dataset_io.py`) and `priors.py` (the fitting), which imports
   `topology.py` (CG molecules, beads, neighbour lists) and `priors_merge.py` (merging and coverage of fitted
-  priors); the `cgschnet-priors` mains live in `priors_cli.py`. `torch_potentials` exposes
-  `CGSchNetPotential` through a module `__getattr__`, because `potential.py` imports `torch_potentials.bridge`
-  and an eager import would be circular. `src/md_simulations/prep/` holds the other dataset builders.
+  priors); the `cgschnet-priors` mains live in `priors_cli.py`. `torch_potentials` re-exports
+  `CGSchNetPotential` eagerly (`potential.py` takes its factors from `units`, so there is no cycle).
+  `src/md_simulations/prep/` holds the other dataset builders.
   `analysis/basins*.py` and `sampling/*h_bond*.py` are split by concern, each keeping its CLI `main()` where
   its entry point already pointed.
 - This repo is the package only: `src/`, `tests/`, `examples/`, `docs/`. The per-system configs,

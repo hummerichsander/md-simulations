@@ -14,10 +14,11 @@ import openmm.unit as unit
 from md_simulations.config import SimulationConfig
 from md_simulations.engines import build_engine
 from md_simulations.engines.base import OpenMMEngine
+from md_simulations.units import R_KJMOL
 
 NM = unit.nanometer
 KJ_PER_NM2 = unit.kilojoule_per_mole / unit.nanometer**2
-BOLTZMANN = 8.314462618e-3  # kJ/mol/K
+BOLTZMANN = R_KJMOL  # kJ/mol/K
 
 
 def _build(config: SimulationConfig, data_root: Path, logger: logging.Logger) -> openmm.System:

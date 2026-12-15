@@ -19,13 +19,10 @@ from md_simulations.core.forces import ForceWriter
 from md_simulations.engines.base import Engine
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun, open_runs, record_outputs
+from md_simulations.units import ANG_TO_NM, KCALMOL_TO_KJMOL, energy_to_kjmol, kb
 
-_KCAL_TO_KJ = 4.184
-_ANG_TO_NM = 0.1
-# Boltzmann constant in the model's energy unit, per kelvin.
-_KB = {"kcal/mol": 0.0019872041, "kJ/mol": 0.00831446261815324}
 # mlcg integrates in sqrt(amu A^2 / energy unit), in ps: 0.1 for kJ/mol, 48.89 fs for kcal/mol.
-_TIME_UNIT_PS = {"kcal/mol": 0.1 / math.sqrt(_KCAL_TO_KJ), "kJ/mol": 0.1}
+_TIME_UNIT_PS = {"kcal/mol": 0.1 / math.sqrt(KCALMOL_TO_KJMOL), "kJ/mol": 0.1}
 
 
 def mlcg_time_units(timestep: float, friction: float, energy_unit: str) -> tuple[float, float]:
@@ -164,7 +161,7 @@ class _IncrementalTrajectoryWriter:
             forces_file = chunk.with_name(chunk.name.replace("_coords_", "_forces_"))
             # kcal·mol⁻¹·Å⁻¹ → kJ·mol⁻¹·nm⁻¹.
             forces = (
-                np.load(forces_file)[:, :take] * (self._energy_to_kj / _ANG_TO_NM)
+                np.load(forces_file)[:, :take] * (self._energy_to_kj / ANG_TO_NM)
                 if forces_file.exists()
                 else None
             )
@@ -276,13 +273,13 @@ class CGSchNetEngine(Engine):
         self._write_initial_structures(output_dir, initial, topology)
         self._write_summary(output_dir, n_beads)
 
-        beta = 1.0 / (_KB[cfg.model_energy_unit] * cfg.temperature)
+        beta = 1.0 / (kb(cfg.model_energy_unit) * cfg.temperature)
         dt, friction = mlcg_time_units(cfg.timestep, cfg.friction, cfg.model_energy_unit)
         n_saved = cfg.num_steps // cfg.output_freq
         raw_dir = output_dir / "_mlcg_raw"
         raw_dir.mkdir(exist_ok=True)
         prefix = "sim"
-        energy_to_kj = _KCAL_TO_KJ if cfg.model_energy_unit == "kcal/mol" else 1.0
+        energy_to_kj = energy_to_kjmol(cfg.model_energy_unit)
 
         # Flush mlcg's raw arrays to disk in chunks (bounded memory), and stream
         # each chunk into the standard output files via a save_subroutine so the
@@ -339,7 +336,7 @@ class CGSchNetEngine(Engine):
 
         n = len(initial)
         for r, data in enumerate(initial):
-            xyz_nm = data.pos.detach().cpu().numpy()[None] * _ANG_TO_NM
+            xyz_nm = data.pos.detach().cpu().numpy()[None] * ANG_TO_NM
             pdb = RunLayout(output_dir, _replica_suffix(r, n)).initial
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
         self.logger.info(f"Initial structure(s) → {output_dir}")
@@ -352,7 +349,7 @@ class CGSchNetEngine(Engine):
 
         n = len(xyz_ang)
         for r in range(n):
-            xyz_nm = xyz_ang[r][None] * _ANG_TO_NM
+            xyz_nm = xyz_ang[r][None] * ANG_TO_NM
             pdb = RunLayout(output_dir, _replica_suffix(r, n)).final
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
 

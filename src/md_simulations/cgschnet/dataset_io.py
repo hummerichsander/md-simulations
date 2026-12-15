@@ -9,11 +9,13 @@ from pathlib import Path
 import mdtraj as md
 import numpy as np
 
+from md_simulations.units import KCALMOL_TO_KJMOL, NM_TO_ANG
+
 logger = logging.getLogger("md_simulations.cgschnet.dataset")
 
 # OpenMM nm / kJ mol^-1 nm^-1  ->  aggforce Angstrom / kcal mol^-1 A^-1
-NM_TO_ANGSTROM = 10.0
-KJNM_TO_KCALA = 1.0 / 4.184 / 10.0
+NM_TO_ANGSTROM = NM_TO_ANG
+KJNM_TO_KCALA = 1.0 / KCALMOL_TO_KJMOL / NM_TO_ANG
 
 
 def prior_forces_from_config(

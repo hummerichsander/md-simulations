@@ -21,7 +21,7 @@ forces = -x.grad                                    # kJ/mol/nm
 
 Positions are always **nm**, energies **kJ/mol**, forces **kJ/mol/nm**, everywhere in this
 API. ASE calculators speak eV/Å, so that conversion happens once, at the single torch
-boundary in `bridge.py`.
+boundary in `bridge.py`; the factors themselves are defined in `md_simulations/units.py`.
 
 Hand it a whole trajectory instead of one frame and the frame axis just becomes a batch
 axis, `(F, N, 3)` in and `(F,)` out. For several *different* systems at once there's

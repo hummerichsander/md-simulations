@@ -16,8 +16,9 @@ from torch import Tensor
 from md_simulations.config import load_config, resolve_data_root
 from md_simulations.config.base import SimulationConfig
 from md_simulations.torch_potentials.build import build_potential
+from md_simulations.units import R_KJMOL
 
-BOLTZMANN = 8.314462618e-3  # kJ/mol/K
+BOLTZMANN = R_KJMOL  # kJ/mol/K
 
 
 class ResampledBondPotential:

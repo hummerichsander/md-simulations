@@ -5,7 +5,9 @@ import time
 import openmm
 import openmm.unit as unit
 
-_R = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole / unit.kelvin)
+from md_simulations.units import R_KJMOL
+
+_R = R_KJMOL
 
 
 def kinetic_temperature(kinetic: float, dof: int) -> float:
