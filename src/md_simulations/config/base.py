@@ -4,6 +4,8 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from md_simulations.run_layout import RunLayout
+
 
 class TrackingConfig(BaseModel):
     """Where a simulation is logged by the tracker."""
@@ -211,10 +213,11 @@ class _Common(BaseModel):
         total_ns = self.num_steps * self.timestep / 1000.0
         frames = self.num_steps // self.output_freq if self.output_freq else 0
         frame_ps = self.output_freq * self.timestep
-        outputs = ["trajectory.dcd", "energies.csv"]
+        layout = RunLayout(Path())
+        outputs = [layout.trajectory.name, layout.energies.name]
         if self.write_forces:
-            outputs.append("forces.npy")
-        outputs += ["initial_structure.pdb", "final_structure.pdb"]
+            outputs.append(layout.forces.name)
+        outputs += [layout.initial.name, layout.final.name]
         return {
             "Provenance": [("Engine", self.engine), ("System", self.system)],  # type: ignore[attr-defined]
             "System": [],

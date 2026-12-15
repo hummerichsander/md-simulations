@@ -25,6 +25,7 @@ CORE_MODULES = (
     "md_simulations.preflight",
     "md_simulations.cli",
     "md_simulations.tracking",
+    "md_simulations.run_layout",
 )
 
 # ``md_simulations.torch_potentials`` imports torch eagerly now, so its tests need the extra.

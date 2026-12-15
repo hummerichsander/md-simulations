@@ -8,8 +8,7 @@ import openmm.unit as unit
 
 from md_simulations.config.base import SimulationConfig, fmt_nm, fmt_time
 from md_simulations.core.thermo import degrees_of_freedom
-
-SUMMARY_FILENAME = "simulation_summary.txt"
+from md_simulations.run_layout import RunLayout
 
 _NONBONDED_METHODS = {
     0: "NoCutoff",
@@ -152,7 +151,7 @@ def write_simulation_summary(
 
     sections |= extra_sections or {}
 
-    path = output_dir / SUMMARY_FILENAME
+    path = RunLayout(output_dir).summary
     path.write_text(_render(f"{config.system} ({config.engine})", sections), encoding="utf-8")
     _log.info(f"Wrote simulation summary → {path}")
     return path
@@ -221,7 +220,7 @@ def write_gromacs_native_summary(
         ],
     }
 
-    path = output_dir / SUMMARY_FILENAME
+    path = RunLayout(output_dir).summary
     path.write_text(_render(f"{config.system} ({config.engine})", sections), encoding="utf-8")
     _log.info(f"Wrote simulation summary → {path}")
     return path

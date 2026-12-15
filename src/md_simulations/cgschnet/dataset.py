@@ -27,7 +27,8 @@ from md_simulations.cgschnet.dataset_io import (
     write_h5,
 )
 from md_simulations.config import load_config, resolve_data_root
-from md_simulations.core.forces import FORCES_FILE, count_frames, read_forces
+from md_simulations.core.forces import count_frames, read_forces
+from md_simulations.run_layout import RunLayout
 
 logger = logging.getLogger("md_simulations.cgschnet.dataset")
 
@@ -192,8 +193,9 @@ def iter_paired_blocks(
 
     Both readers advance unstrided in lockstep; the selection masks each paired block."""
 
-    dcd = run_dir / "trajectory.dcd"
-    force_blocks = iter_force_frames(run_dir / FORCES_FILE, n_atoms, chunk)
+    layout = RunLayout(run_dir)
+    dcd = layout.trajectory
+    force_blocks = iter_force_frames(layout.forces, n_atoms, chunk)
     offset = 0
     for block in md.iterload(str(dcd), top=str(aa_pdb), chunk=chunk):
         try:
@@ -290,7 +292,7 @@ def build_dataset(
         raise ValueError("At least one run directory is required.")
     name = name or runs[0].name
 
-    aa_pdb = topology or runs[0] / "initial_structure.pdb"
+    aa_pdb = topology or RunLayout(runs[0]).initial
     aa_topology = md.load(str(aa_pdb)).topology
     cg_topology = md.load(str(bead_pdb)).topology
     indices = bead_indices(aa_topology, cg_topology)
@@ -303,9 +305,10 @@ def build_dataset(
     # than discovering a truncated force file as a quietly shorter dataset.
     selections, source_frames = [], []
     for run in runs:
-        with md.open(str(run / "trajectory.dcd")) as handle:
+        layout = RunLayout(run)
+        with md.open(str(layout.trajectory)) as handle:
             n_dcd = len(handle)
-        n_force = count_frames(run / FORCES_FILE)
+        n_force = count_frames(layout.forces)
         if n_force != n_dcd:
             raise ValueError(
                 f"{run}: forces.npy has {n_force} frames but the DCD has {n_dcd}. "
@@ -457,7 +460,7 @@ def cg_coverage(
 def _summary_temperature(run_dir: Path) -> float | None:
     """Read the temperature (K) out of ``simulation_summary.txt``, or None if unavailable."""
 
-    summary = run_dir / "simulation_summary.txt"
+    summary = RunLayout(run_dir).summary
     if not summary.exists():
         return None
     for line in summary.read_text().splitlines():
@@ -472,7 +475,7 @@ def _summary_temperature(run_dir: Path) -> float | None:
 def _summary_constraints(run_dir: Path) -> int | None:
     """Read the applied constraint count out of ``simulation_summary.txt``, or None if unavailable."""
 
-    summary = run_dir / "simulation_summary.txt"
+    summary = RunLayout(run_dir).summary
     if not summary.exists():
         return None
     for line in summary.read_text().splitlines():

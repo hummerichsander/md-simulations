@@ -9,8 +9,9 @@ import openmm
 import openmm.app as app
 import openmm.unit as unit
 
-from md_simulations.core.forces import FORCES_FILE, ForceWriter
+from md_simulations.core.forces import ForceWriter
 from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
+from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun
 
 
@@ -74,9 +75,8 @@ def add_standard_reporters(
     :param num_steps: Total number of steps (used by the progress reporter)."""
     _log = logger or logging.getLogger(__name__)
 
-    trajectory_dcd = output_dir / "trajectory.dcd"
-    energies_csv = output_dir / "energies.csv"
-    forces_npy = output_dir / FORCES_FILE
+    layout = RunLayout(output_dir)
+    trajectory_dcd, energies_csv, forces_npy = layout.trajectory, layout.energies, layout.forces
 
     simulation.reporters.append(
         app.StateDataReporter(

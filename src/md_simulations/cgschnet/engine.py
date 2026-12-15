@@ -17,6 +17,7 @@ import numpy as np
 from md_simulations.config import CGSchNetConfig
 from md_simulations.core.forces import ForceWriter
 from md_simulations.engines.base import Engine, run_config
+from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun, record_outputs
 
 _KCAL_TO_KJ = 4.184
@@ -130,14 +131,12 @@ class _IncrementalTrajectoryWriter:
         self._force_paths: list[Path] = []
         self._forces: list[ForceWriter | None] = [None] * n_replicas
         for r in range(n_replicas):
-            sfx = _replica_suffix(r, n_replicas)
-            self._dcd.append(
-                md.formats.DCDTrajectoryFile(str(output_dir / f"trajectory{sfx}.dcd"), "w")
-            )
-            energies = open(output_dir / f"energies{sfx}.csv", "w")
+            layout = RunLayout(output_dir, _replica_suffix(r, n_replicas))
+            self._dcd.append(md.formats.DCDTrajectoryFile(str(layout.trajectory), "w"))
+            energies = open(layout.energies, "w")
             energies.write('#"Step","Potential Energy (kJ/mole)"\n')
             self._energies.append(energies)
-            self._force_paths.append(output_dir / f"forces{sfx}.npy")
+            self._force_paths.append(layout.forces)
 
     def __call__(self, data=None, frame_index=None) -> None:
         """mlcg ``save_subroutine`` hook — flush chunks written since the last call."""
@@ -238,16 +237,8 @@ class CGSchNetEngine(Engine):
             runs = [stack.enter_context(run) for run in runs]
             self.simulate(output_dir, runs)
             for r, run in enumerate(runs):
-                sfx = _replica_suffix(r, cfg.n_replicas)
-                outputs = [
-                    f"trajectory{sfx}.dcd",
-                    f"energies{sfx}.csv",
-                    f"forces{sfx}.txt",
-                    f"initial_structure{sfx}.pdb",
-                    f"final_structure{sfx}.pdb",
-                    "simulation_summary.txt",
-                ]
-                record_outputs(run, [output_dir / name for name in outputs])
+                layout = RunLayout(output_dir, _replica_suffix(r, cfg.n_replicas))
+                record_outputs(run, layout.outputs())
         return output_dir
 
     def simulate(self, output_dir: Path, runs: list[TrackedRun]) -> None:
@@ -365,7 +356,7 @@ class CGSchNetEngine(Engine):
         n = len(initial)
         for r, data in enumerate(initial):
             xyz_nm = data.pos.detach().cpu().numpy()[None] * _ANG_TO_NM
-            pdb = output_dir / f"initial_structure{_replica_suffix(r, n)}.pdb"
+            pdb = RunLayout(output_dir, _replica_suffix(r, n)).initial
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
         self.logger.info(f"Initial structure(s) → {output_dir}")
 
@@ -378,7 +369,7 @@ class CGSchNetEngine(Engine):
         n = len(xyz_ang)
         for r in range(n):
             xyz_nm = xyz_ang[r][None] * _ANG_TO_NM
-            pdb = output_dir / f"final_structure{_replica_suffix(r, n)}.pdb"
+            pdb = RunLayout(output_dir, _replica_suffix(r, n)).final
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
 
     def _write_summary(self, output_dir: Path) -> None:
@@ -401,4 +392,4 @@ class CGSchNetEngine(Engine):
             f"Save interval:    every {cfg.output_freq} steps",
             "Units:            model Å/kcal·mol⁻¹ → output nm/kJ·mol⁻¹",
         ]
-        (output_dir / "simulation_summary.txt").write_text("\n".join(lines) + "\n")
+        RunLayout(output_dir).summary.write_text("\n".join(lines) + "\n")

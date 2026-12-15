@@ -97,6 +97,11 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `"csv"` and otherwise the `md_simulations.trackers` entry point of that name. md-simulations
   neither depends on nor imports beamtime: the lab repo registers its `BeamtimeTracker` there,
   and `md-sim run --tracker` or `tracker:` in `md-workspace.yaml` selects it.
+- `src/md_simulations/run_layout.py` — stdlib only. `RunLayout(output_dir, suffix="")` is the one place
+  that names a run directory's files (`trajectory`, `energies`, `forces`, `initial`, `final`, `summary`,
+  `facts`, `exchanges`, `checkpoint_dir`), `replica(k, names)` its replica folders and `outputs()` the list a
+  tracked run references. No other module in `src/` spells out one of those file names; a writer or reader
+  takes the path from the layout.
 - Every engine takes a `tracker=` (default `CsvTracker()`), opens its run(s) through it and hands
   them to `simulate()`. Hierarchy: system group → simulation run, or replica-set group → `rNN`
   runs. REMD checkpoints keep the run ids under `run_ids`, and resume hands them to

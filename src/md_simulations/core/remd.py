@@ -32,7 +32,7 @@ import openmm.app as app
 import openmm.unit as unit
 from tqdm import tqdm
 
-from md_simulations.core.forces import FORCES_FILE, ForceWriter
+from md_simulations.core.forces import ForceWriter
 from md_simulations.core.integrators import create_integrator
 from md_simulations.core.replica_exchange import (
     ExchangeStats,
@@ -43,11 +43,10 @@ from md_simulations.core.replica_exchange import (
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.thermo import degrees_of_freedom, kinetic_temperature
+from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun
 
-CHECKPOINT_DIR = "checkpoint"
 CHECKPOINT_STATE = "state.json"
-EXCHANGES_FILE = "exchanges.csv"
 ENERGIES_HEADER = '#"Step","Potential Energy (kJ/mole)"\n'
 
 _KJ = unit.kilojoules_per_mole
@@ -96,7 +95,7 @@ def rescale_velocities(simulation: app.Simulation, factor: float) -> None:
 
 def read_checkpoint(output_dir: Path) -> dict | None:
     """Read ``checkpoint/state.json`` of an output directory, or ``None`` without a checkpoint."""
-    path = output_dir / CHECKPOINT_DIR / CHECKPOINT_STATE
+    path = RunLayout(output_dir).checkpoint_dir / CHECKPOINT_STATE
     return json.loads(path.read_text()) if path.exists() else None
 
 
@@ -146,22 +145,20 @@ class FrameWriter:
 
     def __init__(
         self,
-        directory: Path,
+        layout: RunLayout,
         topology: app.Topology,
         timestep: Any,
         interval: int,
         full: bool,
         resume_step: int | None = None,
     ) -> None:
-        directory.mkdir(parents=True, exist_ok=True)
+        layout.output_dir.mkdir(parents=True, exist_ok=True)
         self.interval = interval
         self.full = full
         self._dcd: app.DCDFile | None = None
         self._dcd_file = None
         self._forces = None
-        energies = directory / "energies.csv"
-        dcd = directory / "trajectory.dcd"
-        forces = directory / FORCES_FILE
+        energies, dcd, forces = layout.energies, layout.trajectory, layout.forces
         frames = 0 if resume_step is None else resume_step // interval
         if resume_step is None:
             self._energies = open(energies, "w")
@@ -235,6 +232,7 @@ class ReplicaExchange:
         self.config = config
         self.rex = config.replica_exchange
         self.output_dir = output_dir
+        self.layout = RunLayout(output_dir)
         self.runs = runs
         self.logger = logger
         self.initialize_velocities = initialize_velocities
@@ -319,7 +317,7 @@ class ReplicaExchange:
         """Save the initial structure and summary, minimise and thermalise every replica."""
         save_structure(
             self.simulations[0],
-            self.output_dir / "initial_structure.pdb",
+            self.layout.initial,
             self.logger,
             "initial structure",
         )
@@ -357,7 +355,7 @@ class ReplicaExchange:
         self.parity = state["parity"]
         self.rng.bit_generator.state = state["rng_state"]
         self.stats = ExchangeStats.from_dict(state["stats"])
-        directory = self.output_dir / CHECKPOINT_DIR
+        directory = self.layout.checkpoint_dir
         for r, simulation in enumerate(self.simulations):
             simulation.context.loadCheckpoint((directory / state["files"][r]).read_bytes())
             simulation.context.setStepCount(self.step)
@@ -371,9 +369,7 @@ class ReplicaExchange:
         resume_step = None if resume is None else resume["step"]
         timestep = self.simulations[0].integrator.getStepSize()
         self.writers = [
-            FrameWriter(
-                self.output_dir, self.topology, timestep, cfg.output_freq, True, resume_step
-            )
+            FrameWriter(self.layout, self.topology, timestep, cfg.output_freq, True, resume_step)
         ]
         for k in range(1, len(self.temperatures)):
             if rex.other_output == "none":
@@ -381,7 +377,7 @@ class ReplicaExchange:
                 continue
             self.writers.append(
                 FrameWriter(
-                    self.output_dir / self.names[k],
+                    self.layout.replica(k, self.names),
                     self.topology,
                     timestep,
                     self.other_freq,
@@ -390,7 +386,7 @@ class ReplicaExchange:
                 )
             )
 
-        path = self.output_dir / EXCHANGES_FILE
+        path = self.layout.exchanges
         if resume_step is None:
             self._exchanges = open(path, "w")
             n = len(self.temperatures)
@@ -426,7 +422,7 @@ class ReplicaExchange:
             # the last sampled frame, before the final swap can move another replica to the target.
             save_structure(
                 self.simulations[self.replica_at[0]],
-                self.output_dir / "final_structure.pdb",
+                self.layout.final,
                 self.logger,
                 "final structure",
             )
@@ -526,7 +522,7 @@ class ReplicaExchange:
         assert self._exchanges is not None
         self._exchanges.flush()
         os.fsync(self._exchanges.fileno())
-        directory = self.output_dir / CHECKPOINT_DIR
+        directory = self.layout.checkpoint_dir
         directory.mkdir(exist_ok=True)
         files = [f"replica_{r:02d}_{self.step}.chk" for r in self.indices]
         for simulation, name in zip(self.simulations, files):

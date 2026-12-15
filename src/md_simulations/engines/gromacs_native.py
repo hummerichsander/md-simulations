@@ -5,6 +5,7 @@ from pathlib import Path
 from md_simulations.config import GromacsNativeConfig
 from md_simulations.core.summary import write_gromacs_native_summary
 from md_simulations.engines.base import Engine, run_config
+from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import record_outputs
 
 
@@ -33,8 +34,9 @@ class GromacsNativeEngine(Engine):
 
         try:
             frame = md.load(str(gro))
-            frame.save_pdb(str(output_dir / "initial_structure.pdb"))
-            self.logger.info(f"Saving initial structure → {output_dir / 'initial_structure.pdb'}")
+            initial = RunLayout(output_dir).initial
+            frame.save_pdb(str(initial))
+            self.logger.info(f"Saving initial structure → {initial}")
             return frame.n_atoms
         except Exception as e:
             self.logger.warning(f"Could not write initial_structure.pdb from {gro}: {e}")
@@ -65,8 +67,11 @@ class GromacsNativeEngine(Engine):
             config=run_config(cfg, output_dir),
         ) as run:
             self.simulate(output_dir)
-            outputs = ("md.xtc", "md.trr", "md.edr", "md.gro", "md.log", "initial_structure.pdb")
-            record_outputs(run, [output_dir / name for name in outputs])
+            layout = RunLayout(output_dir)
+            gmx_outputs = ("md.xtc", "md.trr", "md.edr", "md.gro", "md.log")
+            record_outputs(
+                run, [output_dir / name for name in gmx_outputs] + [layout.initial, layout.summary]
+            )
         return output_dir
 
     def simulate(self, output_dir: Path) -> None:

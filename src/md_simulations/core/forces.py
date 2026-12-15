@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-FORCES_FILE = "forces.npy"
+from md_simulations.run_layout import FORCES_FILE  # noqa: F401  (re-exported)
 
 _MAGIC = b"\x93NUMPY\x01\x00"
 _PREFIX = "{'descr': '<f4', 'fortran_order': False, 'shape': ("

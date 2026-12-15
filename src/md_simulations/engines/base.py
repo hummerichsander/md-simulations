@@ -12,8 +12,6 @@ import openmm.unit as unit
 from md_simulations.core.freezing import freeze_atoms
 from md_simulations.core.integrators import create_integrator
 from md_simulations.core.remd import (
-    CHECKPOINT_DIR,
-    EXCHANGES_FILE,
     ReplicaExchange,
     read_checkpoint,
     resolve_ladder,
@@ -25,17 +23,8 @@ from md_simulations.core.runner import (
     save_structure,
 )
 from md_simulations.core.summary import write_simulation_summary
+from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import CsvTracker, TrackedRun, Tracker, record_outputs
-
-# The files every OpenMM engine writes, referenced from its tracked run.
-OUTPUT_FILES = (
-    "trajectory.dcd",
-    "energies.csv",
-    "forces.npy",
-    "initial_structure.pdb",
-    "final_structure.pdb",
-    "simulation_summary.txt",
-)
 
 
 def run_config(config: Any, output_dir: Path) -> dict[str, Any]:
@@ -109,7 +98,7 @@ class OpenMMEngine(Engine):
             config=run_config(self.config, output_dir),
         ) as run:
             self.simulate(output_dir, run)
-            record_outputs(run, [output_dir / name for name in OUTPUT_FILES])
+            record_outputs(run, RunLayout(output_dir).outputs())
         return output_dir
 
     def simulate(self, output_dir: Path, run: TrackedRun) -> None:
@@ -130,9 +119,7 @@ class OpenMMEngine(Engine):
             simulation.context.setPeriodicBoxVectors(*built.box_vectors)
 
         # Save the starting frame and parameter summary up front, before the run.
-        save_structure(
-            simulation, output_dir / "initial_structure.pdb", self.logger, "initial structure"
-        )
+        save_structure(simulation, RunLayout(output_dir).initial, self.logger, "initial structure")
         write_simulation_summary(output_dir, cfg, simulation, self.logger)
 
         if cfg.minimize_energy:
@@ -162,9 +149,7 @@ class OpenMMEngine(Engine):
         )
         run_simulation_loop(simulation, cfg.num_steps, cfg.output_freq)
 
-        save_structure(
-            simulation, output_dir / "final_structure.pdb", self.logger, "final structure"
-        )
+        save_structure(simulation, RunLayout(output_dir).final, self.logger, "final structure")
 
         self.logger.info("Simulation completed successfully!")
         self.logger.info(f"Output files: {output_dir}")
@@ -175,16 +160,15 @@ class OpenMMEngine(Engine):
         On resume the checkpointed attempt's runs continue as new attempts, so one simulation's logs
         stay in one run per temperature."""
         cfg = self.config
+        layout = RunLayout(output_dir)
         state = read_checkpoint(output_dir)
         if state is not None and not self.resume:
             raise FileExistsError(
-                f"{output_dir / CHECKPOINT_DIR} holds a checkpoint: pass --resume to continue "
+                f"{layout.checkpoint_dir} holds a checkpoint: pass --resume to continue "
                 "it, or remove it to start over."
             )
         if state is None and self.resume:
-            raise FileNotFoundError(
-                f"no checkpoint to resume from in {output_dir / CHECKPOINT_DIR}"
-            )
+            raise FileNotFoundError(f"no checkpoint to resume from in {layout.checkpoint_dir}")
 
         temperatures = resolve_ladder(cfg)
         names = temperature_names(temperatures)
@@ -222,10 +206,7 @@ class OpenMMEngine(Engine):
                 initialize_velocities=self.initialize_velocities,
             ).run(state)
 
-            shared = [EXCHANGES_FILE, "simulation_summary.txt"]
             for k, run in enumerate(runs):
-                folder = output_dir if k == 0 else output_dir / names[k]
-                files = [folder / name for name in ("energies.csv", "trajectory.dcd", "forces.npy")]
-                if k == 0:
-                    files += [output_dir / name for name in OUTPUT_FILES]
-                record_outputs(run, files + [output_dir / name for name in shared])
+                # Replica k >= 1 folders hold no structures or summary; record_outputs skips them.
+                files = layout.replica(k, names).outputs() + [layout.exchanges, layout.summary]
+                record_outputs(run, list(dict.fromkeys(files)))
