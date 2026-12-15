@@ -1,6 +1,7 @@
 """``md-sim`` as one noun/verb entry point: dispatch, aliases, and the ``--json`` envelope."""
 
 import json
+import re
 import subprocess
 import sys
 import types
@@ -26,12 +27,13 @@ def _fake_module(monkeypatch, name: str, func) -> str:
 
 def test_help_lists_commands_and_groups(capsys, monkeypatch) -> None:
     """``md-sim --help`` names every command and noun group."""
-    # argparse wraps and re-indents the help to the terminal width.
+    # argparse wraps and re-indents the help to the terminal width, and puts the summary on the
+    # next line when the name overruns the help column ("check-job" does), so match the name alone.
     monkeypatch.setenv("COLUMNS", "120")
     assert run_cli(["--help"]) == 0
     out = capsys.readouterr().out
     for name in ("run", "config", "prep", "analysis", "sampling", "check-job", "mcp"):
-        assert f"\n    {name} " in out
+        assert re.search(rf"^    {re.escape(name)}(\s|$)", out, re.MULTILINE), name
 
 
 def test_json_listing_enumerates_the_surface(capsys) -> None:
