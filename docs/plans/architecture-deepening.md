@@ -201,6 +201,11 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
     `sampling`, which would break that export.
 12. **REMD becomes `core/remd/`** (your decision). The old module paths are not kept as aliases. Rejected: J1's
     unplanned `remd_io.py` split.
+13. **`torch_potentials.CGSchNetPotential` is lazy only until X1** (review of I1). `cgschnet/potential.py` imports
+    `KCALMOL_TO_KJMOL` and `NM_TO_ANG` from `torch_potentials.bridge`, so I1 exports the class through a module
+    `__getattr__` to break the import cycle. X1 has `cgschnet/potential.py` import them from `units` instead, which
+    removes the cycle; X1 then restores the eager re-export and CLAUDE.md's "no lazy table" rule. Rejected: keeping
+    the `__getattr__`, a one-name lazy table that exists only because of a constant's home.
 
 ## I. Structure
 
@@ -537,6 +542,8 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
   - new `src/md_simulations/units.py`
   - `src/md_simulations/torch_potentials/bridge.py` (16-26)
   - `src/md_simulations/cgschnet/engine.py` (22-25)
+  - `src/md_simulations/cgschnet/potential.py` (32) and `src/md_simulations/torch_potentials/__init__.py` (the
+    `__getattr__` I1 added; Decision 13)
   - `src/md_simulations/cgschnet/priors.py` (49)
   - `src/md_simulations/cgschnet/dataset_io.py` (15-16)
   - `src/md_simulations/cgschnet/topology.py` (276)
@@ -560,6 +567,9 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
    names from `bridge` keep working.
 2. Replace each local constant with an import. Keep the public module-level names (`BOLTZMANN`, `GAS_CONSTANT`) as
    aliases where tests or other modules import them.
+3. `cgschnet/potential.py` imports its factors from `units`, not `bridge`. `torch_potentials/__init__` then imports
+   `CGSchNetPotential` eagerly again and drops its `__getattr__`; CLAUDE.md's Torch-potentials and Project-shape
+   bullets lose the lazy-name sentences. `test_cgschnet_potential_imports_before_torch_potentials` keeps passing.
 
 ### X2. CGSchNetCheckpoint for the engine and the potential (sonnet + review) — code
 

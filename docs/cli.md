@@ -125,6 +125,7 @@ tracker's own tools (Beamtime's MCP server, in the lab repo). The `simulations` 
   --topology top.pdb --frames 0 1 2 -o data/pdbs/start`), `martini_cg_map` (CG mapping matrix,
   needs the `martini` extra), `itp_bonds_to_pdb` (CONECT records from an ITP), and the `olives`
   script (vendored under `prep/_vendor/`, no CLI entry point). They need the `prep` extra
-  (mdtraj, networkx), not the MD stack. The CGSchNet ones — `cgschnet_map`, `cgschnet_embeddings`, `cgschnet_reexport`,
-  `cgschnet_dataset` — are covered in [engines.md](engines.md) and [potentials.md](potentials.md).
+  (mdtraj, networkx), not the MD stack. The CGSchNet ones live in `md_simulations.cgschnet`
+  (`map`, `embeddings`, `reexport`, `dataset`) and are covered in [engines.md](engines.md) and
+  [potentials.md](potentials.md).
 

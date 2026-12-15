@@ -6,7 +6,7 @@ contiguous blocks per run) and ``configurations.pt`` (a few ``AtomicData`` frame
 
 ``--scheme graph`` reads the CG topology off the all-atom bond graph, which suits any bead set;
 ``--scheme protein`` reproduces mlcg's transferable protein terms and avoids the stiff dihedrals of
-the generic scheme on N CA CB C O. The topology helpers are in :mod:`.cg_topology`, the reference
+the generic scheme on N CA CB C O. The topology helpers are in :mod:`.topology`, the reference
 merge in :mod:`.priors_merge`, the command lines in :mod:`md_simulations.cgschnet.priors_cli`."""
 
 import fnmatch
