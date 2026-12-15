@@ -94,13 +94,13 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
 - `src/md_simulations/tracking.py` — stdlib only, importable on a core install. `Tracker` and
   `TrackedRun` are the interface, `CsvTracker` the built-in default (`<output_dir>/tracking/<run>/`
   with `metrics.csv` as `step,key,value` and `run.json`), and `load_tracker(name)` returns it for
-  `"csv"` and otherwise the `md_simulations.trackers` entry point of that name. `select_tracker(name)`
-  picks the tracker (flag, else workspace, else `csv`) and raises `TrackerError` for every failure, a
-  plugin's `ImportError` included; `open_runs(tracker, config, root, names=None, resume=None)` opens a
-  simulation's one run or its replica group (the group string and `run_config` live only there), so no
-  engine or CLI builds either itself. md-simulations
-  neither depends on nor imports beamtime: the lab repo registers its `BeamtimeTracker` there,
-  and `md-sim run --tracker` or `tracker:` in `md-workspace.yaml` selects it.
+  `"csv"` and otherwise the `md_simulations.trackers` entry point of that name. md-simulations
+  neither depends on nor imports beamtime: the lab repo registers its `BeamtimeTracker` under that
+  entry point, and `md-sim run --tracker` or `tracker:` in `md-workspace.yaml` selects it.
+  `select_tracker(name)` makes that choice (flag, else workspace, else `csv`; it imports `workspace`
+  inside the function) and raises `TrackerError` for every failure, a plugin's `ImportError` included.
+  `open_runs(tracker, config, root, names=None, resume=None)` opens a simulation's one run or its
+  replica group; the group string and `run_config` live only there, so no engine or CLI builds either.
 - `src/md_simulations/run_layout.py` — stdlib only. `RunLayout(output_dir, suffix="")` is the one place
   that names a run directory's files (`trajectory`, `energies`, `forces`, `initial`, `final`, `summary`,
   `facts`, `exchanges`, `checkpoint_dir`), `replica(k, names)` its replica folders and `outputs()` the list a

@@ -133,7 +133,8 @@ def open_runs(
     :param config: A simulation config with ``engine``, ``tracking_group`` and ``tracking_name``.
     :param root: The simulation's output directory.
     :param names: One run name per replica; ``None`` opens a single run named after the config.
-    :param resume: ``{"ids": [...], "step": int}`` of an earlier attempt to continue, with ``names``."""
+    :param resume: ``{"ids": [...], "step": int}`` of an earlier attempt to continue, with ``names``.
+    :raises ValueError: If ``resume`` is given without ``names``."""
     recorded = run_config(config, root)
     if names is None:
         if resume is not None:
