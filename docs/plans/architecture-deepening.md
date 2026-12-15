@@ -511,7 +511,7 @@ The tickets run in this order: I1 I2 H1 K1 G1 N1 Q1 G2 N2 Q2 I3 J1 X1 X2 X3 Z2
 
 ## J. REMD
 
-### J1. remd.run_tracked owns the REMD lifecycle (sonnet + review) — code
+### J1. remd.run_tracked owns the REMD lifecycle (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/core/remd/driver.py` (new `run_tracked`), `src/md_simulations/engines/base.py`
   (`run_replica_exchange` 172-231 reduced to a call; the import 14-21 shrinks), `tests/test_replica_exchange.py`

@@ -1,13 +1,11 @@
 import logging
 from abc import ABC, abstractmethod
-from contextlib import ExitStack
 from pathlib import Path
 
 import openmm.unit as unit
 
 from md_simulations.core.freezing import freeze_atoms
-from md_simulations.core.remd.driver import ReplicaExchange, resolve_ladder, temperature_names
-from md_simulations.core.remd.io import read_checkpoint
+from md_simulations.core.remd.driver import run_tracked
 from md_simulations.core.reporters import TrackerReporter, add_standard_reporters
 from md_simulations.core.runner import (
     run_simulation_loop,
@@ -124,38 +122,13 @@ class OpenMMEngine(Engine):
         self.logger.info(f"Output files: {output_dir}")
 
     def run_replica_exchange(self, output_dir: Path) -> None:
-        """Run T-REMD with one tracked run per temperature, resuming from a checkpoint if asked.
-
-        On resume the checkpointed attempt's runs continue as new attempts, so one simulation's logs
-        stay in one run per temperature."""
-        cfg = self.config
-        layout = RunLayout(output_dir)
-        state = read_checkpoint(output_dir)
-        if state is not None and not self.resume:
-            raise FileExistsError(
-                f"{layout.checkpoint_dir} holds a checkpoint: pass --resume to continue "
-                "it, or remove it to start over."
-            )
-        if state is None and self.resume:
-            raise FileNotFoundError(f"no checkpoint to resume from in {layout.checkpoint_dir}")
-
-        temperatures = resolve_ladder(cfg)
-        names = temperature_names(temperatures)
-        with ExitStack() as stack:
-            resume = None if state is None else {"ids": state["run_ids"], "step": state["step"]}
-            runs = open_runs(self.tracker, cfg, output_dir, names=names, resume=resume)
-            runs = [stack.enter_context(run) for run in runs]
-
-            ReplicaExchange(
-                built=self.build(),
-                config=cfg,
-                output_dir=output_dir,
-                runs=runs,
-                logger=self.logger,
-                initialize_velocities=self.initialize_velocities,
-            ).run(state)
-
-            for k, run in enumerate(runs):
-                # Replica k >= 1 folders hold no structures or summary; record_outputs skips them.
-                files = layout.replica(k, names).outputs() + [layout.exchanges, layout.summary]
-                record_outputs(run, list(dict.fromkeys(files)))
+        """Run T-REMD with one tracked run per temperature, see :func:`run_tracked`."""
+        run_tracked(
+            self.build(),
+            self.config,
+            output_dir,
+            self.tracker,
+            resume=self.resume,
+            logger=self.logger,
+            initialize_velocities=self.initialize_velocities,
+        )

@@ -17,7 +17,7 @@ from md_simulations.config.base import AmberConfig, ReplicaExchangeConfig, Simul
 from md_simulations.core.forces import FORCES_FILE, ForceWriter, count_frames
 from md_simulations.core.remd import driver as remd
 from md_simulations.core.remd import io as remd_io
-from md_simulations.core.remd.driver import ReplicaExchange, rescale_velocities
+from md_simulations.core.remd.driver import ReplicaExchange, rescale_velocities, run_tracked
 from md_simulations.core.remd.exchange import (
     ExchangeStats,
     attempt_swaps,
@@ -27,6 +27,7 @@ from md_simulations.core.remd.exchange import (
 )
 from md_simulations.core.thermo import state_metrics
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
+from md_simulations.tracking import CsvTracker
 
 TEMPERATURES = [300.0, 400.0, 550.0]
 HEADER = '#"Step","Potential Energy (kJ/mole)"'
@@ -350,6 +351,20 @@ def test_checkpoint_needs_resume_flag(tmp_path: Path) -> None:
     _engine(tmp_path).run()
     with pytest.raises(FileExistsError, match="--resume"):
         _engine(tmp_path).run()
+
+
+def test_run_tracked_is_the_whole_lifecycle(tmp_path: Path) -> None:
+    """run_tracked alone checks the checkpoint, opens one run per temperature and resumes."""
+    kwargs = {"logger": logging.getLogger("test"), "initialize_velocities": True}
+    args = (_config(), tmp_path, CsvTracker())
+    with pytest.raises(FileNotFoundError, match="no checkpoint to resume from"):
+        run_tracked(_argon_pair(), *args, resume=True, **kwargs)
+    run_tracked(_argon_pair(), *args, resume=False, **kwargs)
+    assert [d.name for d in _tracked_runs(tmp_path)] == ["T00_300K", "T01_400K", "T02_550K"]
+    with pytest.raises(FileExistsError, match="holds a checkpoint"):
+        run_tracked(_argon_pair(), *args, resume=False, **kwargs)
+    run_tracked(_argon_pair(), *args, resume=True, **kwargs)
+    assert len(_tracked_runs(tmp_path)) == 3
 
 
 def test_resume_matches_a_straight_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

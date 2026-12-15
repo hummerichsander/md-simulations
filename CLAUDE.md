@@ -97,7 +97,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `OpenMMEngine.build()` is `build_system()` plus `config.frozen_atoms`, and `simulate` and
   replica exchange (`ReplicaExchange(built=...)`) start from it.
   `core/remd/` is replica exchange: a docstring-only `__init__`, `exchange.py` (numpy-only maths), `io.py`
-  (`FrameWriter`, DCD/CSV truncation, checkpoint read and write) and `driver.py` (`ReplicaExchange`, the ladder helpers).
+  (`FrameWriter`, DCD/CSV truncation, checkpoint read and write) and `driver.py` (`ReplicaExchange`, the ladder helpers
+  and `run_tracked`, the REMD lifecycle: checkpoint checks, ladder, tracked runs, resume, recorded outputs).
 - `src/md_simulations/tracking.py` — stdlib only, importable on a core install. `Tracker` and
   `TrackedRun` are the interface, `CsvTracker` the built-in default (`<output_dir>/tracking/<run>/`
   with `metrics.csv` as `step,key,value` and `run.json`), and `load_tracker(name)` returns it for

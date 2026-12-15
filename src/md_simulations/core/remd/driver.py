@@ -21,6 +21,7 @@ import json
 import logging
 import math
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -42,13 +43,14 @@ from md_simulations.core.remd.io import (
     FrameWriter,
     atomic_write,
     complete_rows,
+    read_checkpoint,
 )
 from md_simulations.core.runner import save_structure
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.core.system import BuiltSystem
 from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_metrics
 from md_simulations.run_layout import RunLayout
-from md_simulations.tracking import TrackedRun
+from md_simulations.tracking import TrackedRun, Tracker, open_runs, record_outputs
 
 _R = unit.MOLAR_GAS_CONSTANT_R.value_in_unit(unit.kilojoule_per_mole / unit.kelvin)
 _BAROSTATS = (
@@ -443,3 +445,53 @@ class ReplicaExchange:
                 f"({self.stats.accepted[k]}/{self.stats.attempts[k]})"
             )
         self.logger.info(f"Replica round trips: {self.stats.round_trips}")
+
+
+def run_tracked(
+    built: BuiltSystem,
+    config: Any,
+    output_dir: Path,
+    tracker: Tracker,
+    *,
+    resume: bool,
+    logger: logging.Logger,
+    initialize_velocities: bool,
+) -> None:
+    """Run T-REMD with one tracked run per temperature, resuming from a checkpoint if asked.
+
+    On resume the checkpointed attempt's runs continue as new attempts, so one simulation's logs
+    stay in one run per temperature.
+
+    :param built: The (already frozen) system.
+    :raises FileExistsError: A checkpoint exists and *resume* is not set.
+    :raises FileNotFoundError: *resume* is set and there is no checkpoint."""
+    layout = RunLayout(output_dir)
+    state = read_checkpoint(output_dir)
+    if state is not None and not resume:
+        raise FileExistsError(
+            f"{layout.checkpoint_dir} holds a checkpoint: pass --resume to continue "
+            "it, or remove it to start over."
+        )
+    if state is None and resume:
+        raise FileNotFoundError(f"no checkpoint to resume from in {layout.checkpoint_dir}")
+
+    names = temperature_names(resolve_ladder(config))
+    with ExitStack() as stack:
+        ids = None if state is None else {"ids": state["run_ids"], "step": state["step"]}
+        runs = [
+            stack.enter_context(run)
+            for run in open_runs(tracker, config, output_dir, names=names, resume=ids)
+        ]
+        ReplicaExchange(
+            built=built,
+            config=config,
+            output_dir=output_dir,
+            runs=runs,
+            logger=logger,
+            initialize_velocities=initialize_velocities,
+        ).run(state)
+
+        for k, run in enumerate(runs):
+            # Replica k >= 1 folders hold no structures or summary; record_outputs skips them.
+            files = layout.replica(k, names).outputs() + [layout.exchanges, layout.summary]
+            record_outputs(run, list(dict.fromkeys(files)))
