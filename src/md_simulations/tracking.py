@@ -1,7 +1,9 @@
 """Run tracking: a simulation is a run, a replica set is a group of runs.
 
 Engines log through the :class:`Tracker` interface. :class:`CsvTracker` is the built-in default;
-others are discovered through the ``md_simulations.trackers`` entry point. Stdlib only."""
+others are discovered through the ``md_simulations.trackers`` entry point. :func:`select_tracker`
+chooses one and :func:`open_runs` opens the runs of a simulation through it. Stdlib only at import
+time; :func:`select_tracker` reads the workspace, which needs only the core install."""
 
 import csv
 import json
@@ -108,6 +110,58 @@ class Tracker(ABC):
 
         :param ids: One run id per name, as :attr:`TrackedRun.id` returned them."""
         raise NotImplementedError
+
+
+def run_config(config: Any, root: Path) -> dict[str, Any]:
+    """Build the config a run records: the simulation config plus where its files are."""
+    return config.model_dump(mode="json") | {"output_dir": str(root.resolve())}
+
+
+def open_runs(
+    tracker: Tracker,
+    config: Any,
+    root: Path,
+    *,
+    names: list[str] | None = None,
+    resume: dict[str, Any] | None = None,
+) -> list[TrackedRun]:
+    """Open the tracked runs of one simulation: one run, or a group with one run per name.
+
+    The group is named ``<tracking_group>/<tracking_name>``, and each run records its
+    ``replica_index``. The caller enters the runs.
+
+    :param config: A simulation config with ``engine``, ``tracking_group`` and ``tracking_name``.
+    :param root: The simulation's output directory.
+    :param names: One run name per replica; ``None`` opens a single run named after the config.
+    :param resume: ``{"ids": [...], "step": int}`` of an earlier attempt to continue, with ``names``."""
+    recorded = run_config(config, root)
+    if names is None:
+        if resume is not None:
+            raise ValueError("resume needs names: only a group of runs is resumed")
+        return [
+            tracker.start(
+                root=root,
+                group=config.tracking_group,
+                name=config.tracking_name,
+                tags=[config.engine],
+                config=recorded,
+            )
+        ]
+    group = f"{config.tracking_group}/{config.tracking_name}"
+    configs = [recorded | {"replica_index": i} for i in range(len(names))]
+    if resume is None:
+        return tracker.start_group(
+            root=root, group=group, names=names, tags=[config.engine], configs=configs
+        )
+    return tracker.resume_group(
+        root=root,
+        group=group,
+        names=names,
+        ids=resume["ids"],
+        tags=[config.engine],
+        configs=configs,
+        step=resume["step"],
+    )
 
 
 def record_outputs(run: TrackedRun, paths: list[Path]) -> None:
@@ -308,3 +362,25 @@ def load_tracker(name: str) -> Tracker:
     if not (isinstance(cls, type) and issubclass(cls, Tracker)):
         raise TypeError(f"entry point {name!r} must load a Tracker subclass, got {cls!r}")
     return cls()
+
+
+class TrackerError(ValueError):
+    """The tracker cannot be chosen or loaded: an invalid workspace, an unknown name, a broken plugin."""
+
+
+def select_tracker(name: str | None) -> Tracker:
+    """Return the tracker ``name``, else the workspace's ``tracker``, else ``csv``.
+
+    :raises TrackerError: If the workspace is invalid, no tracker has that name, or the entry point
+        fails to import or does not load a :class:`Tracker`; the message is the cause's."""
+    from md_simulations.workspace import WorkspaceError, WorkspaceNotFound, load_workspace
+
+    try:
+        if name is None:
+            try:
+                name = load_workspace().tracker
+            except WorkspaceNotFound:
+                name = "csv"
+        return load_tracker(name)
+    except (WorkspaceError, ValueError, TypeError, ImportError) as err:
+        raise TrackerError(str(err)) from err

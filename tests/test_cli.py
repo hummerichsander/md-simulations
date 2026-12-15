@@ -280,6 +280,26 @@ def test_run_unknown_workspace_tracker_fails(run_config: Path, tmp_path: Path, c
     assert not _Engine.trackers
 
 
+def test_run_broken_tracker_plugin_is_a_run_error(
+    run_config: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A tracker entry point that raises ``ImportError`` fails the run with its message, not a traceback."""
+    from md_simulations import tracking
+
+    class Broken:
+        name = "broken"
+
+        def load(self):
+            raise ImportError("no module named beamtime_client")
+
+    monkeypatch.setattr(tracking, "entry_points", lambda *, group: [Broken()])
+    args = ["run", str(run_config), "--json", "--data-root", str(tmp_path)]
+    assert run_cli([*args, "--tracker", "broken"]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert "beamtime_client" in error["message"]
+    assert not _Engine.trackers
+
+
 def test_run_invalid_workspace_fails(run_config: Path, tmp_path: Path, capsys) -> None:
     """A ``run_store:`` key in the workspace fails the run instead of falling back to csv."""
     _workspace_file(tmp_path, "run_store: beamtime\n")

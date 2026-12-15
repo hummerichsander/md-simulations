@@ -3,7 +3,6 @@ from abc import ABC, abstractmethod
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import openmm
 import openmm.app as app
@@ -24,12 +23,7 @@ from md_simulations.core.runner import (
 )
 from md_simulations.core.summary import write_simulation_summary
 from md_simulations.run_layout import RunLayout
-from md_simulations.tracking import CsvTracker, TrackedRun, Tracker, record_outputs
-
-
-def run_config(config: Any, output_dir: Path) -> dict[str, Any]:
-    """Build the config a run records: the simulation config plus where its files are."""
-    return config.model_dump(mode="json") | {"output_dir": str(output_dir.resolve())}
+from md_simulations.tracking import CsvTracker, TrackedRun, Tracker, open_runs, record_outputs
 
 
 @dataclass
@@ -90,13 +84,7 @@ class OpenMMEngine(Engine):
             return output_dir
         if self.resume:
             raise ValueError("resume is only supported for replica-exchange runs")
-        with self.tracker.start(
-            root=output_dir,
-            group=self.config.tracking_group,
-            name=self.config.tracking_name,
-            tags=[self.config.engine],
-            config=run_config(self.config, output_dir),
-        ) as run:
+        with open_runs(self.tracker, self.config, output_dir)[0] as run:
             self.simulate(output_dir, run)
             record_outputs(run, RunLayout(output_dir).outputs())
         return output_dir
@@ -172,23 +160,9 @@ class OpenMMEngine(Engine):
 
         temperatures = resolve_ladder(cfg)
         names = temperature_names(temperatures)
-        group = f"{cfg.tracking_group}/{cfg.tracking_name}"
-        configs = [run_config(cfg, output_dir) | {"replica_index": i} for i in range(len(names))]
         with ExitStack() as stack:
-            if state is None:
-                runs = self.tracker.start_group(
-                    root=output_dir, group=group, names=names, tags=[cfg.engine], configs=configs
-                )
-            else:
-                runs = self.tracker.resume_group(
-                    root=output_dir,
-                    group=group,
-                    names=names,
-                    ids=state["run_ids"],
-                    tags=[cfg.engine],
-                    configs=configs,
-                    step=state["step"],
-                )
+            resume = None if state is None else {"ids": state["run_ids"], "step": state["step"]}
+            runs = open_runs(self.tracker, cfg, output_dir, names=names, resume=resume)
             runs = [stack.enter_context(run) for run in runs]
 
             built = self.build_system()

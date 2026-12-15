@@ -16,9 +16,9 @@ import numpy as np
 
 from md_simulations.config import CGSchNetConfig
 from md_simulations.core.forces import ForceWriter
-from md_simulations.engines.base import Engine, run_config
+from md_simulations.engines.base import Engine
 from md_simulations.run_layout import RunLayout
-from md_simulations.tracking import TrackedRun, record_outputs
+from md_simulations.tracking import TrackedRun, open_runs, record_outputs
 
 _KCAL_TO_KJ = 4.184
 _ANG_TO_NM = 0.1
@@ -212,28 +212,12 @@ class CGSchNetEngine(Engine):
         output_dir = cfg.output_dir(self.data_root)
         output_dir.mkdir(parents=True, exist_ok=True)
         with ExitStack() as stack:
-            if cfg.n_replicas == 1:
-                runs = [
-                    self.tracker.start(
-                        root=output_dir,
-                        group=cfg.tracking_group,
-                        name=cfg.tracking_name,
-                        tags=[cfg.engine],
-                        config=run_config(cfg, output_dir),
-                    )
-                ]
-            else:
-                names = [f"r{_replica_tag(r, cfg.n_replicas)}" for r in range(cfg.n_replicas)]
-                runs = self.tracker.start_group(
-                    root=output_dir,
-                    group=f"{cfg.tracking_group}/{cfg.tracking_name}",
-                    names=names,
-                    tags=[cfg.engine],
-                    configs=[
-                        run_config(cfg, output_dir) | {"replica_index": r}
-                        for r in range(len(names))
-                    ],
-                )
+            names = (
+                None
+                if cfg.n_replicas == 1
+                else [f"r{_replica_tag(r, cfg.n_replicas)}" for r in range(cfg.n_replicas)]
+            )
+            runs = open_runs(self.tracker, cfg, output_dir, names=names)
             runs = [stack.enter_context(run) for run in runs]
             self.simulate(output_dir, runs)
             for r, run in enumerate(runs):

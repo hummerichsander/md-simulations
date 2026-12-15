@@ -12,7 +12,7 @@ from openmm import Vec3
 from md_simulations.config.base import AmberConfig, CGSchNetConfig
 from md_simulations.core.thermo import degrees_of_freedom
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
-from md_simulations.tracking import CsvTracker
+from md_simulations.tracking import CsvTracker, TrackerError, open_runs, select_tracker
 
 
 def _argon_pair() -> BuiltSystem:
@@ -133,14 +133,7 @@ def test_replica_runs_form_a_group(tmp_path: Path) -> None:
         configurations_file="c.pt",
         n_replicas=3,
     )
-    configs = [{"replica_index": i} for i in range(3)]
-    runs = CsvTracker().start_group(
-        root=tmp_path,
-        group=f"{config.tracking_group}/{config.tracking_name}",
-        names=["r00", "r01", "r02"],
-        tags=[config.engine],
-        configs=configs,
-    )
+    runs = open_runs(CsvTracker(), config, tmp_path, names=["r00", "r01", "r02"])
     for i, run in enumerate(runs):
         with run:
             run.log({"energy/potential": float(i)}, step=1)
@@ -203,3 +196,85 @@ def test_cgschnet_writer_logs_each_replica(tmp_path: Path) -> None:
         assert potentials == [(10, offset + 1.0), (20, offset + 2.0), (30, offset + 3.0)]
         # unit forces per Å are 10 kJ/mol/nm.
         assert all(value == pytest.approx(10.0) for _, key, value in rows if key == "force/rms")
+
+
+def test_open_runs_without_names_opens_one_run(tmp_path: Path) -> None:
+    """No names: one run named after the config, in the config's group, with its engine as tag."""
+    config = CGSchNetConfig(
+        system="ala5",
+        output_subdir="alaX/ala5_CGSchNet_330K",
+        input_pdb="cg.pdb",
+        model_file="m.pt",
+        configurations_file="c.pt",
+    )
+    (run,) = open_runs(CsvTracker(), config, tmp_path)
+    with run:
+        pass
+    (run_dir,) = _runs(tmp_path)
+    info = _info(run_dir)
+    assert info["group"] == config.tracking_group
+    assert info["name"] == config.tracking_name
+    assert info["tags"] == [config.engine]
+    assert info["config"]["output_dir"] == str(tmp_path.resolve())
+    assert "replica_index" not in info["config"]
+
+
+def test_open_runs_resume_continues_the_group(tmp_path: Path) -> None:
+    """``resume`` hands the ids to ``resume_group``; unknown ids start new runs."""
+    config = CGSchNetConfig(
+        system="ala5",
+        output_subdir="alaX/ala5_CGSchNet_330K",
+        input_pdb="cg.pdb",
+        model_file="m.pt",
+        configurations_file="c.pt",
+        n_replicas=2,
+    )
+    names = ["r00", "r01"]
+    first = open_runs(CsvTracker(), config, tmp_path, names=names)
+    for i, run in enumerate(first):
+        with run:
+            run.log({"k": 1.0}, step=1)
+            run.log({"k": 2.0}, step=5 + i)
+    ids = [run.id for run in first]
+    resumed = open_runs(
+        CsvTracker(), config, tmp_path, names=names, resume={"ids": [ids[0], "gone"], "step": 3}
+    )
+    assert [run.name for run in resumed] == names
+    assert resumed[0].id == ids[0]
+    assert resumed[1].id != ids[1]
+    for run in resumed:
+        with run:
+            pass
+
+
+def test_select_tracker_defaults_to_csv(tmp_path: Path, monkeypatch) -> None:
+    """With no name and no workspace the tracker is the built-in ``csv``."""
+    monkeypatch.delenv("MD_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert isinstance(select_tracker(None), CsvTracker)
+    assert isinstance(select_tracker("csv"), CsvTracker)
+
+
+def test_select_tracker_wraps_every_failure(tmp_path: Path, monkeypatch) -> None:
+    """An unknown name, an invalid workspace and a plugin's ``ImportError`` are all ``TrackerError``."""
+    from md_simulations import tracking
+
+    monkeypatch.delenv("MD_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(TrackerError, match="unknown tracker 'nope'"):
+        select_tracker("nope")
+
+    class Broken:
+        name = "broken"
+
+        def load(self):
+            raise ImportError("no module named beamtime_client")
+
+    monkeypatch.setattr(tracking, "entry_points", lambda *, group: [Broken()])
+    with pytest.raises(TrackerError, match="beamtime_client"):
+        select_tracker("broken")
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "md-workspace.yaml").write_text("run_store: beamtime\n")
+    with pytest.raises(TrackerError, match="run_store"):
+        select_tracker(None)

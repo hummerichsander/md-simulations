@@ -30,7 +30,10 @@ repo running the campaign.
 
 The tracker is chosen by `md-sim run --tracker NAME`, else by `tracker:` in `md-workspace.yaml`, else
 `csv`; no workspace means `csv`. Any other name is an entry point of the `md_simulations.trackers`
-group, and an unknown name exits 1 listing the installed trackers.
+group, and an unknown name exits 1 listing the installed trackers. A plugin that fails to import is the
+same error. `md_simulations.tracking.select_tracker` makes this choice for `md-sim run` and
+`md-sim-equilibrate-hbonds` alike (a `TrackerError`, which is a `ValueError`), and
+`tracking.open_runs` opens the runs an engine logs to.
 
 A tracker implements `md_simulations.tracking.Tracker` (`start`, `start_group`, `resume_group`), whose runs
 implement `TrackedRun` (`log`, `event`, `artifact`, `finish`); both are stdlib only. `metrics.csv` has the

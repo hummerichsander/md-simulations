@@ -289,3 +289,21 @@ class TestTracking:
         with pytest.raises(SystemExit) as exc:
             job("--tracker", "nonesuch")
         assert exc.value.code == 2
+
+    def test_broken_tracker_plugin_is_a_usage_error(
+        self, job, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        """A tracker entry point that raises ``ImportError`` is a usage error, not a traceback."""
+        from md_simulations import tracking
+
+        class Broken:
+            name = "broken"
+
+            def load(self):
+                raise ImportError("no module named beamtime_client")
+
+        monkeypatch.setattr(tracking, "entry_points", lambda *, group: [Broken()])
+        with pytest.raises(SystemExit) as exc:
+            job("--tracker", "broken")
+        assert exc.value.code == 2
+        assert "beamtime_client" in capsys.readouterr().err

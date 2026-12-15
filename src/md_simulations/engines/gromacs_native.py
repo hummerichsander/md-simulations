@@ -4,9 +4,9 @@ from pathlib import Path
 
 from md_simulations.config import GromacsNativeConfig
 from md_simulations.core.summary import write_gromacs_native_summary
-from md_simulations.engines.base import Engine, run_config
+from md_simulations.engines.base import Engine
 from md_simulations.run_layout import RunLayout
-from md_simulations.tracking import record_outputs
+from md_simulations.tracking import open_runs, record_outputs
 
 
 def _parse_mdp(path: Path) -> dict[str, str]:
@@ -59,13 +59,7 @@ class GromacsNativeEngine(Engine):
 
         output_dir = cfg.output_dir(self.data_root)
         output_dir.mkdir(parents=True, exist_ok=True)
-        with self.tracker.start(
-            root=output_dir,
-            group=cfg.tracking_group,
-            name=cfg.tracking_name,
-            tags=[cfg.engine],
-            config=run_config(cfg, output_dir),
-        ) as run:
+        with open_runs(self.tracker, cfg, output_dir)[0] as run:
             self.simulate(output_dir)
             layout = RunLayout(output_dir)
             gmx_outputs = ("md.xtc", "md.trr", "md.edr", "md.gro", "md.log")

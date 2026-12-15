@@ -50,8 +50,13 @@ from md_simulations.sampling.h_bond_system import (
     equilibrate_frames,
     shard_bounds,
 )
-from md_simulations.tracking import TrackedRun, Tracker, load_tracker, record_outputs
-from md_simulations.workspace import WorkspaceError, WorkspaceNotFound, load_workspace
+from md_simulations.tracking import (
+    TrackedRun,
+    Tracker,
+    TrackerError,
+    record_outputs,
+    select_tracker,
+)
 
 
 def equilibrate_trajectory(
@@ -167,19 +172,6 @@ def equilibrate_trajectory(
         np.sqrt(np.maximum(mean[3] - mean[2] ** 2, 0.0)),
         diagnostics(moments, n, energies, sigma, groups),
     )
-
-
-def select_tracker(name: str | None) -> Tracker:
-    """Load the tracker: ``name``, else the workspace's ``tracker``, else ``csv``.
-
-    :raises WorkspaceError: If a workspace is found but invalid.
-    :raises ValueError: If no tracker has that name."""
-    if name is None:
-        try:
-            name = load_workspace().tracker
-        except WorkspaceNotFound:
-            name = "csv"
-    return load_tracker(name)
 
 
 def start_equilibration_run(
@@ -305,7 +297,7 @@ def main() -> None:
     if not args.no_tracking:
         try:
             tracker = select_tracker(args.tracker)
-        except (WorkspaceError, ValueError, TypeError) as err:
+        except TrackerError as err:
             parser.error(f"tracker: {err}")
 
     config = load_config(args.config)
