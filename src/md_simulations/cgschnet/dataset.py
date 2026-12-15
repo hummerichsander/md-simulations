@@ -26,6 +26,7 @@ from md_simulations.cgschnet.dataset_io import (
     prior_forces_from_config,
     write_h5,
 )
+from md_simulations.config import load_config, resolve_data_root
 from md_simulations.core.forces import FORCES_FILE, count_frames, read_forces
 
 logger = logging.getLogger("md_simulations.cgschnet.dataset")
@@ -277,10 +278,13 @@ def build_dataset(
     :param topology: All-atom topology; defaults to the first run's ``initial_structure.pdb``.
     :param cgschnet_config: cgschnet config; when given, prior forces are subtracted and an
         mlcg-ready ``.h5`` is written alongside the arrays.
+    :param data_root: Root the config's relative paths resolve against; required with ``cgschnet_config``.
     :param name: Molecule name for the h5 groups; defaults to the first run's name.
     :param frame_indices: ``.npy`` of explicit indices, applied to every run.
     :param prior_device: Device for prior-force evaluation (``"cpu"`` or ``"cuda"``)."""
 
+    if cgschnet_config is not None and data_root is None:
+        raise ValueError("cgschnet_config needs a data_root")
     runs = [run_dirs] if isinstance(run_dirs, Path) else list(run_dirs)
     if not runs:
         raise ValueError("At least one run directory is required.")
@@ -364,13 +368,13 @@ def build_dataset(
         priors = prior_forces_from_config(
             coords_out,
             cgschnet_config,
-            data_root or Path("data"),
+            data_root,
             bead_pdb,
             device=prior_device,
         )
         delta = forces_out - priors
         np.save(out_dir / "cg_delta_forces.npy", delta)
-        embeds = cg_embeddings(cgschnet_config, data_root or Path("data"), bead_pdb)
+        embeds = cg_embeddings(cgschnet_config, data_root, bead_pdb)
         write_h5(out_dir / f"{name}.h5", name, coords_out, delta, embeds)
         delta_written = True
         logger.info(
@@ -515,7 +519,13 @@ def main() -> None:
         default=None,
         help="cgschnet config; subtracts prior forces and writes an mlcg-ready .h5.",
     )
-    parser.add_argument("--data-root", type=Path, default=Path("data"), help="cgschnet data root.")
+    parser.add_argument(
+        "--data-root",
+        type=Path,
+        default=None,
+        help="Root for the cgschnet config's paths; needed with --cgschnet-config "
+        "(else MD_DATA_ROOT, the workspace or the config's data_root).",
+    )
     parser.add_argument("--name", default=None, help="Molecule name for the h5 groups.")
     parser.add_argument(
         "--stride", type=int, default=1, help="Keep every Nth frame (default 1: all frames)."
@@ -550,6 +560,9 @@ def main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    data_root = None
+    if args.cgschnet_config is not None:
+        data_root = resolve_data_root(load_config(args.cgschnet_config), args.data_root)
     build_dataset(
         args.run,
         args.bead_pdb,
@@ -559,7 +572,7 @@ def main() -> None:
         chunk=args.chunk,
         topology=args.topology,
         cgschnet_config=args.cgschnet_config,
-        data_root=args.data_root,
+        data_root=data_root,
         name=args.name,
         stride=args.stride,
         start=args.start,

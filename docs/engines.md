@@ -76,8 +76,11 @@ Projecting coordinates is easy; projecting forces is where people lose an aftern
 uv sync --extra cgschnet-dataset --extra cu130
 md-sim-cgschnet-dataset --run data/trp-cage/AMBER14_implicit_300K \
     --bead-pdb data/pdbs/2JOF_5B-CG.pdb --out data/trp-cage/fm_300K \
-    --cgschnet-config trpcage-cgschnet-300K.yaml --name trpcage
+    --cgschnet-config trpcage-cgschnet-300K.yaml --data-root data --name trpcage
 ```
+
+With `--cgschnet-config` a data root is required, from `--data-root`, `MD_DATA_ROOT`, the
+workspace or the config's `data_root`; without a config none is needed.
 
 Out comes an `.h5` that mlcg's training script reads directly, plus the same arrays as
 `.npy` if you want to poke at them. Forces are memory-mapped and read in blocks, so a

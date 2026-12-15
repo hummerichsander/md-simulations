@@ -1,15 +1,21 @@
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 mdtraj = pytest.importorskip("mdtraj")
 
+import md_simulations.cgschnet.dataset as dataset_module
 from md_simulations.cgschnet.dataset import (
     _summary_constraints,
     _summary_temperature,
     bead_indices,
+    build_dataset,
     cg_native,
     cg_trajectory,
     frame_selection,
+    main,
     project_run,
     read_all_atom,
 )
@@ -312,3 +318,46 @@ def test_embedding_order_uses_an_inverse_scatter():
     assert out.tolist() == [30, 10, 20]  # caller order CB, N, CA
     # A gather would silently give the wrong answer here.
     assert model_types[perm].tolist() != out.tolist()
+
+
+def test_build_dataset_needs_a_root_with_a_config(tmp_path):
+    """A cgschnet config without a data root fails before any run is read."""
+    with pytest.raises(ValueError, match="cgschnet_config needs a data_root"):
+        build_dataset(
+            tmp_path / "run",
+            tmp_path / "bead.pdb",
+            tmp_path / "out",
+            cgschnet_config=tmp_path / "config.yaml",
+            data_root=None,
+        )
+
+
+def test_no_root_without_config(tmp_path, monkeypatch):
+    """Without --cgschnet-config the CLI passes no data root and needs none."""
+    seen = {}
+    monkeypatch.delenv("MD_DATA_ROOT", raising=False)
+    monkeypatch.setattr(dataset_module, "build_dataset", lambda *a, **kw: seen.update(kw))
+    argv = ["md-sim-cgschnet-dataset", "--run", str(tmp_path), "--bead-pdb", "b.pdb"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--out", str(tmp_path)])
+    main()
+    assert seen["data_root"] is None
+
+
+def test_config_without_any_root_raises(tmp_path, monkeypatch):
+    """With --cgschnet-config and no root from any source, the CLI raises the resolver's error."""
+    monkeypatch.delenv("MD_DATA_ROOT", raising=False)
+    monkeypatch.setattr(dataset_module, "load_config", lambda path: SimpleNamespace(data_root=None))
+    argv = [
+        "md-sim-cgschnet-dataset",
+        "--run",
+        str(tmp_path),
+        "--bead-pdb",
+        "b.pdb",
+        "--out",
+        str(tmp_path),
+        "--cgschnet-config",
+        "config.yaml",
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(ValueError, match="No data root"):
+        main()
