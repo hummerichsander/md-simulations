@@ -14,7 +14,8 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 - **Done means:** any non-periodic OpenMM `System` built by the AMBER engine (amber14/amber19; vacuum, OBC2, GBn2),
   by CHARMM36 in vacuum or by the AWSEM engine compiles into a `SystemSpec`. A heterogeneous batch of specs returns
   `(B,)` energies in kJ/mol in one torch pass, on CPU or GPU, differentiable twice, equal to OpenMM force by force.
-  `build_spec(config, topology[, positions])` parameterises a caller's exact all-atom topology (no constraints, no
+  `build_spec(config, topology[, positions])` parameterises a caller's exact all-atom topology (constraints as the
+  config says, so OpenMM drops the constrained bond terms; unconstrained on request with `constraints="none"`; no
   added atoms); AWSEM maps all-atom positions to its beads. CGSchNet evaluates behind the same batch interface.
   `build_potential` returns the native potential where it covers a config and the ASE `Potential` otherwise. Torch
   tests run on the macOS dev machine.
@@ -96,13 +97,13 @@ heading is marked done in the ticket's own commit.
 F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel kernels
               ├─ E5 ─ E6 ─┬─ E7   E8                     parallel
               │           └─ E9 ─ E10   E11                E11 parallel to E9/E10
-              ├─ F8 ─ P5 ─ P5b                           after K5–K8
+              ├─ F8 ─ P5 ─ P5b ─ V5 ─ V6                 after K5–K8
               └─ C5 ─ C6
    E7–E11 + F8 ─ A4 ─ A5
    E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b C5 C6 A4 A5 P6 P7 Z3.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3.
 
 ## Decisions taken; say if you want otherwise
 
@@ -271,6 +272,38 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b C5 C6 A4 
     keeps routing every AMBER implicit config to native, and `aa_forces.py` holds again unchanged. This replaces
     the Goal's and the Brief's "no constraints" for `build_spec`: no constraint *terms* are added and no atoms,
     and the energy follows the config's constraints. Removing the ASE backend is later work, outside this plan.
+29. **Virtual hydrogens: heavy-atom input, hydrogens placed at constrained geometry** (your decision), binding on
+    V5, V6. For a generator that samples heavy atoms only, `pot = build_potential(topology, config,
+    hydrogens="virtual")` returns a `PotentialLike` whose input is the heavy atoms: `pot(x_heavy)` maps
+    `(F, N_heavy, 3) -> (F,)` (and `(N_heavy, 3)` to a scalar), `pot.forces(x_heavy)` returns the forces on the heavy
+    atoms with the hydrogens' forces carried back by the chain rule, `pot.place(x_heavy) -> (F, N, 3)` gives
+    full-atom positions for writing structures, and `pot.input_atoms` (long, ascending) holds the heavy-atom indices
+    into the full topology and fixes the input order. `hydrogens=None` (the default) keeps today's behaviour.
+    `topology` is always the full topology (with hydrogens); heavy = every atom whose element is not hydrogen.
+    Accepting a heavy-only topology (adding H from OpenMM templates at build time) is later work.
+    **`HydrogenPlacement`** (V5, `torch_potentials/hydrogens.py`, torch only, the `System` read by duck typing): a
+    module mapping heavy-atom positions to full-atom positions, built once from the scoring `System` and the
+    topology. The bond graph comes from the topology's bonds; per hydrogen it stores a parent heavy atom and two
+    frame atoms; the X-H length is the bond's `r0` in `HarmonicBondForce`, or the constraint length where the config
+    constrained it, and the angles are the force field's own `HarmonicAngleForce` θ0, so the geometry is read from
+    the same force objects as the kernels (decision 1) with no external templates. Smooth and twice differentiable
+    away from degenerate frames, batched over frames. **`MappedPotential(inner, placement)`** (V6,
+    `torch_potentials/mapped.py`): `E(x) = inner(placement(x))`, itself a `PotentialLike` over any `PotentialLike`; on
+    the ASE backend the gradient is a vector-Jacobian product of the full-atom forces (first derivatives only), on
+    the native backend it is twice differentiable. **Rotatable groups** (methyl, hydroxyl, amine, water):
+    `rotors="staggered"` (a fixed geometric rule) is the only value in this plan; `rotors="minimize"` is later work,
+    GitHub issue #2. A water hydrogen has no heavy frame atom, so no rule fixes its orientation: V5 raises
+    `ValueError` for a hydrogen whose parent has no heavy neighbour (scoring is non-periodic and samples carry no
+    water). **Constraints:** placed at `r0`, the X-H bond terms sit at their minimum and contribute zero, so
+    `constraints: hbonds` and `constraints="none"` give the same energy (consistent with decision 28); `allbonds`
+    also drops the heavy-atom bond terms and differs, as it does today. **Scope:** `engine: amber` (amber14, amber19,
+    charmm36 force fields); AWSEM, CGSchNet and every other engine raise `ValueError` (no explicit hydrogens or no
+    scoring system). The hydrogens stay ordinary atoms of the `System`, not OpenMM virtual sites, so this does not
+    depend on A4. Nothing like it exists yet: `sampling/resample_h_bonds.py` and `ResampledBondPotential`
+    (`resampled.py`) slide *existing* hydrogens along their bond axis, `sampling/equilibrate_h_bonds.py` samples
+    them in OpenMM, and `Modeller.addHydrogens` (used by `AmberEngine.build_system`) places them from templates in
+    numpy; none maps heavy atoms to hydrogens differentiably. Rejected: OpenMM virtual sites (they would change
+    the engine's `System` and wait for A4); a heavy-only `System` (the force fields in scope are all-atom).
 
 ## F. Foundation
 
@@ -583,6 +616,79 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Done:** prints a table of forward+backward times per step for the ASE path and the native path at B = 1, 64,
   256 on a mixed ala2/villin AMBER14+OBC2 batch; `--device cuda` works on the cluster.
 
+## V. Virtual hydrogens
+
+### V5. `HydrogenPlacement` (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/hydrogens.py`, new
+  `tests/torch_potentials/native/test_hydrogens.py`.
+- **Read:** decision 29; `src/md_simulations/torch_potentials/native/kernels/bonded.py` `from_force` (reading
+  `HarmonicBondForce`/`HarmonicAngleForce` by duck typing); `src/md_simulations/torch_potentials/native/geometry.py`;
+  `tests/torch_potentials/native/parity.py` `build_fixture_systems`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_hydrogens.py -rs`.
+- **Done:** on every AMBER and CHARMM fixture system and conformer, the placed X-H lengths equal `r0` to 1e-9 nm,
+  so the X-H terms of `HarmonicBondForce`, evaluated by the bonded kernel on the placed positions, sum below
+  1e-10 kJ/mol; built from an ala2 `System` with `constraints=HBonds` the lengths equal the constraint lengths; each
+  rotor hydrogen's H-P-A angle equals θ0 to 1e-9 rad, with staggered dihedrals; heavy atoms pass through bit for
+  bit; `gradcheck` and `gradgradcheck` pass on ala2 (float64); `(3, N_heavy, 3)` equals each frame alone to 1e-12;
+  each non-rotor hydrogen lies within 0.02 nm of the fixture's own (`Modeller.addHydrogens`) on conformer 0, max
+  recorded in the test; a water hydrogen raises `ValueError`.
+- **Risks:** CHARMM's Urey-Bradley 1-3 entries in `HarmonicBondForce` taken for X-H bonds → `villin-charmm36-vac`
+  case (only topology bonds count); planar NH2 (Asn, Gln, Arg) vs sp3 NH2 (neutral Lys) → `test_nh2_planarity`;
+  a collinear P-A-B frame → `test_gradients_finite` away from it; `(N_heavy, 3)` vs `(F, N_heavy, 3)` input → case.
+- **Stop if:** a hydrogen of a fixture system fits none of the classes in step 2, or an angle the rule needs has
+  no `HarmonicAngleForce` entry.
+
+1. `HydrogenPlacement(torch.nn.Module)` with `from_system(system, topology, *, rotors="staggered")` (OpenMM or
+   mdtraj topology; any other `rotors` raises `ValueError`); buffers `heavy`, `hydrogen`, `parent`, `frame` (long)
+   and per-hydrogen `length`, `angle`, `dihedral`; `n_atoms`; `forward(x_heavy) -> x_full`, scattering the heavy
+   atoms into the full layout and computing every class vectorised (index tensors, no loop over hydrogens).
+2. Classes by the parent's heavy neighbours `h` and hydrogens `n`: `h >= 3` (methine): `-normalise(Σ unit bonds)`;
+   `h = 2, n = 1` (aromatic CH, backbone and ring NH): in the parent's plane, the external angle split in the ratio
+   of the two θ0; `h = 2, n = 2` (methylene): symmetric about the A-P-B plane, H-P-H from θ0; `h = 1`: Z-matrix
+   (`r0`, θ0 of H-P-A, dihedral to B = A's lowest-index heavy neighbour other than P), dihedrals 180°/±60° for
+   `n = 3`, 180° for `n = 1`, and for `n = 2` 0°/180° when `θ0(H-P-H) + 2 θ0(H-P-A)` is within 1° of 360° (planar),
+   else ±60°; `h = 0`, or `h = 1` with no B, raises `ValueError` naming the atom.
+3. Geometry: `length` from the `HarmonicBondForce` entry of the topology bond (parent, H), else the `System`'s
+   constraint of that pair, else raise; θ0 from `HarmonicAngleForce` entries matched in either atom order.
+   Unit vectors through `geometry.py`'s `norm` (zero gradient at zero length).
+
+### V6. `MappedPotential` and `build_potential(hydrogens=…)` (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/mapped.py`, `src/md_simulations/torch_potentials/build.py`
+  (`build_spec` 126–168 split around a private `_scoring_system`, `build_potential` 214–279,
+  `_build_native_potential` 296–325), `src/md_simulations/torch_potentials/__init__.py`, `docs/potentials.md`
+  (after the backend paragraph, l. 46–61), new `tests/torch_potentials/native/test_virtual_hydrogens.py`.
+- **Read:** decisions 28 and 29; `src/md_simulations/torch_potentials/protocol.py`;
+  `src/md_simulations/torch_potentials/native/potential.py` `forces` 119–125.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials -rs`.
+- **Done:** `build_potential(top, amber_implicit_config, hydrogens="virtual")` returns a `MappedPotential` that
+  satisfies `PotentialLike` with `n_atoms == len(pot.input_atoms)`, the heavy-atom count; `pot(x_heavy)` equals
+  `build_potential(top, config)` at `pot.place(x_heavy)` to 1e-10 kJ/mol on ala2 and villin, for `(N_heavy, 3)` and
+  `F = 3`; `pot.place(x)[..., input_atoms, :]` equals `x`; `pot.forces(x_heavy)` equals a central difference of
+  `pot` (decision 19's step and tolerances) on `backend="native"` and on `backend="ase", platform="Reference"`;
+  the native one passes a double-backward check; `constraints: hbonds` and `constraints="none"` give energies equal
+  to 1e-8 kJ/mol; AWSEM and CGSchNet configs raise `ValueError` naming the engine, as do an unknown `hydrogens` or
+  `rotors`; `hydrogens=None` leaves every existing test unchanged; `docs/potentials.md` documents the feature.
+- **Risks:** the placement built from another `System` than the one scored (override applied after) → one
+  `_with_constraints` config for both, the constraints-equality case; the ASE `Potential` has no `forces` → autograd
+  through `MappedPotential.__call__`, the ASE case; `input_atoms` order vs `topology.subset` order → ascending,
+  the `place` case.
+
+1. `MappedPotential(inner: PotentialLike, placement: HydrogenPlacement)`: `n_atoms` (heavy count), `topology`
+   (`inner.topology.subset(input_atoms)`, so heavy samples write as they are), `full_topology` (`inner.topology`),
+   `input_atoms`, `place(x)`, `__call__(x, unitcell_lengths=None, unitcell_angles=None)` = `inner(placement(x),
+   …)`, `forces(x)` by autograd as in `NativePotential.forces`, and `to(device, dtype)` moving the placement and
+   forwarding to `inner.to` where it exists.
+2. `build.py`: `_scoring_system(config, topology, positions, data_root, quiet) -> BuiltSystem` holds what
+   `build_spec` does up to `system_spec`; `build_potential(..., hydrogens: Literal["virtual"] | None = None,
+   rotors: Literal["staggered"] = "staggered")` validates both, raises for `config.engine != "amber"` when
+   `hydrogens="virtual"`, builds the inner potential by today's routing and wraps it. The native route builds the
+   `System` once for both `system_spec` and `HydrogenPlacement.from_system`; the ASE route builds it for the
+   placement only.
+3. Export `MappedPotential` and `HydrogenPlacement` from `src/md_simulations/torch_potentials/__init__.py`; document input order,
+   `place`, `rotors`, the constraints equality and the ASE first-derivative limit in `docs/potentials.md`.
+
 ## C. CGSchNet behind the batch interface
 
 ### C5. Move the fake mlcg modules into a helper (haiku) — code
@@ -669,6 +775,8 @@ The associative-memory term is left off: openawsem 1.1.1 raises `NameError` in `
 - That `prepare_pdb` keeps residue indices, and what it writes for glycine's CB (A4 checks first).
 - That openawsem's contact and burial `CustomGBForce` fit E10's semantics without new computation types (A5).
 - That `mlcg`/`pyg_lib` resolve on macOS (F5 records it; otherwise C6 runs on the cluster).
+- That every hydrogen of the amber14/amber19/charmm36 fixture systems fits one of V5's placement classes, and that
+  the non-rotor rule lands within 0.02 nm of `Modeller.addHydrogens` (V5 measures both first).
 
 ## Open questions
 
