@@ -39,12 +39,12 @@ cgschnet = [
 openmm-cuda = [
     "openmm[cuda13]",
 ]
-# CUDA-13 wheels for the cgschnet stack. Add it only in the top-level project
+# CUDA-13 wheels for the cgschnet stack (none on macOS, hence the darwin gate). Add it only in the top-level project
 # (`uv sync --extra cgschnet --extra cu130`); a consumer pinning its own torch takes `cgschnet`
 # and declares `pyg_lib>=0.7.0` from its own torch's PyG index (mlcg imports it unconditionally).
 cu130 = [
     "md-simulations[openmm-cuda]",
-    "mlcg[cu130]; python_full_version >= '3.12'",
+    "mlcg[cu130]; python_full_version >= '3.12' and sys_platform != 'darwin'",
 ]
 # `md-sim mcp` server; imported only inside `serve()`.
 mcp = ["mcp>=2.0,<3"]
@@ -133,6 +133,8 @@ constraint-dependencies = [
 ]
 # Needed so torch's transitive nvidia-* deps resolve across the torch/PyG indexes.
 index-strategy = "unsafe-best-match"
+# The lock must install on the macOS arm64 dev machine too (CPU torch, see the torch source).
+required-environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.uv.sources]
 # openawsem has no entry here: a git/path source in a dependency collides with the consumer's.
@@ -142,8 +144,17 @@ index-strategy = "unsafe-best-match"
 # This rev is an UNTAGGED commit on mlcg `main` (upstream has no v0.3.0 tag yet); replace it
 # with the v0.3.0 tag's commit once upstream tags it.
 mlcg = { git = "https://github.com/ClementiGroup/mlcg.git", rev = "31fc4e02193798faee187d27474839df07b75935" }
-# CUDA-13 indexes for `cu130`. No torch pins here: a git dependency's sources apply to every
-# consumer, and a forced CUDA line mixed with PyPI nvidia-* wheels breaks `import torch`.
+# No torch pin off macOS: a git dependency's sources apply to every consumer, and a forced CUDA
+# line mixed with PyPI nvidia-* wheels breaks `import torch`. On Linux/Windows torch comes from
+# mlcg[cu130]'s own pin to the CUDA-13 index, which uv applies to `torch` in every split, darwin
+# included, whatever the requirement's marker. So macOS gets the PyPI CPU wheels by URL (an index
+# pin there is a "conflicting indexes" error; a URL is not) and `cu130` skips mlcg[cu130] on darwin.
+# Bump these with torch; they leave the Linux resolution unchanged.
+torch = [
+    { url = "https://files.pythonhosted.org/packages/7f/e7/19894fdb51c7dbaf94f5a79bb0871da0992e8e4241e579cb006da46d2e58/torch-2.13.0-cp310-cp310-macosx_14_0_arm64.whl", marker = "sys_platform == 'darwin' and python_full_version == '3.10.*'" },
+    { url = "https://files.pythonhosted.org/packages/5b/fe/cba54dc58523434919b66f13a667e36e436deddd77ca519e96553617d4ec/torch-2.13.0-cp311-cp311-macosx_14_0_arm64.whl", marker = "sys_platform == 'darwin' and python_full_version == '3.11.*'" },
+    { url = "https://files.pythonhosted.org/packages/c4/3a/ed0f4d4d1dcde03bced7aac9a28e800abcdc0cbd06b6775044c9fbd877b7/torch-2.13.0-cp312-cp312-macosx_14_0_arm64.whl", marker = "sys_platform == 'darwin' and python_full_version == '3.12.*'" },
+]
 
 [[tool.uv.index]]
 name = "torch-cu130"

@@ -79,7 +79,8 @@ heading is marked done in the ticket's own commit.
    venv binaries, never `uv run`. Until F5 is done torch is not installed on macOS and these tests skip.
 2. **Environment:** the shell exports `VIRTUAL_ENV` for a pyenv Python; prefix `uv` with `env -u VIRTUAL_ENV`.
    After F5: `env -u VIRTUAL_ENV uv sync --inexact --extra simulate --extra prep --extra openmm-potentials --extra
-   awsem` (add `--extra cgschnet-potentials` where it resolves; see F5). `uv.lock` is touched by F5 only.
+   awsem`. `--extra cgschnet-potentials` syncs on macOS, but `import mlcg` fails (no macOS `pyg_lib` wheel), so
+   leave it out there: the cgschnet tests stay cluster-only. `uv.lock` is touched by F5 only.
 3. **Rules:** CLAUDE.md applies: nm / kJ·mol⁻¹ everywhere; every constant (incl. `ONE_4PI_EPS0`) in `units.py`;
    no module over 700 lines; ruff rules `E8 E11 E9 F I UP B`; docstrings per `../claude-instructions/python-style.md`;
    do not edit `prep/_vendor/`. Specs are float64; parity runs in float64 (the directory's autouse fixture).
@@ -134,7 +135,7 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
 
 ## F. Foundation
 
-### F5. uv.lock installs a CPU torch on macOS arm64 (opus + review) — reproduced
+### F5. uv.lock installs a CPU torch on macOS arm64 (opus + review) — reproduced — **done**
 
 - **Touches:** `pyproject.toml` (`[tool.uv]` and `[tool.uv.sources]`/index blocks, ~l. 100–150), `uv.lock`,
   CLAUDE.md (Python bullet, l. 6–12).

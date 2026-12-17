@@ -7,7 +7,12 @@ overrides for this project:
   family; `cgschnet`, `cgschnet-potentials` and `cgschnet-dataset` all pull `mlcg`,
   which needs 3.12 (marker-gated, so it is unavailable on 3.10/3.11). The dev env
   (`.python-version`) is 3.12 so all three are available. `uv.lock` therefore resolves torch
-  2.13.0+cu130 for Python >=3.12 but keeps 2.11.0+cu130 for 3.10/3.11.
+  2.13.0+cu130 for Python >=3.12 but keeps 2.11.0+cu130 for 3.10/3.11 off macOS. On macOS
+  (`required-environments` darwin arm64) it installs the PyPI CPU torch 2.13.0 through darwin-gated
+  wheel URLs in `[tool.uv.sources]` (an index pin there conflicts with mlcg[cu130]'s CUDA-13 pin,
+  which uv applies in every split), and `cu130` skips `mlcg[cu130]` on darwin; the Linux resolution
+  is unchanged. `--extra cgschnet-potentials` syncs on macOS, but `import mlcg` fails: `pyg_lib`
+  has no macOS wheel, so the cgschnet tests stay cluster-only.
 - **mlcg** is pinned in `[tool.uv.sources]` to commit `31fc4e0`, an untagged commit on mlcg `main`
   (upstream had no `v0.3.0` tag when it was chosen); the pin comment says to swap in the tag's
   commit once it exists. mlcg 0.3.0 replaces `torch-cluster` with `pyg_lib`, so
