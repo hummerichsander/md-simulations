@@ -1,0 +1,491 @@
+# Native, batched torch potentials
+
+Base commit `c4183f3`, branch `main`. Proposed 2026-12-15, based on a design discussion about scoring all-atom
+samples of a transferable Boltzmann generator during training, a live force inventory (OpenMM 8.5.2), the openawsem
+1.1.1 wheel and the code of `torch_potentials`, `cgschnet` and `engines`. Breaking changes are allowed; they are
+listed in [Breaking changes](#breaking-changes). Martini is deferred to issue #1.
+
+Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a fresh session; review tickets marked
+`+ review` with `/review-ticket docs/plans/native-torch-potentials.md <ID>` on a stronger model.
+`ticket.py status docs/plans/native-torch-potentials.md` shows what's done and what's next.
+
+## Goal
+
+- **Done means:** any non-periodic OpenMM `System` built by the AMBER engine (amber14/amber19; vacuum, OBC2, GBn2),
+  by CHARMM36 in vacuum or by the AWSEM engine compiles into a `SystemSpec`. A heterogeneous batch of specs returns
+  `(B,)` energies in kJ/mol in one torch pass, on CPU or GPU, differentiable twice, equal to OpenMM force by force.
+  `build_spec(config, topology[, positions])` parameterises a caller's exact all-atom topology (no constraints, no
+  added atoms); AWSEM maps all-atom positions to its beads. CGSchNet evaluates behind the same batch interface.
+  `build_potential` returns the native potential where it covers a config and the ASE `Potential` otherwise. Torch
+  tests run on the macOS dev machine.
+- **Confirmed by:** `.venv/bin/pytest -q tests/torch_potentials -rs` passes with no skipped parity case;
+  `.venv/bin/python examples/torch_potentials/benchmark_native.py` prints per-step times of both paths for
+  B = 1, 64, 256; `.venv/bin/ruff check . && .venv/bin/ruff format --check .` is clean.
+- **Out of scope:** Martini (#1); periodic systems, PME/Ewald, explicit solvent; `Continuous*` tabulated functions;
+  `CustomCVForce`, `CustomManyParticleForce`, `CustomCentroidBondForce`, `CustomExternalForce`; `gromacs_native`;
+  centre-of-mass (linear) CG maps; removing the ASE path; rewriting `CGSchNetPotential`; speed thresholds.
+
+## Findings
+
+| # | Finding | Root cause | Evidence | Ticket |
+|---|---|---|---|---|
+| 1 | Heterogeneous batches are scored one sample at a time, with a GPU→CPU round trip per sample | `Potential.__call__` loops frames (`potential.py` 59–62); `batch.py` loops systems; `bridge.EnergyFn` goes through numpy | code | F6, P5 |
+| 2 | AMBER14 vacuum = `HarmonicBond`, `HarmonicAngle`, `PeriodicTorsion`, `Nonbonded`, `CMMotionRemover`; amber19 adds `CMAPTorsion`; CHARMM36 adds `CustomBond`, `CustomTorsion`, `CustomNonbonded` (two `Discrete2DFunction`) | force fields | reproduced (villin, `openmm/app/data/test.pdb`) | K5–K8, E7, E9 |
+| 3 | OBC2 and GBn2 are `CustomGBForce` (computed values `I`, `B`; 3 energy terms; GBn2 adds two `Discrete2DFunction`); with OBC2 the `NonbondedForce` is `CutoffNonPeriodic` with reaction-field dielectric 1.0 | `implicit/*.xml` | reproduced | E10, K8 |
+| 4 | AWSEM: `HarmonicBond`, `CustomCompoundBond`, `CustomNonbonded` (interaction groups, cutoff), `CustomGBForce` (SingleParticle/ParticlePair values, exclusions, `Discrete2D/3DFunction`), `CustomHbondForce`, `CustomBond`; N, C, H are `ThreeParticleAverageSite`; no `Continuous*`; non-periodic by default | openawsem `functionTerms/*`, `openAWSEM.py` 213–224 | code (wheel) | E7–E11, A4, A5 |
+| 5 | `createSystem` with constraints drops the energy of constrained bonds | OpenMM default `flexibleConstraints=False` | code (`examples/multiscale_ala2/ala2-amber14-implicit-330K.yaml` header) | F8 |
+| 6 | `uv sync` with `openmm-potentials` fails on macOS; `tests/torch_potentials` is skipped locally (438 tests collected) | `uv.lock` holds only `torch 2.13.0+cu130` (Linux/Windows wheels) | reproduced | F5 |
+| 7 | No engine can parameterise a caller's topology | `AmberEngine.build_system` (30–79) reads `input_pdb` and adds H; `AwsemEngine.build_system` (67–157) reads a CG PDB | code | F8, A4 |
+| 8 | In a mixed CGSchNet batch a prior term empty for the last samples returns fewer than B energies | mlcg `QuarticBonds` scatters without `dim_size` (`prune_empty_terms`, `cgschnet/potential.py` 123) | code | C6 |
+
+## Brief
+
+- **Layout** (F6): `src/md_simulations/torch_potentials/native/`: `spec.py` (`TermSpec`, `SystemSpec`,
+  `system_spec(system)`, `UnsupportedForceError`), `batch.py` (`Batch`, `CollatedSystem`, `collate`, `flatten`,
+  `unflatten`), `pairs.py` (`pair_list`), `registry.py` (kernel discovery), `energy.py` (`energy(pos, collated)`),
+  `kernels/<area>.py` (one module per force family), `expressions/` (Lepton parser and compiler, E5–E6).
+- **Kernel contract** (F6): a module in `native/kernels/` defines `FORCE_CLASSES: tuple[str, ...]` (OpenMM class
+  names), `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> Tensor` returning `(B,)`.
+  `registry.kernel_for(class_name)` finds it by scanning the package; `register_kernel(name, module)` adds one from
+  elsewhere (CGSchNet). A kernel never offsets indices itself.
+- **TermSpec** (F6): `kernel: str`, `key: str` (kernel + hash of every per-force constant: expression, globals,
+  tables, method, cutoff), `indices: dict[str, Tensor]` (`(k, M)` long, local particle indices), `params:
+  dict[str, Tensor]` (`(M, …)` per term), `particle: dict[str, Tensor]` (`(N, …)` per particle), `pairs:
+  dict[str, Tensor]` (`(2, E)` local pairs: exclusions, exceptions), `meta: dict` (the constants). Tensors are
+  float64/long on CPU. `collate` concatenates terms with equal `key` across systems, offsets `indices` and `pairs`
+  by `ptr`, adds `term_batch` (sample of each term) and `particle_batch`.
+- **SystemSpec** (F6): `n_particles`, `n_input`, `terms`, `source: Tensor | None` (`(n_particles,)` input atom
+  index per particle, `-1` for virtual sites; `None` = identity), `virtual_sites: dict | None` (A4). `energy()`
+  maps input positions to particles, places virtual sites, sums the kernels; positions in nm, energy in kJ/mol.
+- **Spec sources** (F8, A4, C6): `build_spec(config, topology, positions=None, data_root=None)` in
+  `torch_potentials/build.py` calls `OpenMMEngine.scoring_system(topology, positions) -> tuple[BuiltSystem,
+  np.ndarray | None]` (constraints none, no added atoms, non-periodic) and `system_spec`. CGSchNet specs come from
+  `cgschnet/native.py`.
+- **Tests** (F7): `tests/torch_potentials/native/` with session fixtures (`conftest.py`) and helpers
+  (`parity.py`: `openmm_terms`, `assert_parity`, `assert_batch_invariance`, `assert_double_backward`).
+  `test_parity.py` parametrises over every force of every fixture system and skips classes without a kernel; each
+  kernel ticket removes its skips and adds its own `test_<area>.py` for synthetic cases.
+- **Import boundary** (F6): `native/batch.py`, `pairs.py`, `energy.py`, `registry.py`, `kernels/*`,
+  `expressions/*` import no openmm (forces are read by duck typing; `system_spec` takes the `System` object).
+  `tests/test_packaging.py` pins it.
+
+Done, for every ticket: its Done line holds; its Check passes; `docs/potentials.md` says what the code does; its
+heading is marked done in the ticket's own commit.
+
+## How to execute
+
+1. **Checks:** `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; `.venv/bin/pytest -q
+   tests/torch_potentials/native -rs` while working; the full `.venv/bin/pytest -q` before committing. Call the
+   venv binaries, never `uv run`. Until F5 is done torch is not installed on macOS and these tests skip.
+2. **Environment:** the shell exports `VIRTUAL_ENV` for a pyenv Python; prefix `uv` with `env -u VIRTUAL_ENV`.
+   After F5: `env -u VIRTUAL_ENV uv sync --inexact --extra simulate --extra prep --extra openmm-potentials --extra
+   awsem` (add `--extra cgschnet-potentials` where it resolves; see F5). `uv.lock` is touched by F5 only.
+3. **Rules:** CLAUDE.md applies: nm / kJ·mol⁻¹ everywhere; every constant (incl. `ONE_4PI_EPS0`) in `units.py`;
+   no module over 700 lines; ruff rules `E8 E11 E9 F I UP B`; docstrings per `../claude-instructions/python-style.md`;
+   do not edit `prep/_vendor/`. Specs are float64; parity runs in float64 (the directory's autouse fixture).
+4. **Spec:** `docs/potentials.md` and CLAUDE.md § Torch potentials. A ticket that adds a public name documents it in
+   its own commit; Z rewrites the CLAUDE.md rules.
+5. **Ticket budget:** 140k tokens per session; split a ticket that would exceed it.
+6. **Recording:** one commit per ticket, subject `<ID>: …`, which also appends ` — **done**` to its heading. Review
+   fixes are committed as `Review fixes for <ID>`, a clean review as `Review of <ID>: no defects`.
+
+## Order
+
+```
+F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel kernels
+              ├─ E5 ─ E6 ─┬─ E7   E8                     parallel
+              │           └─ E9 ─ E10   E11                E11 parallel to E9/E10
+              ├─ F8 ─ P5                                 after K5–K8
+              └─ C5 ─ C6
+   E7–E11 + F8 ─ A4 ─ A5
+   E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
+```
+
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P6 P7 Z3.
+
+## Decisions taken; say if you want otherwise
+
+1. **Compile from the OpenMM `System`** (your decision): kernels read force objects, never configs or force-field
+   files, so parameter changes need no code. Rejected: reimplementing force fields.
+2. **One kernel module per force family, discovered by scanning `native/kernels/`**, so parallel kernel tickets
+   share no edited file. Rejected: a central registry list (merge conflicts in every ticket).
+3. **Collation key = kernel + hash of per-force constants**; systems whose forces differ in an expression or table
+   evaluate in separate groups of the same pass. Rejected: requiring identical force lists across a batch.
+4. **Flat `(ΣN, 3)` + `ptr` is canonical**; padded `(B, N_max, 3)` and homogeneous `(F, N, 3)` are adapters.
+5. **Parity against live OpenMM**, Reference platform, each force in its own group, float64: energies
+   `rtol=1e-7, atol=1e-6` kJ/mol, forces `rtol=1e-6, atol=1e-5` kJ/mol/nm (`torch.testing.assert_close`). Rejected:
+   stored reference files (drift silently from OpenMM releases).
+6. **Strict coverage:** a force without a kernel, or a periodic system, raises `UnsupportedForceError` naming the
+   class; `CMMotionRemover`, `MonteCarloBarostat`, `MonteCarloAnisotropicBarostat`, `AndersenThermostat` contribute
+   no term.
+7. **Own Lepton parser, no sympy:** exact `step`/`delta`/`select` semantics and no new dependency.
+8. **Tabulated functions: `Discrete1D/2D/3DFunction` only**; `Continuous*` raise (nothing in scope uses them).
+9. **Spec source = template config + caller topology** (your decision); AMBER with `implicit_solvent: false`
+   scores in vacuum (`NoCutoff`), since samples carry no water.
+10. **CG maps are selections plus the `System`'s virtual sites**; weighted maps come with Martini (#1).
+11. **All pairs within each sample first, cutoff filtering last (P6)** (your decision), behind `pair_list`.
+12. **ASE path stays as reference and fallback** (your decision); `build_potential(..., backend="auto")` picks
+    native for a non-periodic, fully covered system.
+13. **CGSchNet gets a native kernel, `CGSchNetPotential` stays as it is**, checked against it. Rejected for now:
+    rebuilding `CGSchNetPotential` on the new batch (783 lines of tests pin it).
+14. **Benchmark reports only** (your decision); no threshold in tests.
+15. **Martini out of scope** (your decision), tracked in issue #1.
+16. **Lock fix first** (your decision), so tickets run on the macOS dev machine.
+
+## F. Foundation
+
+### F5. uv.lock installs a CPU torch on macOS arm64 (opus + review) — reproduced
+
+- **Touches:** `pyproject.toml` (`[tool.uv]` and `[tool.uv.sources]`/index blocks, ~l. 100–150), `uv.lock`,
+  CLAUDE.md (Python bullet, l. 6–12).
+- **Read:** CLAUDE.md § the first four bullets; `docs/mlcg-0.3.0-upgrade.md` § the lock/index part.
+- **Check:** `env -u VIRTUAL_ENV uv lock && env -u VIRTUAL_ENV uv sync --inexact --extra simulate --extra prep
+  --extra openmm-potentials --extra awsem`; `.venv/bin/python -c "import torch, ase, openmm, openawsem"`;
+  `.venv/bin/pytest -q tests/torch_potentials -rs`.
+- **Done:** the sync succeeds on macOS arm64 with a CPU torch; `tests/torch_potentials` runs instead of skipping;
+  every `+cu130` torch entry in `uv.lock` (2.13.0 for ≥3.12, 2.11.0 for 3.10/3.11) and its `resolution-markers`
+  are unchanged in `git diff uv.lock`.
+- **Risks:** a darwin fork re-resolves Linux torch to a PyPI build → compare the `torch` entries before/after;
+  `pyg_lib`/`mlcg` have no macOS wheel → record it, cgschnet tests stay cluster-only; source pins leaking to git
+  consumers (split-flows) → keep any new source marker-gated to darwin.
+- **Stop if:** the only fix changes the Linux torch or the mlcg pin, or needs `mlcg[cu130]` moved.
+
+`unsafe-best-match` picks `torch 2.13.0+cu130`, which has no macOS wheel. Make the lock resolve a CPU torch for
+`sys_platform == 'darwin'` (for example `required-environments` plus a darwin-gated CPU index), leaving the Linux
+resolution byte-identical. Try `--extra cgschnet-potentials` too and write the outcome into How to execute step 2
+of this plan and the CLAUDE.md Python bullet.
+
+### F6. Spec, collate, pairs and the energy pass (opus + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/{__init__,spec,batch,pairs,registry,energy}.py`,
+  new `src/md_simulations/torch_potentials/native/kernels/__init__.py`, new `src/md_simulations/torch_potentials/native/kernels/zero.py`, new
+  `tests/torch_potentials/native/test_batch.py`, `tests/test_packaging.py`.
+- **Read:** this plan's Brief; `src/md_simulations/cgschnet/potential.py` `_static_batch` (499–537) for the offset pattern.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native tests/test_packaging.py -rs`.
+- **Done:** a toy kernel registered in the test (`register_kernel`) gives, for a collated batch of three systems
+  of 3, 5 and 4 particles, the same `(3,)` energies as each system alone; `system_spec` of a `System` with a
+  `CMMotionRemover` has no terms; an unknown force raises `UnsupportedForceError` naming its class; importing the
+  evaluation modules loads no `openmm`.
+- **Risks:** offsets applied twice or not at all → `test_collate_offsets`; a key present in only some systems →
+  `test_sparse_keys`; samples with no pairs → `test_pair_list_empty_sample`.
+- **Stop if:** the contract in the Brief cannot express a pair term with exclusions.
+
+1. `spec.py`: dataclasses `TermSpec`, `SystemSpec` (fields as in the Brief); `system_spec(system) -> SystemSpec`
+   walks `system.getForces()`, calls `kernel_for(type(f).__name__).from_force(f, system)`, raises
+   `UnsupportedForceError` for an unknown class or `system.usesPeriodicBoundaryConditions()`. `term_key(kernel,
+   meta) -> str` hashes `meta` deterministically (sorted JSON; arrays by `tobytes()`).
+2. `batch.py`: `Batch(n_atoms, ptr, index)` (`index` = sample per atom); `CollatedSystem(input: Batch,
+   particles: Batch, source, groups: dict[str, tuple[str, CollatedTerm]])`; `collate(specs, device=None,
+   dtype=torch.float64)`; `flatten(pos_padded, n_atoms)` and `unflatten(pos_flat, batch, fill=0.0)`.
+3. `pairs.py`: `pair_list(batch, exclude: Tensor | None = None) -> tuple[Tensor, Tensor]`, every unordered pair
+   `i < j` within a sample, minus `exclude` (global `(2, E)`, either order), via `torch.triu_indices` per distinct
+   sample size.
+4. `registry.py`: `kernel_for(name)`, `register_kernel(name, module)`; discovery imports each
+   `native.kernels.<module>` once and indexes `FORCE_CLASSES`.
+5. `energy.py`: `energy(pos, collated) -> (B,)`: gather by `source` (identity when `None`), virtual sites (hook
+   that A4 fills; raise if a spec has any before A4), then `index_add` of each kernel's `(B,)`.
+6. `kernels/zero.py`: the decision-6 whitelist, `from_force` returning `[]`.
+7. `test_packaging.py`: a subprocess test importing the evaluation modules asserts `"openmm" not in sys.modules`.
+
+### F7. Parity harness and fixture systems (sonnet + review) — code
+
+- **Touches:** new `tests/torch_potentials/native/{conftest,parity,test_parity}.py`, new `tests/fixtures/ala2.pdb`
+  (copy of `examples/multiscale_ala2/data/pdbs/ala2.pdb`).
+- **Read:** `tests/torch_potentials/conftest.py` (float64 fixture); `src/md_simulations/torch_potentials/build.py`
+  `build_potential_terms` (217–274) for the group-per-force pattern.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.
+- **Done:** `test_parity.py` collects one case per (fixture system, force class), all skipped "no kernel for X"
+  until a kernel exists; `zero.py`'s classes pass; the fixture build takes under 30 s.
+- **Risks:** `addHydrogens` makes different atoms on another OpenMM version → build once per session and compare
+  against OpenMM only within it; villin ions (`CL`, `NA`, any case) left in → strip them.
+- **Stop if:** a fixture system cannot be built from the bundled force fields.
+
+1. `conftest.py`: session fixture `fixture_systems() -> dict[str, FixtureSystem(topology, system, conformers)]`:
+   `ala2-amber14-vac`, `villin-amber14-vac`, `ala2-amber14-obc2` (CutoffNonPeriodic 2.0 nm),
+   `villin-amber14-gbn2` (NoCutoff), `villin-amber19-vac`, `villin-charmm36-vac`, `ala2-amber14-cut-switch`
+   (CutoffNonPeriodic 0.6 nm, `switchDistance` 0.5 nm). All with `constraints=None, rigidWater=False`; villin is
+   `openmm/app/data/test.pdb` without water and ions; H added with `Modeller.addHydrogens`.
+   Conformers (nm): the input, two seeded Gaussian perturbations (σ 0.02), one near-clash (a non-bonded heavy
+   atom moved to 0.12 nm of another).
+2. `parity.py`: `openmm_terms(system, pos) -> list[(class_name, energy, forces)]` on a Reference `Context` with
+   force `i` in group `i`; `assert_parity(spec_or_system, pos, class_name)` (decision 5);
+   `assert_batch_invariance(specs, positions)` (collated equals separate, and equals a shuffled batch order);
+   `assert_double_backward(spec, pos)`.
+3. `test_parity.py`: per case: `pytest.skip(f"no kernel for {name}")` when `kernel_for` raises, else energy and
+   forces parity; per fixture system with every force covered: batch invariance across all such systems, and
+   double backward.
+
+### F8. `scoring_system` and `build_spec` for AMBER (sonnet + review) — code
+
+- **Touches:** `src/md_simulations/engines/base.py` (`OpenMMEngine` 47–), `src/md_simulations/engines/amber.py` (`AmberEngine`
+  24–79), `src/md_simulations/torch_potentials/build.py` (new `build_spec`), `tests/test_engines.py`, new
+  `tests/torch_potentials/native/test_build_spec.py`.
+- **Read:** `src/md_simulations/engines/amber.py` 30–79; `src/md_simulations/torch_potentials/build.py` `_build_openmm_system` 64–91.
+- **Check:** `.venv/bin/pytest -q tests/test_engines.py tests/torch_potentials/native/test_build_spec.py -rs`.
+- **Done:** `build_spec(amber_implicit_config, villin_topology)` yields a spec whose `n_particles` equals the
+  topology's atoms and whose `HarmonicBondForce` term includes X–H bonds; an explicit-solvent config scores in
+  vacuum; a topology without hydrogens raises OpenMM's template error; other engines raise
+  `NotImplementedError` naming the engine.
+- **Risks:** `constraints: hbonds` in the config leaks into scoring → `test_scoring_has_xh_bonds`; mdtraj vs
+  OpenMM topology → accept both (`to_openmm()`), `test_accepts_mdtraj_topology`.
+
+1. `OpenMMEngine.scoring_system(topology, positions=None) -> tuple[BuiltSystem, np.ndarray | None]`: default
+   raises `NotImplementedError(f"{config.engine} cannot parameterise a caller's topology")`.
+2. `AmberEngine.scoring_system`: `ForceField(*resolve_forcefield_files(cfg.forcefield)).createSystem(topology,
+   constraints=None, rigidWater=False, nonbondedMethod=CutoffNonPeriodic if cfg.implicit_solvent else NoCutoff,
+   …)` with the cutoff and salt as `build_system` passes them; returns `(BuiltSystem(topology, system,
+   positions or zeros), None)`.
+3. `build_spec(config, topology, positions=None, data_root=None, *, quiet=True) -> SystemSpec` in `build.py`,
+   reusing `_silence_build` and the engine dispatch of `_build_openmm_system`; sets `spec.source`.
+
+## K. Standard kernels
+
+Each K ticket removes the skips of its classes in `test_parity.py`; its Done is "those cases pass, not skipped".
+
+### K5. Bonds, angles, periodic and RB torsions (sonnet) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/bonded.py`, new `tests/torch_potentials/native/test_bonded.py`.
+- **Read:** this plan's Brief (kernel contract).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k "Harmonic or Torsion or bonded"`.
+- **Done:** parity for `HarmonicBondForce`, `HarmonicAngleForce`, `PeriodicTorsionForce` on all fixture systems;
+  `RBTorsionForce` on a synthetic case (villin's proper dihedrals, seeded coefficients) in `test_bonded.py`.
+- **Risks:** dihedral sign convention → the perturbed conformers; θ near 0 or π (angle gradient
+  `acos`) → `test_linear_angle_gradient_finite`; RB uses ψ = φ − 180° → the synthetic case.
+
+Energies: `k/2 (r − r0)²`, `k/2 (θ − θ0)²`, `k (1 + cos(nφ − φ0))`, `Σ C_n cos^n(φ − π)`. Angles via `atan2` of
+cross/dot products, never `acos`.
+
+### K6. CMAP torsions (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/cmap.py`, new `tests/torch_potentials/native/test_cmap.py`.
+- **Read:** OpenMM `CMAPTorsionForce` docs (map grid from −π, row order).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k CMAP`.
+- **Done:** parity for `CMAPTorsionForce` on `villin-amber19-vac`, and on a synthetic map whose angles cross
+  ±π.
+- **Risks:** grid orientation (φ rows vs ψ columns) → asymmetric synthetic map; periodic wrap at the grid edge →
+  angles at ±π.
+
+Reproduce OpenMM's bicubic patches: derivatives from periodic cubic splines along each axis, then the bicubic
+coefficients per cell, precomputed in `from_force` (float64) and stored in `params`.
+
+### K7. `NonbondedForce` without cutoff (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/nonbonded.py`, `src/md_simulations/units.py` (`ONE_4PI_EPS0 = 138.935456`),
+  new `tests/torch_potentials/native/test_nonbonded.py`.
+- **Read:** Brief; `src/md_simulations/torch_potentials/native/pairs.py` (from F6).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Nonbonded`.
+- **Done:** parity for `NonbondedForce` on every `NoCutoff` fixture system; `CutoffNonPeriodic` still raises
+  `UnsupportedForceError` (K8 lifts it).
+- **Risks:** exceptions must replace the pair, not add to it → `test_exception_replaces_pair`; zero
+  exceptions (`chargeProd = ε = 0`) are exclusions → skip them; the near-clash conformer.
+
+Lorentz–Berthelot (`σ = (σi+σj)/2`, `ε = √(εi εj)`); normal pairs = `pair_list` minus all exception pairs;
+exceptions are an indexed term with their own `chargeProd, σ, ε`.
+
+### K8. `NonbondedForce` with `CutoffNonPeriodic`, reaction field and switching (sonnet + review) — code
+
+- **Touches:** `src/md_simulations/torch_potentials/native/kernels/nonbonded.py`, `tests/torch_potentials/native/test_nonbonded.py`.
+- **Read:** OpenMM theory docs § reaction field and switching function.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Nonbonded`.
+- **Done:** parity on `ala2-amber14-obc2` (ε_rf = 1.0) and `ala2-amber14-cut-switch`; pairs beyond the cutoff
+  contribute nothing, with gradient zero.
+- **Risks:** whether exceptions get the reaction field and cutoff → parity decides, `test_exceptions_cutoff`;
+  ε_rf = 1 makes `k_rf = 0` but `c_rf = 1/r_c` → the OBC2 fixture.
+
+`k_rf = r_c⁻³ (ε_rf − 1)/(2ε_rf + 1)`, `c_rf = r_c⁻¹ 3ε_rf/(2ε_rf + 1)`; switching
+`S = 1 − 6x⁵ + 15x⁴ − 10x³`, `x = (r − r_s)/(r_c − r_s)` on LJ only.
+
+## E. The `Custom*` expression compiler and kernels
+
+### E5. Lepton parser and torch compiler (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/expressions/{__init__,parser,compile}.py`, new
+  `tests/torch_potentials/native/test_expressions.py`.
+- **Read:** OpenMM user guide § "Writing Custom Expressions".
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_expressions.py`.
+- **Done:** every expression in `test_expressions.py` — each operator, each built-in function, `;` definitions,
+  the OBC2/GBn2 strings from Finding 3, the CHARMM strings — evaluates equal (rtol 1e-12) to OpenMM, measured
+  through a two-particle `CustomBondForce` with the variables as global parameters.
+- **Risks:** `^` associativity and unary minus binding (`-x^2`, `2^3^2`) → cases; `step(0)` is 1, `delta` exact
+  zero → cases; NaN gradients through an unselected `select` branch → `test_select_gradient_finite`.
+
+1. `parse(text) -> Node` (recursive descent; numbers, names, `+ - * / ^`, calls, `;` definitions substituted with
+   cycle detection).
+2. `compile_expression(text, functions=None) -> Callable[[dict[str, Tensor]], Tensor]`: built-ins `sqrt exp log
+   sin cos sec csc tan cot asin acos atan atan2 sinh cosh tanh erf erfc step delta square cube recip min max abs
+   floor ceil select`; `functions` supplies tabulated and geometry functions by name.
+
+### E6. Discrete tabulated functions (sonnet) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/expressions/tables.py`, `tests/torch_potentials/native/test_expressions.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_expressions.py`.
+- **Done:** `Discrete1D/2D/3DFunction` lookups equal OpenMM's for integer and near-integer indices;
+  `Continuous*` raise `UnsupportedForceError`.
+- **Risks:** index order of 2D/3D (`x + xsize*(y + ysize*z)`) → asymmetric tables; rounding of float indices.
+
+`table_function(tabulated_function) -> Callable` reading `getFunctionParameters()`; values stored as a float64
+tensor in the term's `meta`/`params`.
+
+### E7. `CustomBond`, `CustomAngle`, `CustomTorsion` (sonnet) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_bonded.py`, new `tests/torch_potentials/native/test_custom_bonded.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k "Custom and (Bond or Angle or Torsion)"`.
+- **Done:** parity on `villin-charmm36-vac` (`CustomBondForce`, `CustomTorsionForce`) and synthetic cases with
+  globals and a `CustomAngleForce`; `usesPeriodicBoundaryConditions()` raises.
+- **Risks:** per-bond vs global name clash → synthetic case; torsion θ range (−π, π] → crossing case.
+
+### E8. `CustomCompoundBondForce` and geometry functions (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_compound.py`, `src/md_simulations/torch_potentials/native/expressions/compile.py` (geometry functions),
+  new `tests/torch_potentials/native/test_custom_compound.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Compound`.
+- **Done:** parity on synthetic cases using `distance`, `angle`, `dihedral`, `pointdistance`, `x1…z4`, a table
+  and globals (AWSEM `chi_term`- and `rama_term`-like expressions).
+- **Risks:** particle numbering `p1…pk` vs coordinates → case; `dihedral` sign identical to K5 → shared helper.
+
+### E9. `CustomNonbondedForce` (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_nonbonded.py`, new
+  `tests/torch_potentials/native/test_custom_nonbonded.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k CustomNonbonded`.
+- **Done:** parity on `villin-charmm36-vac` (Discrete2D on `type1, type2`) and synthetic cases with interaction
+  groups, exclusions, `CutoffNonPeriodic` and switching (AWSEM `excl_term`-like); computed values raise.
+- **Risks:** a pair in two overlapping interaction groups counts once → case; suffix `1`/`2` assignment for
+  asymmetric expressions → case.
+
+### E10. `CustomGBForce` (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_gb.py`, new `tests/torch_potentials/native/test_custom_gb.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k CustomGB`.
+- **Done:** parity on `ala2-amber14-obc2` and `villin-amber14-gbn2`; a synthetic AWSEM-burial-like case
+  (SingleParticle value of a ParticlePair density, exclusions, a Discrete2D table, cutoff).
+- **Risks:** pair energy terms over unordered pairs once vs computed values summed over both orders →
+  asymmetric synthetic case; `ParticlePairNoExclusions` keeps excluded pairs; near-clash gradients finite.
+
+Computed values in order (each `SingleParticle` or a pair sum into particle 1); energy terms likewise; all pair
+lists from `pair_list` per sample.
+
+### E11. `CustomHbondForce` (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_hbond.py`, new `tests/torch_potentials/native/test_custom_hbond.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Hbond`.
+- **Done:** parity on a synthetic villin-backbone case (donors N/H/CA, acceptors O/C/CA, a Discrete2D table,
+  exclusions, cutoff on `d1–a1`) and one with `-1` placeholder particles.
+- **Risks:** donor×acceptor pairs across samples → batch invariance; exclusion of donor/acceptor pairs.
+
+Donor × acceptor pairs per sample are built inside this module (bipartite), not in `pairs.py`.
+
+## P. Public API
+
+### P5. `NativePotential` and `build_potential(backend=…)` (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/torch_potentials/native/potential.py`, `src/md_simulations/torch_potentials/build.py` (`build_potential` 137–167),
+  `src/md_simulations/torch_potentials/__init__.py`, `docs/potentials.md`, new `tests/torch_potentials/native/test_potential.py`.
+- **Read:** `protocol.py`; `potential.py` 40–73.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials -rs`.
+- **Done:** `NativePotential(spec, topology)` satisfies `PotentialLike` (`(N,3)` and `(F,N,3)`; unit cell
+  rejected); `build_potential(top, amber_implicit_config)` returns it and equals the ASE `Potential` to 1e-6;
+  explicit-solvent configs return the ASE `Potential`; `backend="native"` raises on them.
+- **Risks:** `build_potential` callers using `.atoms` → `Breaking changes`; batch cache per frame count keyed on
+  device and dtype → `test_to_clears_cache`.
+
+### P6. Cutoff pair filtering (sonnet + review) — code
+
+- **Touches:** `src/md_simulations/torch_potentials/native/pairs.py`, kernels calling `pair_list` with a cutoff (`nonbonded`, `custom_nonbonded`,
+  `custom_gb`, `custom_hbond`), `tests/torch_potentials/native/test_batch.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.
+- **Done:** `pair_list(…, cutoff=r_c, pos=pos, block=…)` returns only pairs within `r_c`, built in blocks so peak
+  memory stays bounded for 64 × villin; every parity case unchanged.
+- **Risks:** a pair exactly at the cutoff (OpenMM uses `r < r_c`) → case; the filtered list must not cut the
+  autograd path → double-backward test.
+
+### P7. Benchmark script (haiku) — code
+
+- **Touches:** new `examples/torch_potentials/benchmark_native.py`.
+- **Check:** `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2`.
+- **Done:** prints a table of forward+backward times per step for the ASE path and the native path at B = 1, 64,
+  256 on a mixed ala2/villin AMBER14+OBC2 batch; `--device cuda` works on the cluster.
+
+## C. CGSchNet behind the batch interface
+
+### C5. Move the fake mlcg modules into a helper (haiku) — code
+
+- **Touches:** `tests/torch_potentials/test_cgschnet_potential.py` (39–201 moved), new
+  `tests/torch_potentials/cgschnet_fakes.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/test_cgschnet_potential.py`.
+- **Done:** the same tests pass, importing `_FakeAtomicData`, `_FakeSchNet`, `_FakeBondPrior`, the output heads,
+  `_topology` and `_system` from the helper. A pure move.
+
+### C6. Native CGSchNet kernel (sonnet + review) — code
+
+- **Touches:** new `src/md_simulations/cgschnet/native.py`, new
+  `tests/torch_potentials/native/test_cgschnet_native.py`.
+- **Read:** `src/md_simulations/cgschnet/potential.py` `_energy` and `_static_batch` (476–537); `src/md_simulations/cgschnet/topology.py`
+  `protein_beads` (368), `protein_neighbor_lists` (150).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_cgschnet_native.py -rs`.
+- **Done:** a heterogeneous batch of two fake systems (different sizes, one lacking a prior term) equals
+  `CGSchNetPotential` per system; `cgschnet_spec(ckpt, aa_topology)` maps all-atom positions to beads through
+  `source`.
+- **Risks:** Finding 8 → pad each term's energy to B, `test_missing_term_last_sample`; parameters must stay frozen
+  → `test_no_grad_into_model`.
+
+`cgschnet_spec_from_template(models, template, source)` (testable with the fakes) and `cgschnet_spec(ckpt,
+aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` on import; the model rides in
+`meta` and the key includes `id(model)`.
+
+## A. AWSEM
+
+### A4. `AwsemEngine.scoring_system` and virtual sites (sonnet + review) — code
+
+- **Touches:** `src/md_simulations/engines/awsem.py` (`build_system` 67–157: force list extracted to
+  `_forces(oa, param_path)`), new `src/md_simulations/torch_potentials/native/virtual_sites.py`, `src/md_simulations/torch_potentials/native/energy.py` (virtual-site hook),
+  new `tests/torch_potentials/native/test_awsem.py`.
+- **Read:** openawsem `openAWSEM.py` 146–230 (virtual sites) and `prepare_pdb` (355–).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_awsem.py tests/test_engines.py -rs`.
+- **Done:** `build_spec(awsem_config, villin_topology, positions)` maps CA/CB/O from the all-atom input and
+  places N/C/H as `ThreeParticleAverageSite`; `build_system` output is unchanged; `positions=None` raises.
+- **Risks:** glycine's CB bead → check what `prepare_pdb` writes, `test_glycine`; chain termini without N/H
+  sites → case.
+- **Stop if:** `prepare_pdb` renumbers residues so the CA/CB/O source atoms can't be matched by
+  (residue index, name).
+
+### A5. AWSEM force-by-force parity (sonnet + review) — code
+
+- **Touches:** `tests/torch_potentials/native/test_awsem.py`; kernel fixes limited to `src/md_simulations/torch_potentials/native/kernels/custom_*.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.
+- **Done:** every force of an AWSEM villin spec with rama, contact, beta, helical and electrostatics on passes
+  parity; batch invariance across two AWSEM systems.
+- **Stop if:** a gap needs a new force class or a `Continuous*` table (decision 8).
+
+The associative-memory term is left off: openawsem 1.1.1 raises `NameError` in `read_memory` (see
+`pyproject.toml` comment).
+
+## Z. Close
+
+### Z3. Docs and CLAUDE.md (sonnet) — code
+
+- **Touches:** CLAUDE.md (§ Torch potentials l. 61–90, § Project shape `torch_potentials` bullet),
+  `docs/potentials.md`, `README` if it names the ASE-only design.
+- **Check:** `.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pytest -q`.
+- **Done:** CLAUDE.md describes the native package, the kernel contract, decision 2 and the import boundary, and
+  no longer says "new engines get an ASE calculator"; the Goal's "Confirmed by" checks pass.
+
+## Breaking changes
+
+| What | Before | After | Migration |
+|---|---|---|---|
+| `build_potential` return type | always `Potential` (ASE) for OpenMM engines | `NativePotential` for non-periodic, fully covered systems | `backend="ase"` restores the old object; `.atoms` exists only there |
+| `OpenMMEngine` interface | `build_system()` only | adds `scoring_system(topology, positions)` | subclasses outside this repo inherit a `NotImplementedError` |
+| macOS lock | torch uninstallable on darwin | CPU torch on darwin | `uv sync` again |
+
+## Not verified
+
+- That a darwin-gated CPU torch keeps the Linux lock entries unchanged (F5 checks).
+- OpenMM's handling of exceptions under `CutoffNonPeriodic` (reaction field, cutoff) (K8's parity decides).
+- That `prepare_pdb` keeps residue indices, and what it writes for glycine's CB (A4 checks first).
+- That openawsem's contact and burial `CustomGBForce` fit E10's semantics without new computation types (A5).
+- That `mlcg`/`pyg_lib` resolve on macOS (F5 records it; otherwise C6 runs on the cluster).
+
+## Open questions
+
+- None blocking. Decisions 5 (tolerances) and 13 (keep `CGSchNetPotential`) are the ones most worth a second look.
