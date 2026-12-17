@@ -378,7 +378,7 @@ exceptions are an indexed term with their own `chargeProd, σ, ε`.
 `table_function(tabulated_function) -> Callable` reading `getFunctionParameters()`; values stored as a float64
 tensor in the term's `meta`/`params`.
 
-### E7. `CustomBond`, `CustomAngle`, `CustomTorsion` (sonnet) — code
+### E7. `CustomBond`, `CustomAngle`, `CustomTorsion` (sonnet) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_bonded.py`, new `tests/torch_potentials/native/test_custom_bonded.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k "Custom and (Bond or Angle or Torsion)"`.

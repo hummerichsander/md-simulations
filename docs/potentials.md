@@ -190,6 +190,16 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   computes (checked by parity, `test_exceptions_cutoff`; other platforms were not compared). A
   periodic method (`CutoffPeriodic`, Ewald, PME, LJPME) or parameter offsets raise
   `UnsupportedForceError`.
+- **Custom bonded kernel.** `kernels/custom_bonded.py` covers `CustomBondForce` (variable `r`),
+  `CustomAngleForce` (`theta` in `[0, π]`) and `CustomTorsionForce` (`theta` signed in `(-π, π]`,
+  the same dihedral as the bonded kernel, so a branch cut at ±π behaves as in OpenMM). One term per
+  force; `meta` holds `form`, the expression text, the global parameters (their default values) and
+  the per-term parameter names, so all of them enter the collation key, and `params` holds one
+  `(M,)` tensor per per-term parameter. The expression is compiled once per text (`compile_expression`)
+  and evaluated on the `(M,)` geometry. A name defined twice resolves as OpenMM does: the geometric
+  variable beats a per-term parameter, which beats a global. A periodic force, energy parameter
+  derivatives or a name nothing defines raise `UnsupportedForceError` (the last when the force is
+  compiled, not when it is evaluated). These classes have no tabulated functions.
 - **Lepton expressions.** `native/expressions/` turns OpenMM's expression language into torch, for
   the `Custom*` kernels. `parse(text)` is a recursive-descent parser (`+ - * /` left associative, `^`
   right associative and tighter than `*`, a prefix `-` taking the whole power after it, so
