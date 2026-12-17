@@ -25,14 +25,22 @@ def _index(name: str, module: Any) -> None:
 
 
 def _discover() -> None:
-    """Import each ``native.kernels.<module>`` once and index it."""
+    """Import each ``native.kernels.<module>`` once and index it.
+
+    :raises RuntimeError: when two modules claim one force class."""
     global _discovered
     if _discovered:
         return
+    claimed: dict[str, str] = {}
     for info in pkgutil.iter_modules(_kernels_package.__path__):
         module = importlib.import_module(f"{_kernels_package.__name__}.{info.name}")
         _BY_NAME.setdefault(info.name, module)
         for force_class in getattr(module, "FORCE_CLASSES", ()):
+            if force_class in claimed:
+                raise RuntimeError(
+                    f"kernels {claimed[force_class]!r} and {info.name!r} both claim {force_class!r}"
+                )
+            claimed[force_class] = info.name
             _BY_FORCE.setdefault(force_class, module)
     _discovered = True
 

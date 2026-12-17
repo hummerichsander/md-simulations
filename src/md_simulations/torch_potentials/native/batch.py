@@ -138,7 +138,11 @@ def collate(
                     )
                 local = torch.arange(s.n_particles, dtype=torch.long)
             else:
-                local = s.source.to(dtype=torch.long, device="cpu")
+                local = s.source.to(dtype=torch.long, device="cpu").reshape(-1)
+                if local.numel() != s.n_particles:
+                    raise ValueError(
+                        f"spec {b}: source has {local.numel()} entries for {s.n_particles} particles"
+                    )
             parts.append(torch.where(local >= 0, local + i_ptr[b], local))
         source = torch.cat(parts).to(device)
 

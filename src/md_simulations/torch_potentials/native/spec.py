@@ -72,7 +72,7 @@ def _canonical(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_canonical(v) for v in value]
     if isinstance(value, np.generic):
-        return value.item()
+        return _canonical(value.item())  # np.float64 is a float: hash it like one
     if isinstance(value, float):
         return repr(value)  # exact, and JSON cannot hold nan or inf
     return value

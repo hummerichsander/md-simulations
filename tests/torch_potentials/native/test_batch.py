@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 
@@ -270,3 +271,38 @@ def test_periodic_system_is_unsupported() -> None:
     periodic = type("CMMotionRemover", (_Force,), {})
     with pytest.raises(UnsupportedForceError, match="periodic.*CMMotionRemover"):
         system_spec(_System([periodic(periodic=True)]))
+
+
+def test_term_key_treats_numpy_scalars_like_python_numbers() -> None:
+    """A constant read as ``np.float64`` or ``np.int64`` keys like the same Python number."""
+    assert term_key("k", {"c": 1.5, "n": 2}) == term_key(
+        "k", {"c": np.float64(1.5), "n": np.int64(2)}
+    )
+
+
+def test_collate_rejects_a_source_of_the_wrong_length() -> None:
+    """A source with fewer entries than particles raises instead of misaligning the batch."""
+    spec = _spec(4, 0)
+    spec.n_input, spec.source = 5, torch.tensor([0, 1, 2])
+    with pytest.raises(ValueError, match="3 entries for 4 particles"):
+        collate([_spec(3, 1), spec])
+
+
+def test_two_scanned_kernels_claiming_one_class_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Discovery refuses two modules in ``native/kernels/`` that claim the same force class."""
+    from md_simulations.torch_potentials.native import registry
+
+    fakes = {
+        name: SimpleNamespace(FORCE_CLASSES=("HarmonicBondForce",)) for name in ("bonds", "other")
+    }
+    monkeypatch.setattr(registry, "_discovered", False)
+    monkeypatch.setattr(registry, "_BY_NAME", {})
+    monkeypatch.setattr(registry, "_BY_FORCE", {})
+    monkeypatch.setattr(
+        registry.pkgutil, "iter_modules", lambda path: [SimpleNamespace(name=n) for n in fakes]
+    )
+    monkeypatch.setattr(
+        registry.importlib, "import_module", lambda name: fakes[name.split(".")[-1]]
+    )
+    with pytest.raises(RuntimeError, match="'bonds' and 'other' both claim 'HarmonicBondForce'"):
+        registry.kernel_for("HarmonicBondForce")
