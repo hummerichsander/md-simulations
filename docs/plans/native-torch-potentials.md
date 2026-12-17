@@ -132,6 +132,10 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
 14. **Benchmark reports only** (your decision); no threshold in tests.
 15. **Martini out of scope** (your decision), tracked in issue #1.
 16. **Lock fix first** (your decision), so tickets run on the macOS dev machine.
+17. **macOS torch by darwin-gated PyPI wheel URLs** (F5 review): a darwin CPU index conflicts with mlcg[cu130]'s
+    index pin, so `[tool.uv.sources]` pins torch 2.13.0 arm64 wheels by URL, bumped together with torch. The `+cu130`
+    entries keep version, source, wheels and dependencies; their markers only gain `sys_platform != 'darwin'`, which
+    evaluates identically on Linux, and that is what "unchanged" in F5's Done means.
 
 ## F. Foundation
 

@@ -729,7 +729,8 @@ def test_initial_does_not_warn_without_tiling(
     ckpt = CGSchNetCheckpoint.load(_checkpoint_config(), tmp_path)
     with caplog.at_level(logging.WARNING):
         assert len(ckpt.initial(2)) == 2
-    assert caplog.text == ""
+    # Only warnings count: an earlier test may leave this logger at INFO, so `load` logs above.
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 def test_initial_rejects_no_replicas(tmp_path: Path) -> None:
