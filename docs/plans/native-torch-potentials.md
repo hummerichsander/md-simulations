@@ -173,6 +173,15 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     offsets, global parameters affecting a force) raises `UnsupportedForceError` rather than being dropped. One
     `NonbondedForce` is one term (per-particle `charge, sigma, epsilon`, exceptions indexed, all exception pairs in
     `pairs["exceptions"]`); K8 adds cutoff, `ε_rf` and switching distance to `meta`, so they enter the key.
+22. **Expression compiler contract** (E5 review), binding on E6–E11: `compile_expression(text, functions)` returns a
+    `CompiledExpression`, called with `{name: tensor | float}` (extra entries of any shape allowed) and listing its free
+    names in `.variables`, which a kernel uses to decide which per-term, per-particle and global values to supply.
+    `meta` holds the expression *text* (hashed into the key), never the compiled object; a kernel compiles it at
+    evaluation, cached by text. Definitions resolve in any order and cycles raise (a superset of Lepton). `step` and
+    `delta` follow IEEE at `-0.0` (1), where OpenMM's Reference platform answers 0 (also for `step(-y)` at `y = 0`):
+    measure-zero for geometric inputs, so no parity case sits there. `select` with a vector condition costs a host
+    sync per call (it inspects which branches are taken, to keep unchosen singular branches out of the gradient);
+    accepted under "no speed thresholds", and P7's `--device cuda` run reports it (GBn2's `select` is the hot one).
 
 ## F. Foundation
 

@@ -187,17 +187,18 @@ def _guarded(node: Node, mask: Tensor, ctx: _Context) -> Tensor:
 
     ``where`` alone gives a NaN gradient when the deselected branch is singular there
     (``select(x, 1/x, 0)`` at ``x = 0``): the zero cotangent times an infinite derivative.
-    Every variable with more than one element is therefore replaced, where ``mask`` is false,
-    by its value at the first selected entry, so the branch only sees points that some
-    selected entry already evaluates."""
-    env: dict[str, Value] = {}
-    for name, value in ctx.env.items():
+    Every variable the branch reads that has more than one element is therefore replaced, where
+    ``mask`` is false, by its value at the first selected entry, so the branch only sees points
+    that some selected entry already evaluates. Variables the branch does not read are left
+    alone, so a mapping may carry extra entries of any shape."""
+    env: dict[str, Value] = dict(ctx.env)
+    for name in free_names(node):
+        value = ctx.env.get(name)
         if isinstance(value, Tensor) and value.numel() > 1:
             shape = torch.broadcast_shapes(value.shape, mask.shape)
             full, keep = value.expand(shape), mask.expand(shape).reshape(-1)
             safe = full.reshape(-1)[torch.argmax(keep.to(torch.int8))]
-            value = torch.where(keep.reshape(shape), full, safe)
-        env[name] = value
+            env[name] = torch.where(keep.reshape(shape), full, safe)
     return _tensor(_evaluate(node, ctx.derived(env)), ctx.like)
 
 

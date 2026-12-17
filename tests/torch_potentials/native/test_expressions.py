@@ -508,3 +508,12 @@ def test_step_and_delta_have_zero_gradient() -> None:
     y = compile_expression("step(x)*x + 5*delta(x) + floor(x) + ceil(x)")({"x": x})
     (g,) = torch.autograd.grad(y.sum(), x)
     assert g.tolist() == [0.0, 1.0, 1.0, 1.0]
+
+
+def test_select_ignores_unread_variables() -> None:
+    """Variables a ``select`` branch does not read may have any shape (a kernel passes a superset)."""
+    x = torch.tensor([0.0, 2.0, 4.0], dtype=torch.float64)
+    got = compile_expression("select(x, 1/x, 0)")({"x": x, "unused": torch.zeros(5)})
+    assert got.tolist() == [0.0, 0.5, 0.25]
+    with pytest.raises(ExpressionError, match="no value for variable 'y'"):
+        compile_expression("select(x, 1/y, 0)")({"x": x})

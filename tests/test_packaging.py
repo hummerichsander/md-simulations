@@ -178,13 +178,14 @@ def test_core_numpy_submodules_import_without_openmm() -> None:
 
 @needs_torch
 def test_native_evaluation_modules_import_without_openmm() -> None:
-    """The native spec, batch, pair, registry, energy and kernel modules load with openmm unimportable.
+    """The native spec, batch, pair, registry, energy, kernel and expression modules load without openmm.
 
     openmm is blocked rather than merely checked for: ``md_simulations.torch_potentials`` imports
     mdtraj, which loads openmm whenever it is installed."""
     proc = _run(
         _BLOCK_SIMULATE + "import md_simulations.torch_potentials.native\n"
         "from md_simulations.torch_potentials.native import batch, energy, pairs, registry, spec\n"
+        "from md_simulations.torch_potentials.native import expressions\n"
         "registry.kernel_for('CMMotionRemover')\n"
         "assert 'openmm' not in sys.modules\n"
         "print('ok')\n"
