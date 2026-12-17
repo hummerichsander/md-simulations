@@ -246,7 +246,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   exclusions `pairs["exclusions"]`. Per-particle work is restricted to the group's samples, so a batch
   with samples that lack the force stays finite. Periodic methods, energy parameter derivatives,
   `Continuous*` tables, a name used twice (parameter, global, value) and a name an expression cannot
-  see (`name` in a pair expression, `name1` in a single-particle one, a value not yet computed) raise
+  see (`name` in a pair expression, `name1` in a single-particle one, a value not yet computed, a coordinate `x`/`y`/`z`) raise
   `UnsupportedForceError` when the force is compiled. Parity covers OBC2 and GBn2 (with their
   `Discrete2D` neck tables) and a synthetic AWSEM-burial-like force. OpenMM's Reference platform
   allows one pair value (the first) and returns a force that is not the gradient of its own energy for

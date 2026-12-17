@@ -205,6 +205,22 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     engine's only `CustomNonbondedForce` is `excl_term` (symmetric in its particles, disjoint groups, cutoff equal
     to `r_excl`), so none of these orders reaches AWSEM's forces; its contact and burial terms are `CustomGBForce`
     (E10), which measures its own particle order against Reference the same way.
+25. **`CustomGBForce` follows the energy, not Reference's forces** (E10 review), binding on A5, Z3 and every later
+    kernel: OpenMM's Reference (and CPU) platform returns forces that are not the gradient of its own energy for a
+    single-particle value free of the pair value (`z = 3*a`) or three single-particle values deep (measured: 0.7
+    kJ/mol/nm off a central difference of Reference's own energy, on both platforms). The kernel returns the
+    autograd gradient of the energy, which equals Reference's energy, and those chains are checked by
+    `gradcheck`, not by force parity. The Goal's force-by-force parity is unaffected: OBC2 and GBn2 (pair `I`, one
+    single value `B` of it) and AWSEM's contact and burial forces (one pair value `rho`, energy terms reading it;
+    `z_dependent=False`, so no coordinate in a single-particle expression) are one level deep and pass parity.
+    More than one pair value, or a pair value after a single one, is a superset of OpenMM (which allows one pair
+    value, first) and is checked against a direct numpy sum. A coordinate `x, y, z` in a single-particle
+    expression raises `UnsupportedForceError` (strict coverage; nothing in scope uses it). A fixture whose
+    double-backward central difference straddles a `step` jump (decision 19's caveat) may take a smaller step in
+    `test_parity.DOUBLE_BACKWARD_STEP`, with a comment naming the jump, instead of a new conformer or a pair
+    filter: villin-amber14-gbn2 uses 1e-7 nm because its nearest pair sits 8.3e-7 nm from GBn2's neck cutoff
+    `step(radius1+radius2+neckCut-r)` on conformer 0 (fixed fixture, so the margin is fixed); the tolerances stay.
+    A conformer swap would hide the jump only by luck, and a pair filter cannot act on a whole-system difference.
 
 ## F. Foundation
 
@@ -536,6 +552,8 @@ aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` o
 - **Done:** every force of an AWSEM villin spec with rama, contact, beta, helical and electrostatics on passes
   parity (decision 19: `assert_parity` on the bead `System`, plus the `build_spec` spec against `system_spec`);
   batch invariance across two AWSEM systems.
+- **Note:** decision 25: the contact force's `addExclusion(e, e)` self pairs compile (checked in the E10 review);
+  a `z_dependent` contact term would raise on `z` and is out of scope.
 - **Stop if:** a gap needs a new force class or a `Continuous*` table (decision 8).
 
 The associative-memory term is left off: openawsem 1.1.1 raises `NameError` in `read_memory` (see
