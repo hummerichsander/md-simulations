@@ -163,6 +163,16 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     (~640 MB for CMAP at B = 256). `collate` leaves `meta` on the host, so a kernel converts it per call (~1 MB per
     step for amber19's CMAP on GPU); if P7's `--device cuda` run shows that copy, move `meta` arrays once in P5's
     per-device batch cache, not in the kernels.
+21. **Unsupported configurations skip, kernel tickets clear their skips** (K7 review): `test_force_parity` compiles
+    the class subset before comparing and skips with the `UnsupportedForceError` message when a kernel exists but
+    rejects that force's configuration (K7's kernel and `CutoffNonPeriodic` until K8), so the `-rs` skip list stays
+    the to-do list per configuration. The price is that a kernel wrongly raising on a fixture skips instead of
+    failing, so every kernel ticket's Done includes "`-rs` lists no skip naming its class on the fixtures it covers",
+    and the Goal's "no skipped parity case" is the backstop. Constants carry OpenMM's own digits
+    (`ONE_4PI_EPS0 = 138.93545764438198`, not 138.935456), and a feature the kernel does not compile (parameter
+    offsets, global parameters affecting a force) raises `UnsupportedForceError` rather than being dropped. One
+    `NonbondedForce` is one term (per-particle `charge, sigma, epsilon`, exceptions indexed, all exception pairs in
+    `pairs["exceptions"]`); K8 adds cutoff, `ε_rf` and switching distance to `meta`, so they enter the key.
 
 ## F. Foundation
 
@@ -302,7 +312,7 @@ coefficients per cell, precomputed in `from_force` (float64) and stored in `meta
 
 ### K7. `NonbondedForce` without cutoff (sonnet + review) — code — **done**
 
-- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/nonbonded.py`, `src/md_simulations/units.py` (`ONE_4PI_EPS0 = 138.935456`),
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/nonbonded.py`, `src/md_simulations/units.py` (`ONE_4PI_EPS0 = 138.93545764438198`, decision 21),
   new `tests/torch_potentials/native/test_nonbonded.py`.
 - **Read:** Brief; `src/md_simulations/torch_potentials/native/pairs.py` (from F6).
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Nonbonded`.
@@ -320,7 +330,8 @@ exceptions are an indexed term with their own `chargeProd, σ, ε`.
 - **Read:** OpenMM theory docs § reaction field and switching function.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Nonbonded`.
 - **Done:** parity on `ala2-amber14-obc2` (ε_rf = 1.0) and `ala2-amber14-cut-switch`; pairs beyond the cutoff
-  contribute nothing, with gradient zero.
+  contribute nothing, with gradient zero; `-rs` lists no `NonbondedForce` skip in `test_parity.py` (decision 21);
+  periodic methods still raise. Cutoff, `ε_rf` and switching distance go into `meta` (hashed into the key).
 - **Risks:** whether exceptions get the reaction field and cutoff → parity decides, `test_exceptions_cutoff`;
   ε_rf = 1 makes `k_rf = 0` but `c_rf = 1/r_c` → the OBC2 fixture.
 
