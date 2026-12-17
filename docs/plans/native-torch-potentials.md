@@ -618,7 +618,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 
 ## V. Virtual hydrogens
 
-### V5. `HydrogenPlacement` (sonnet + review) — code
+### V5. `HydrogenPlacement` (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/hydrogens.py`, new
   `tests/torch_potentials/native/test_hydrogens.py`.

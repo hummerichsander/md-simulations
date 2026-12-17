@@ -363,3 +363,26 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   root is no error here: the engine gets `None` instead of a default, AMBER scoring reads nothing
   from it, and an engine that resolves a relative input against it (AWSEM's `memory_pdbs`) raises
   the "No data root" `ValueError`; an absolute path needs no root.
+- **Hydrogen placement.** `HydrogenPlacement.from_system(system, topology, *, rotors="staggered")` in
+  `torch_potentials/hydrogens.py` (torch only; the `System` is read by duck typing) is a module mapping
+  heavy-atom positions `(..., N_heavy, 3)` to full-atom positions `(..., N, 3)`; `input_atoms` holds the
+  heavy-atom topology indices (ascending) that fix the input order, and heavy atoms pass through bit for
+  bit. The bond graph comes from the topology (OpenMM or mdtraj), the X-H length from the
+  `HarmonicBondForce` `r0` of that topology bond (CHARMM's 1-3 Urey-Bradley entries are never X-H bonds)
+  or, where the bond is constrained and has no term, the constraint length, and every angle from the
+  `HarmonicAngleForce` `theta0` (either atom order), so placed hydrogens sit at the minimum of their bond
+  terms (their energy is zero) and nothing but the force objects is consulted. Classes by the heavy
+  neighbours `h` and hydrogens `n` of the parent `P`: `h >= 3` opposite the sum of the unit bonds;
+  `h = 2, n = 1` in the plane of `P` and its neighbours `A`, `B`, the external angle split in the ratio of
+  `theta0(H-P-A) : theta0(H-P-B)`; `h = 2, n = 2` symmetric about the `A-P-B` plane with H-P-H from
+  `theta0`; `h = 1` by Z-matrix (`r0`, `theta0(H-P-A)`, dihedral to `B`, the lowest-index heavy neighbour of
+  `A` other than `P`) at 180 degrees (`n = 1`), 180 and +-60 (`n = 3`), and for `n = 2` 0 and 180 when
+  `theta(H-P-H) + 2 theta(H-P-A)` is within 1 degree of 360 (planar amide, guanidinium), else +-60. Two
+  hydrogens of one parent are assigned to the two sites in index order, which carries no energy
+  (they share parameters). `h = 0` (water, an ion), `h = 1` without a `B`, an unsupported count, a bond
+  with neither a term nor a constraint, a missing angle entry or any other `rotors` raise `ValueError`
+  naming the atom. Smooth and twice differentiable away from a collinear frame (a degenerate frame gives
+  finite, not NaN, positions and gradients). Measured against `Modeller.addHydrogens` on conformer 0
+  (non-rotor hydrogens, two-site parents matched in the better order): 0.004 nm on ala2, but up to 0.045
+  nm (median 0.013 nm) on villin, whose Modeller hydrogens are tilted out of the plane or pyramidalised
+  where this rule is exact, so the rule is a geometric choice, not a reproduction of Modeller.
