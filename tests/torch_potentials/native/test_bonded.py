@@ -7,8 +7,12 @@ pytest.importorskip("openmm", reason="requires the 'simulate' extra")
 import openmm  # noqa: E402
 import torch  # noqa: E402
 
-from md_simulations.torch_potentials.native import collate, energy, system_spec  # noqa: E402
-from md_simulations.torch_potentials.native.kernels import bonded  # noqa: E402
+from md_simulations.torch_potentials.native import (  # noqa: E402
+    collate,
+    energy,
+    geometry,
+    system_spec,
+)
 
 from .parity import (  # noqa: E402
     assert_batch_invariance,
@@ -75,7 +79,7 @@ def test_dihedral_sign_convention(sign):
         [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [np.cos(phi), np.sin(phi), 1.0]]
     )
     torch.testing.assert_close(
-        bonded.dihedral(torch.tensor(pos), torch.arange(4)[:, None]),
+        geometry.dihedral(torch.tensor(pos), torch.arange(4)[:, None]),
         torch.tensor([phi]),
         rtol=1e-12,
         atol=1e-12,

@@ -19,7 +19,7 @@ from md_simulations.torch_potentials.native.expressions import (
     CompiledExpression,
     compile_expression,
 )
-from md_simulations.torch_potentials.native.kernels.bonded import _angle, _norm, dihedral
+from md_simulations.torch_potentials.native.geometry import angle, dihedral, norm
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
 FORCE_CLASSES: tuple[str, ...] = ("CustomBondForce", "CustomAngleForce", "CustomTorsionForce")
@@ -108,9 +108,9 @@ def compiled(meta: dict[str, Any]) -> CompiledExpression:
 def _geometry(form: str, pos: Tensor, atoms: Tensor) -> Tensor:
     """The ``(M,)`` bond length, angle or dihedral of each term's atoms."""
     if form == "bond":
-        return _norm(pos[atoms[0]] - pos[atoms[1]])
+        return norm(pos[atoms[0]] - pos[atoms[1]])
     if form == "angle":
-        return _angle(pos[atoms[0]] - pos[atoms[1]], pos[atoms[2]] - pos[atoms[1]])
+        return angle(pos[atoms[0]] - pos[atoms[1]], pos[atoms[2]] - pos[atoms[1]])
     return dihedral(pos, atoms)
 
 

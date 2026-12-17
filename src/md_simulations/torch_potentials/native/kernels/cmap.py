@@ -14,7 +14,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
-from md_simulations.torch_potentials.native.kernels.bonded import dihedral
+from md_simulations.torch_potentials.native.geometry import dihedral
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
 FORCE_CLASSES: tuple[str, ...] = ("CMAPTorsionForce",)

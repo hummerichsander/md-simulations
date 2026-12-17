@@ -182,6 +182,16 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     measure-zero for geometric inputs, so no parity case sits there. `select` with a vector condition costs a host
     sync per call (it inspects which branches are taken, to keep unchosen singular branches out of the gradient);
     accepted under "no speed thresholds", and P7's `--device cuda` run reports it (GBn2's `select` is the hot one).
+23. **Geometry functions and shared geometry** (E8 review), binding on E9–E11 and every later kernel: `norm`,
+    `angle` and the signed `dihedral`/`dihedral_points` live in `native/geometry.py` (torch only), which kernels and
+    `expressions/` import; `expressions/` never imports from `native/kernels/`, and no module imports another's
+    private helper. `compile_expression(text, functions, particles=k)` lowers `distance/angle/dihedral` of the
+    particle names `p1..pk` into `pointdistance/pointangle/pointdihedral` of `x1, y1, z1, ...` at compile time, so
+    `.variables` lists coordinates; the point functions are built-ins for every expression (a superset of Lepton,
+    as decision 22 allows). E9 and E10 read only `r` and pass no `particles`. E11's particle names are `d1..d3,
+    a1..a3`, which `particles=k` does not cover: E11 generalises the parameter to also accept a sequence of
+    particle names (an `int` keeps meaning `p1..pk` with coordinates `x1..zk`), each lowered to coordinate
+    variables of its own (e.g. `xd1, yd1, zd1`), rather than computing geometry outside the compiler.
 
 ## F. Foundation
 
@@ -419,13 +429,16 @@ lists from `pair_list` per sample.
 
 ### E11. `CustomHbondForce` (sonnet + review) — code
 
-- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_hbond.py`, new `tests/torch_potentials/native/test_custom_hbond.py`.
+- **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_hbond.py`,
+  `src/md_simulations/torch_potentials/native/expressions/compile.py` (named particles), new `tests/torch_potentials/native/test_custom_hbond.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k Hbond`.
 - **Done:** parity on a synthetic villin-backbone case (donors N/H/CA, acceptors O/C/CA, a Discrete2D table,
   exclusions, cutoff on `d1–a1`) and one with `-1` placeholder particles.
 - **Risks:** donor×acceptor pairs across samples → batch invariance; exclusion of donor/acceptor pairs.
 
 Donor × acceptor pairs per sample are built inside this module (bipartite), not in `pairs.py`.
+`distance(a1, d1)`, `angle(d2, d1, a1)`, `dihedral(...)` go through `compile_expression`'s particle lowering,
+extended to named particles as decision 23 says; this ticket therefore also touches `expressions/compile.py`.
 
 ## P. Public API
 

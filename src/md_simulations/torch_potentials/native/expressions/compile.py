@@ -23,7 +23,7 @@ from md_simulations.torch_potentials.native.expressions.parser import (
     free_names,
     parse,
 )
-from md_simulations.torch_potentials.native.kernels.bonded import _angle, _norm, dihedral_points
+from md_simulations.torch_potentials.native.geometry import angle, dihedral_points, norm
 
 Value = Tensor | float
 Variables = Mapping[str, Value]
@@ -127,13 +127,13 @@ def _points(coordinates: tuple[Tensor, ...]) -> list[Tensor]:
 def _point_distance(*coordinates: Tensor) -> Tensor:
     """``pointdistance(x1, y1, z1, x2, y2, z2)``: the distance of two points."""
     a, b = _points(coordinates)
-    return _norm(a - b)
+    return norm(a - b)
 
 
 def _point_angle(*coordinates: Tensor) -> Tensor:
     """``pointangle(x1, ..., z3)``: the angle in ``[0, π]`` at the second of three points."""
     a, b, c = _points(coordinates)
-    return _angle(a - b, c - b)
+    return angle(a - b, c - b)
 
 
 def _point_dihedral(*coordinates: Tensor) -> Tensor:

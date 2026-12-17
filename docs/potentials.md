@@ -212,7 +212,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   parameter, and the geometry functions below.
 - **Geometry functions.** `compile_expression(text, functions, particles=k)` also reads
   `distance(p1, p2)`, `angle(p1, p2, p3)` (at `p2`, in `[0, π]`) and `dihedral(p1, p2, p3, p4)` (signed,
-  in `(-π, π]`, the dihedral of the bonded kernels: `bonded.dihedral_points`) with particle names
+  in `(-π, π]`, the dihedral of the torsion kernels; all three come from `native/geometry.py`, which the kernels share) with particle names
   `p1..pk`; they are rewritten at compile time into `pointdistance(x1, y1, z1, x2, y2, z2)`,
   `pointangle(...)` (9 arguments) and `pointdihedral(...)` (12 arguments), so `variables` lists
   coordinates, never `p1`. The point functions are always available. A name outside `p1..pk` or a
