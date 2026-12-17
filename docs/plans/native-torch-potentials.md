@@ -33,7 +33,7 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 | 2 | AMBER14 vacuum = `HarmonicBond`, `HarmonicAngle`, `PeriodicTorsion`, `Nonbonded`, `CMMotionRemover`; amber19 adds `CMAPTorsion`; CHARMM36 adds `CustomBond`, `CustomTorsion`, `CustomNonbonded` (two `Discrete2DFunction`) | force fields | reproduced (villin, `openmm/app/data/test.pdb`) | K5–K8, E7, E9 |
 | 3 | OBC2 and GBn2 are `CustomGBForce` (computed values `I`, `B`; 3 energy terms; GBn2 adds two `Discrete2DFunction`); with OBC2 the `NonbondedForce` is `CutoffNonPeriodic` with reaction-field dielectric 1.0 | `implicit/*.xml` | reproduced | E10, K8 |
 | 4 | AWSEM: `HarmonicBond`, `CustomCompoundBond`, `CustomNonbonded` (interaction groups, cutoff), `CustomGBForce` (SingleParticle/ParticlePair values, exclusions, `Discrete2D/3DFunction`), `CustomHbondForce`, `CustomBond`; N, C, H are `ThreeParticleAverageSite`; no `Continuous*`; non-periodic by default | openawsem `functionTerms/*`, `openAWSEM.py` 213–224 | code (wheel) | E7–E11, A4, A5 |
-| 5 | `createSystem` with constraints drops the energy of constrained bonds | OpenMM default `flexibleConstraints=False` | code (`examples/multiscale_ala2/ala2-amber14-implicit-330K.yaml` header) | F8 |
+| 5 | `createSystem` with constraints drops the energy of constrained bonds | OpenMM default `flexibleConstraints=False` | code (`examples/multiscale_ala2/ala2-amber14-implicit-330K.yaml` header) | F8, P5b |
 | 6 | `uv sync` with `openmm-potentials` fails on macOS; `tests/torch_potentials` is skipped locally (438 tests collected) | `uv.lock` holds only `torch 2.13.0+cu130` (Linux/Windows wheels) | reproduced | F5 |
 | 7 | No engine can parameterise a caller's topology | `AmberEngine.build_system` (30–79) reads `input_pdb` and adds H; `AwsemEngine.build_system` (67–157) reads a CG PDB | code | F8, A4 |
 | 8 | In a mixed CGSchNet batch a prior term empty for the last samples returns fewer than B energies | mlcg `QuarticBonds` scatters without `dim_size` (`prune_empty_terms`, `cgschnet/potential.py` 123) | code | C6 |
@@ -59,7 +59,7 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
   maps input positions to particles, places virtual sites, sums the kernels; positions in nm, energy in kJ/mol.
 - **Spec sources** (F8, A4, C6): `build_spec(config, topology, positions=None, data_root=None)` in
   `torch_potentials/build.py` calls `OpenMMEngine.scoring_system(topology, positions) -> tuple[BuiltSystem,
-  np.ndarray | None]` (constraints none, no added atoms, non-periodic) and `system_spec`. CGSchNet specs come from
+  np.ndarray | None]` (constraints as the config says, decision 28; no added atoms, non-periodic) and `system_spec`. CGSchNet specs come from
   `cgschnet/native.py`.
 - **Tests** (F7): `tests/torch_potentials/native/` with session fixtures (`conftest.py`) and helpers
   (`parity.py`: `openmm_terms`, `assert_parity`, `assert_batch_invariance`, `assert_double_backward`).
@@ -96,13 +96,13 @@ heading is marked done in the ticket's own commit.
 F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel kernels
               ├─ E5 ─ E6 ─┬─ E7   E8                     parallel
               │           └─ E9 ─ E10   E11                E11 parallel to E9/E10
-              ├─ F8 ─ P5                                 after K5–K8
+              ├─ F8 ─ P5 ─ P5b                           after K5–K8
               └─ C5 ─ C6
    E7–E11 + F8 ─ A4 ─ A5
    E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P6 P7 Z3.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b C5 C6 A4 A5 P6 P7 Z3.
 
 ## Decisions taken; say if you want otherwise
 
@@ -244,7 +244,33 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     all-atom index per bead (`-1` for the N/C/H sites), set by `build_spec` whenever `source` is not `None`. P5:
     `build_potential(backend="auto")` routes only configs `build_spec` scores as the config means (AMBER implicit
     solvent); an explicit-solvent config stays on the ASE path, since `build_spec` would score it in vacuum
-    (decision 9), and the native branch passes `data_root` through without requiring one.
+    (decision 9), and the native branch passes `data_root` through without requiring one. *Superseded in part
+    by decision 28:* F8's unconstrained `scoring_system` made "AMBER implicit solvent" score as the config means
+    only for `constraints: none`; once `build_spec` follows `config.constraints`, every AMBER implicit config
+    (any constraints) is scored as it means, which is what P5's routing assumed.
+28. **`build_spec` follows the config's constraints; unconstrained scoring is an opt-in** (P5 review, your
+    decision), binding on P5b, A4 and every later `scoring_system`. You mean to remove the ASE backend later, so
+    the fix lives in the native path, not in auto routing. P5 routed `constraints: hbonds` configs to an
+    unconstrained spec that counts the X-H bond springs the engine's constrained system leaves out (+123.9 kJ/mol
+    on perturbed ala2 GBn2 against the ASE potential on Reference), which broke
+    `../simulations/scripts/aa_forces.py` `check_against_potential` (it compares `build_potential` with
+    `build_calculator` forces of the same config). Now `AmberEngine.scoring_system` builds with
+    `constraints=resolve_constraints(cfg.constraints)` and OpenMM's default `flexibleConstraints=False`, so the
+    `System` drops exactly the terms `createSystem` drops: with `hbonds` the X-H bond terms, with `allbonds` every
+    bond term from `HarmonicBondForce`; OpenMM's `HAngles` (all bonds plus the angle terms H-X-H and H-O-X)
+    is not a value of `AmberConfig.constraints` and is followed for free if one is added. The `System`'s
+    constraints are not energy terms and `system_spec` ignores them; positions are not projected (OpenMM's
+    `getState(getEnergy=True)` does not project either), so native equals ASE for every AMBER implicit config.
+    F8 made scoring unconstrained (Finding 5, F8's risk "`constraints: hbonds` leaks into scoring") for scoring
+    samples whose X-H bonds vary, i.e. potentials and forces that need those degrees of freedom (the multiscale
+    ala2 notebook, force-matching data); that use is served by the opt-in: `build_spec(..., constraints="none")`
+    and `build_potential(..., constraints="none")` (`None`, the default, takes the config's value) override
+    `config.constraints` for one call, for both routes alike, so `backend="ase"` with the same override agrees
+    with native. A config whose model has no `constraints` field (AWSEM, CGSchNet) raises `ValueError` on a
+    non-`None` override; an unknown value raises through the config's validation. `backend="auto"` therefore
+    keeps routing every AMBER implicit config to native, and `aa_forces.py` holds again unchanged. This replaces
+    the Goal's and the Brief's "no constraints" for `build_spec`: no constraint *terms* are added and no atoms,
+    and the energy follows the config's constraints. Removing the ASE backend is later work, outside this plan.
 
 ## F. Foundation
 
@@ -508,6 +534,36 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Risks:** `build_potential` callers using `.atoms` → `Breaking changes`; batch cache per frame count keyed on
   device and dtype → `test_to_clears_cache`.
 
+### P5b. `build_spec` follows the config's constraints (sonnet + review) — code
+
+- **Touches:** `src/md_simulations/engines/amber.py` (`scoring_system` 82–), `src/md_simulations/engines/base.py`
+  (`OpenMMEngine.scoring_system` docstring), `src/md_simulations/torch_potentials/build.py` (`build_spec`,
+  `build_potential`, `_native_gap`), `tests/torch_potentials/native/test_build_spec.py` (`test_scoring_has_xh_bonds`),
+  `tests/torch_potentials/native/test_potential.py`, `docs/potentials.md`.
+- **Read:** decision 28; `src/md_simulations/engines/amber.py` `resolve_constraints` 12–22 and `build_system` 30–79.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials tests/test_engines.py -rs`.
+- **Done:** `build_spec(amber_implicit_config, topology)` with `constraints: hbonds` has no X-H term in its
+  `HarmonicBondForce` and with `allbonds` no bond term at all, while `constraints="none"` restores every X-H bond
+  (`test_scoring_has_xh_bonds` becomes this pair); `build_potential` under `backend="auto"` returns
+  `NativePotential` for `hbonds` and for `allbonds` configs and equals `backend="ase", platform="Reference"` to
+  1e-6 kJ/mol on the engine-built ala2 positions and on perturbed copies, forces to decision 5's tolerance;
+  `build_potential(..., constraints="none")` equals the ASE potential of the same override and differs from the
+  `hbonds` default; a non-`None` override on an AWSEM config raises `ValueError`; docs/potentials.md drops P5's
+  "two differences" note on constraints and documents the default and the opt-in; `build_potential`'s and
+  `build_spec`'s docstrings say the same.
+- **Risks:** the override must reach the ASE route as well (one helper, applied before routing), else
+  `constraints="none"` gives native and ASE different systems → the opt-in parity case; `model_copy(update=…)`
+  skips validation → validate the overridden config (an unknown value raises).
+
+1. `AmberEngine.scoring_system`: `constraints=resolve_constraints(cfg.constraints)` in place of `None`, nothing else
+   changed (`rigidWater=False`, no added atoms, vacuum or GB as before); its and the base docstring say constraints
+   follow the config.
+2. `build_spec(..., *, constraints=None, quiet=True)` and `build_potential(..., constraints=None)`: one private
+   helper returns the config with `constraints` overridden (validated), or raises `ValueError` naming the engine
+   when the config has no such field; `build_potential` applies it before choosing the route.
+3. Remove the constraints caveat from `build_potential`'s docstring and docs/potentials.md; add the default and
+   the opt-in (`constraints="none"` for scoring free X-H bonds, as the multiscale ala2 notebook's config does).
+
 ### P6. Cutoff pair filtering (sonnet + review) — code
 
 - **Touches:** `src/md_simulations/torch_potentials/native/pairs.py`, kernels filtering pairs by a cutoff (`nonbonded`, `custom_nonbonded`,
@@ -602,6 +658,7 @@ The associative-memory term is left off: openawsem 1.1.1 raises `NameError` in `
 | What | Before | After | Migration |
 |---|---|---|---|
 | `build_potential` return type | always `Potential` (ASE) for OpenMM engines | `NativePotential` for non-periodic, fully covered systems | `backend="ase"` restores the old object; `.atoms` exists only there |
+| `build_spec` constraints | always unconstrained (every bond a spring) | follows `config.constraints` (decision 28) | `constraints="none"` restores unconstrained scoring |
 | `OpenMMEngine` interface | `build_system()` only | adds `scoring_system(topology, positions)` | subclasses outside this repo inherit a `NotImplementedError` |
 | macOS lock | torch uninstallable on darwin | CPU torch on darwin | `uv sync` again |
 
