@@ -223,7 +223,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `set1 ∩ set2` counts once (all measured against Reference). Which particle is `1` matters only for an
   expression that is not symmetric in `name1`/`name2`: with groups it is the `set1` member (the lower
   index when both orders qualify), without groups the lower index under `NoCutoff` and the higher one
-  under `CutoffNonPeriodic` (Reference's neighbour-list order; the CPU platform does not keep one). With a cutoff
+  under `CutoffNonPeriodic` (Reference's neighbour-list order; the CPU platform reverses both). With a cutoff
   only pairs with `r < cutoff` count, and a switching distance `r_s` multiplies the energy by the
   quintic switch beyond `r_s`, as in the nonbonded kernel. The long-range correction is ignored, as
   OpenMM does without periodicity. `CutoffPeriodic`, computed values, energy parameter derivatives,

@@ -192,6 +192,19 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     a1..a3`, which `particles=k` does not cover: E11 generalises the parameter to also accept a sequence of
     particle names (an `int` keeps meaning `p1..pk` with coordinates `x1..zk`), each lowered to coordinate
     variables of its own (e.g. `xd1, yd1, zd1`), rather than computing geometry outside the compiler.
+24. **Custom nonbonded pair semantics follow Reference** (E9 review), binding on E10, P6, A5 and every later
+    kernel that builds pairs: a pair in several interaction groups counts once per group (Reference and CPU both
+    do; a pair in `set1 ∩ set2` of one group counts once). Particle `1`/`2` of an asymmetric expression is
+    Reference's order: with groups the `set1` member (the lower index when both orders qualify); without groups
+    the lower index under `NoCutoff` and the higher one under `CutoffNonPeriodic`. The CPU platform reverses
+    both no-group orders, so the assignment has no physical meaning and only an asymmetric expression sees it;
+    P6's cutoff filtering must keep `custom_nonbonded`'s orientation and per-group repetition unchanged. A name
+    that is both a per-particle and a global parameter raises (Reference and CPU resolve the bare name
+    differently); a global named like a suffixed parameter (`a1` beside per-particle `a`) loses to the
+    parameter, as on both platforms. The long-range correction is periodic-only and ignored. A5: the AWSEM
+    engine's only `CustomNonbondedForce` is `excl_term` (symmetric in its particles, disjoint groups, cutoff equal
+    to `r_excl`), so none of these orders reaches AWSEM's forces; its contact and burial terms are `CustomGBForce`
+    (E10), which measures its own particle order against Reference the same way.
 
 ## F. Foundation
 
@@ -412,8 +425,8 @@ tensor in the term's `meta`/`params`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k CustomNonbonded`.
 - **Done:** parity on `villin-charmm36-vac` (Discrete2D on `type1, type2`) and synthetic cases with interaction
   groups, exclusions, `CutoffNonPeriodic` and switching (AWSEM `excl_term`-like); computed values raise.
-- **Risks:** a pair in two overlapping interaction groups counts once → case; suffix `1`/`2` assignment for
-  asymmetric expressions → case.
+- **Risks:** a pair in two overlapping interaction groups counts once per group (Reference and CPU agree,
+  decision 24) → case; suffix `1`/`2` assignment for asymmetric expressions → case.
 
 ### E10. `CustomGBForce` (sonnet + review) — code
 
@@ -462,7 +475,8 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Done:** `pair_list(…, cutoff=r_c, pos=pos, block=…)` returns only pairs within `r_c`, built in blocks so peak
   memory stays bounded for 64 × villin; every parity case unchanged.
 - **Risks:** a pair exactly at the cutoff (OpenMM uses `r < r_c`) → case; the filtered list must not cut the
-  autograd path → double-backward test.
+  autograd path → double-backward test. Keep `custom_nonbonded`'s particle order and per-group repetition (decision 24); its
+  asymmetric-suffix and overlapping-group cases must pass unchanged.
 
 ### P7. Benchmark script (haiku) — code
 

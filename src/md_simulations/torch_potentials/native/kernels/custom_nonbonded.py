@@ -1,23 +1,24 @@
-"""``CustomNonbondedForce``: a Lepton energy of the distance ``r`` of a pair, with per-particle parameters.
+"""``CustomNonbondedForce``: a Lepton energy of a pair's distance ``r`` and per-particle parameters.
 
 The expression reads ``r``, each per-particle parameter ``name`` as ``name1`` and ``name2`` (the two
-particles of the pair), global parameters (their default value) and ``Discrete1D/2D/3DFunction`` tables.
-Pairs follow OpenMM's Reference platform: without interaction groups every pair of a sample minus the
-exclusions, particle 1 being the lower index under ``NoCutoff`` and the higher one under
-``CutoffNonPeriodic`` (the order of Reference's neighbour list, which the CPU platform does not keep;
-it matters only for an expression that is not symmetric in ``name1`` and ``name2``); with groups, for each group every pair
-with one particle in ``set1`` and the other in ``set2``, particle 1 being the ``set1`` member (the lower
-index if both orders qualify), each pair once per group, so a pair that lies in two groups counts twice;
-an empty set gives no pairs. Exclusions apply with or without groups. ``CutoffNonPeriodic`` keeps the
-pairs with ``r < cutoff`` and, with a switching distance ``r_s``, multiplies the energy by
-``S(x) = 1 - 6x^5 + 15x^4 - 10x^3``, ``x = (r - r_s)/(cutoff - r_s)``, beyond ``r_s``. The long-range
-correction is a periodic feature and OpenMM ignores it without periodicity, as this kernel does.
+particles of the pair), global parameters (their default value) and ``Discrete1D/2D/3DFunction``
+tables. Pairs follow OpenMM's Reference platform: without interaction groups every pair of a sample
+minus the exclusions, particle 1 being the lower index under ``NoCutoff`` and the higher one under
+``CutoffNonPeriodic`` (the order of Reference's neighbour list, which the CPU platform reverses; it
+matters only for an expression that is not symmetric in ``name1`` and ``name2``); with groups, for
+each group every pair with one particle in ``set1`` and the other in ``set2``, particle 1 being the
+``set1`` member (the lower index if both orders qualify), each pair once per group, so a pair that
+lies in two groups counts twice; an empty set gives no pairs. Exclusions apply with or without
+groups. ``CutoffNonPeriodic`` keeps the pairs with ``r < cutoff`` and, with a switching distance
+``r_s``, multiplies the energy by ``S(x) = 1 - 6x^5 + 15x^4 - 10x^3``,
+``x = (r - r_s)/(cutoff - r_s)``, beyond ``r_s``. The long-range correction is a periodic feature
+and OpenMM ignores it without periodicity, as this kernel does.
 
-The expression text, globals, tables, method, cutoff, switching distance and group count are per-force
-constants (``meta``, hashed into the key); the group memberships are per-particle boolean tables
-``set1`` and ``set2`` of shape ``(N, groups)``. Periodic methods, computed values and energy
+The expression text, globals, tables, method, cutoff, switching distance and group count are
+per-force constants (``meta``, hashed into the key); the group memberships are per-particle boolean
+tables ``set1`` and ``set2`` of shape ``(N, groups)``. Periodic methods, computed values and energy
 parameter derivatives raise ``UnsupportedForceError``, as does a name that is both a per-particle
-and a global parameter (OpenMM's resolution of it is not defined)."""
+and a global parameter (OpenMM's platforms resolve its bare name differently)."""
 
 from typing import Any
 
@@ -61,7 +62,8 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
     interaction-group memberships and every exclusion pair.
 
     :raises UnsupportedForceError: for a periodic method, computed values, energy parameter
-        derivatives, a name that is both a per-particle and a global parameter, a ``Continuous*`` table or an expression with a name nothing defines."""
+        derivatives, a name that is both a per-particle and a global parameter, a ``Continuous*``
+        table or an expression with a name nothing defines."""
     method = int(force.getNonbondedMethod())
     if method not in (0, 1):
         raise UnsupportedForceError(
@@ -150,7 +152,7 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
 
 
 def _group_pairs(term: CollatedTerm, i: Tensor, j: Tensor) -> tuple[Tensor, Tensor]:
-    """The oriented pairs of every interaction group, from the pairs ``i < j`` (a pair of two groups twice).
+    """The oriented pairs of every interaction group, from the pairs ``i < j``, repeated per group.
 
     Particle 1 is the ``set1`` member, the lower index when both orders qualify."""
     set1, set2 = term.particle["set1"], term.particle["set2"]
