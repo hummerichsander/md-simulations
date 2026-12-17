@@ -386,7 +386,7 @@ tensor in the term's `meta`/`params`.
   globals and a `CustomAngleForce`; `usesPeriodicBoundaryConditions()` raises.
 - **Risks:** per-bond vs global name clash → synthetic case; torsion θ range (−π, π] → crossing case.
 
-### E8. `CustomCompoundBondForce` and geometry functions (sonnet + review) — code
+### E8. `CustomCompoundBondForce` and geometry functions (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_compound.py`, `src/md_simulations/torch_potentials/native/expressions/compile.py` (geometry functions),
   new `tests/torch_potentials/native/test_custom_compound.py`.

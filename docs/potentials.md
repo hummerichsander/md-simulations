@@ -200,6 +200,24 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   variable beats a per-term parameter, which beats a global. A periodic force, energy parameter
   derivatives or a name nothing defines raise `UnsupportedForceError` (the last when the force is
   compiled, not when it is evaluated). These classes have no tabulated functions.
+- **Custom compound kernel.** `kernels/custom_compound.py` covers `CustomCompoundBondForce` with `k`
+  particles per bond: the expression reads the coordinates `x1, y1, z1, ..., xk, yk, zk` of the bond's
+  particles in the order the bond lists them (not by atom index), per-bond parameters (`params`, `(M,)`),
+  global parameters (default values) and `Discrete1D/2D/3DFunction` tables, which `meta` holds with the
+  expression text, `k` and the parameter names, so all of them enter the collation key. A name defined
+  twice resolves as in OpenMM: coordinate, then per-bond parameter, then global. The compiled
+  expression, with its table lookups, is cached by the group's key. A periodic force, energy parameter
+  derivatives, a `Continuous*` table or a name nothing defines raise `UnsupportedForceError`. Parity
+  covers AWSEM's `chi_term` and `rama_term` expressions, table lookups indexed by a per-bond
+  parameter, and the geometry functions below.
+- **Geometry functions.** `compile_expression(text, functions, particles=k)` also reads
+  `distance(p1, p2)`, `angle(p1, p2, p3)` (at `p2`, in `[0, π]`) and `dihedral(p1, p2, p3, p4)` (signed,
+  in `(-π, π]`, the dihedral of the bonded kernels: `bonded.dihedral_points`) with particle names
+  `p1..pk`; they are rewritten at compile time into `pointdistance(x1, y1, z1, x2, y2, z2)`,
+  `pointangle(...)` (9 arguments) and `pointdihedral(...)` (12 arguments), so `variables` lists
+  coordinates, never `p1`. The point functions are always available. A name outside `p1..pk` or a
+  wrong count raises `ExpressionError`; without `particles`, `distance` is an unknown function.
+  Distances and angles have a zero (not NaN) gradient at coincident points.
 - **Lepton expressions.** `native/expressions/` turns OpenMM's expression language into torch, for
   the `Custom*` kernels. `parse(text)` is a recursive-descent parser (`+ - * /` left associative, `^`
   right associative and tighter than `*`, a prefix `-` taking the whole power after it, so

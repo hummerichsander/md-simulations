@@ -23,6 +23,7 @@ from md_simulations.torch_potentials.native.expressions.parser import (
     free_names,
     parse,
 )
+from md_simulations.torch_potentials.native.kernels.bonded import _angle, _norm, dihedral_points
 
 Value = Tensor | float
 Variables = Mapping[str, Value]
@@ -115,7 +116,79 @@ _BINARY: dict[str, Callable[[Tensor, Tensor], Tensor]] = {
     "min": _min,
     "max": _max,
 }
-BUILTINS: frozenset[str] = frozenset((*_UNARY, *_BINARY, "select"))
+
+
+def _points(coordinates: tuple[Tensor, ...]) -> list[Tensor]:
+    """Group ``x1, y1, z1, x2, ...`` (broadcast against each other) into points, rows of ``(..., 3)``."""
+    parts = torch.broadcast_tensors(*coordinates)
+    return [torch.stack(parts[i : i + 3], dim=-1) for i in range(0, len(parts), 3)]
+
+
+def _point_distance(*coordinates: Tensor) -> Tensor:
+    """``pointdistance(x1, y1, z1, x2, y2, z2)``: the distance of two points."""
+    a, b = _points(coordinates)
+    return _norm(a - b)
+
+
+def _point_angle(*coordinates: Tensor) -> Tensor:
+    """``pointangle(x1, ..., z3)``: the angle in ``[0, π]`` at the second of three points."""
+    a, b, c = _points(coordinates)
+    return _angle(a - b, c - b)
+
+
+def _point_dihedral(*coordinates: Tensor) -> Tensor:
+    """``pointdihedral(x1, ..., z4)``: the signed dihedral in ``(-π, π]`` of four points (as the torsion kernels)."""
+    return dihedral_points(*_points(coordinates))
+
+
+# name -> (number of arguments, function): the geometry functions of a ``CustomCompoundBondForce``
+_GEOMETRY: dict[str, tuple[int, Callable[..., Tensor]]] = {
+    "pointdistance": (6, _point_distance),
+    "pointangle": (9, _point_angle),
+    "pointdihedral": (12, _point_dihedral),
+}
+# ``distance(p1, p2)`` etc. name particles; they lower to the point function of their coordinates
+_PARTICLE_FORMS: dict[str, tuple[str, int]] = {
+    "distance": ("pointdistance", 2),
+    "angle": ("pointangle", 3),
+    "dihedral": ("pointdihedral", 4),
+}
+BUILTINS: frozenset[str] = frozenset((*_UNARY, *_BINARY, *_GEOMETRY, "select"))
+
+
+def _lower_particles(node: Node, particles: int, memo: dict[int, Node]) -> Node:
+    """Rewrite ``distance/angle/dihedral(p1, ...)`` into the point function of ``x1, y1, z1, ...``.
+
+    Shared subtrees stay shared (one result per node). A particle name must be ``p1..p<particles>``."""
+    key = id(node)
+    if key in memo:
+        return memo[key]
+    if isinstance(node, Neg):
+        result: Node = Neg(_lower_particles(node.operand, particles, memo))
+    elif isinstance(node, BinOp):
+        result = BinOp(
+            node.op,
+            _lower_particles(node.left, particles, memo),
+            _lower_particles(node.right, particles, memo),
+        )
+    elif isinstance(node, Call) and node.name in _PARTICLE_FORMS:
+        point_function, count = _PARTICLE_FORMS[node.name]
+        names = [a.name if isinstance(a, Var) else None for a in node.args]
+        valid = {f"p{i}" for i in range(1, particles + 1)}
+        if len(names) != count or any(name not in valid for name in names):
+            raise ExpressionError(
+                f"{node.name} takes {count} particle names among p1..p{particles}, got {names}"
+            )
+        result = Call(
+            point_function,
+            tuple(Var(f"{axis}{name[1:]}") for name in names for axis in "xyz"),
+        )
+    elif isinstance(node, Call):
+        result = Call(node.name, tuple(_lower_particles(a, particles, memo) for a in node.args))
+    else:
+        result = node
+    memo[key] = result
+    return result
 
 
 class _Context:
@@ -177,6 +250,8 @@ def _dispatch(node: Node, ctx: _Context) -> Value:
     args = [_evaluate(arg, ctx) for arg in node.args]
     if node.name in ctx.functions:
         return ctx.functions[node.name](*[_tensor(a, ctx.like) for a in args])
+    if node.name in _GEOMETRY:
+        return _GEOMETRY[node.name][1](*[_tensor(a, ctx.like) for a in args])
     if node.name in _UNARY:
         return _UNARY[node.name](_tensor(args[0], ctx.like))
     return _BINARY[node.name](_tensor(args[0], ctx.like), _tensor(args[1], ctx.like))
@@ -219,10 +294,14 @@ def _select(node: Call, ctx: _Context) -> Value:
 class CompiledExpression:
     """A compiled Lepton expression: call it with ``{name: tensor | float}``; ``variables`` lists the names it reads."""
 
-    def __init__(self, text: str, functions: Mapping[str, Callable[..., Tensor]]) -> None:
+    def __init__(
+        self, text: str, functions: Mapping[str, Callable[..., Tensor]], particles: int = 0
+    ) -> None:
         self.text = text
         self.functions = dict(functions)
         self.tree = parse(text)
+        if particles:
+            self.tree = _lower_particles(self.tree, particles, {})
         _check_calls(self.tree, self.functions, set())
         self.variables: tuple[str, ...] = tuple(sorted(free_names(self.tree)))
 
@@ -233,15 +312,19 @@ class CompiledExpression:
 
 
 def compile_expression(
-    text: str, functions: Mapping[str, Callable[..., Tensor]] | None = None
+    text: str, functions: Mapping[str, Callable[..., Tensor]] | None = None, *, particles: int = 0
 ) -> CompiledExpression:
     """Compile a Lepton expression into a callable of ``{name: tensor | float}``.
 
     :param functions: Extra functions by name (tabulated and geometry functions), called with
         the evaluated arguments as tensors; one that shares a built-in's name replaces it.
+    :param particles: Number ``k`` of particles of a ``CustomCompoundBondForce``: ``distance(p1, p2)``,
+        ``angle(p1, p2, p3)`` and ``dihedral(p1, p2, p3, p4)`` then read the variables ``x1, y1, z1, ...``
+        (so ``.variables`` lists those, not ``p1``). ``pointdistance``, ``pointangle`` and
+        ``pointdihedral`` of coordinates are always available.
     :raises ExpressionError: At compile time on a syntax error, an unknown function or a wrong
         argument count; at call time on a variable the mapping lacks."""
-    return CompiledExpression(text, functions or {})
+    return CompiledExpression(text, functions or {}, particles)
 
 
 def _check_calls(node: Node, functions: Mapping[str, Any], seen: set[int]) -> None:
@@ -255,7 +338,12 @@ def _check_calls(node: Node, functions: Mapping[str, Any], seen: set[int]) -> No
         _check_calls(node.left, functions, seen)
         _check_calls(node.right, functions, seen)
     elif isinstance(node, Call):
-        arity = {"select": 3, **dict.fromkeys(_UNARY, 1), **dict.fromkeys(_BINARY, 2)}
+        arity = {
+            "select": 3,
+            **dict.fromkeys(_UNARY, 1),
+            **dict.fromkeys(_BINARY, 2),
+            **{name: count for name, (count, _) in _GEOMETRY.items()},
+        }
         if node.name not in functions:
             if node.name not in arity:
                 raise ExpressionError(f"unknown function {node.name!r}")

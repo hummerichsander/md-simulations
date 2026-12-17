@@ -92,13 +92,17 @@ def _angle(a: Tensor, b: Tensor) -> Tensor:
     return torch.atan2(_norm(torch.cross(a, b, dim=-1)), (a * b).sum(-1))
 
 
-def dihedral(pos: Tensor, atoms: Tensor) -> Tensor:
-    """Signed dihedral in ``(-π, π]`` of each ``(4, M)`` atom quadruple, OpenMM's sign convention."""
-    p0, p1, p2, p3 = (pos[atoms[k]] for k in range(4))
+def dihedral_points(p0: Tensor, p1: Tensor, p2: Tensor, p3: Tensor) -> Tensor:
+    """Signed dihedral in ``(-π, π]`` of the points ``p0..p3`` (rows of ``(..., 3)``), OpenMM's sign convention."""
     b1, b2, b3 = p1 - p0, p2 - p1, p3 - p2
     n1, n2 = torch.cross(b1, b2, dim=-1), torch.cross(b2, b3, dim=-1)
     y = _norm(b2) * (b1 * n2).sum(-1)
     return torch.atan2(y, (n1 * n2).sum(-1))
+
+
+def dihedral(pos: Tensor, atoms: Tensor) -> Tensor:
+    """Signed dihedral in ``(-π, π]`` of each ``(4, M)`` atom quadruple, OpenMM's sign convention."""
+    return dihedral_points(*(pos[atoms[k]] for k in range(4)))
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
