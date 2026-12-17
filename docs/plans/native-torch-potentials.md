@@ -145,6 +145,18 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     system), so kernels never merge two forces of one system. Kernel modules in `native/kernels/` must not claim
     the same `FORCE_CLASSES` (discovery raises); `register_kernel` may override. Import-boundary tests block openmm
     on import, since mdtraj loads it whenever installed.
+19. **Parity harness contract** (F7 review), binding on every kernel ticket: `assert_parity(system, pos,
+    class_name=None, spec=None)` takes the OpenMM `System` (the class subset needs it) and compares in particle
+    space: `pos` is `(n_particles, 3)`, the subset keeps virtual sites and OpenMM places them from their parents, so
+    the default spec is `system_spec(subset)` with `source=None`. A source-mapped spec (`build_spec`, AWSEM beads) is
+    checked by comparing its energy with `system_spec(system)` on the mapped positions, not by passing it to
+    `assert_parity`. `test_force_parity` also runs `assert_double_backward` on each class subset with terms
+    (conformer 0), so a kernel ticket's cases cover second derivatives, not only the fully covered systems. Tolerances:
+    parity as decision 5 on all four conformers, the near-clash included (no loosening for stiff terms; a kernel
+    that misses there is wrong, not the bar); double backward `rtol=1e-4, atol=1e-2` against a central difference
+    of step 1e-6 nm on conformer 0 only, since a cutoff, switch or `step` boundary within 1e-6 nm makes the
+    difference meaningless; batch invariance `1e-9` (summation order only). Fixture systems are built in
+    `parity.py` (`build_fixture_systems`, cached per process) because collection parametrises over them.
 
 ## F. Foundation
 
@@ -469,7 +481,8 @@ aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` o
 - **Touches:** `tests/torch_potentials/native/test_awsem.py`; kernel fixes limited to `src/md_simulations/torch_potentials/native/kernels/custom_*.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.
 - **Done:** every force of an AWSEM villin spec with rama, contact, beta, helical and electrostatics on passes
-  parity; batch invariance across two AWSEM systems.
+  parity (decision 19: `assert_parity` on the bead `System`, plus the `build_spec` spec against `system_spec`);
+  batch invariance across two AWSEM systems.
 - **Stop if:** a gap needs a new force class or a `Continuous*` table (decision 8).
 
 The associative-memory term is left off: openawsem 1.1.1 raises `NameError` in `read_memory` (see

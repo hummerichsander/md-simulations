@@ -21,6 +21,7 @@ from .parity import (  # noqa: E402
     assert_parity,
     build_fixture_systems,
     openmm_terms,
+    subsystem,
 )
 
 
@@ -46,7 +47,7 @@ def _covered(fixture_systems: dict) -> dict:
 
 @pytest.mark.parametrize(("name", "class_name"), _cases())
 def test_force_parity(fixture_systems, name, class_name):
-    """Energy and forces of one force class equal OpenMM's on every conformer."""
+    """Energy and forces of one force class equal OpenMM's on every conformer, twice differentiable."""
     try:
         kernel_for(class_name)
     except UnsupportedForceError:
@@ -54,6 +55,9 @@ def test_force_parity(fixture_systems, name, class_name):
     fixture = fixture_systems[name]
     for pos in fixture.conformers:
         assert_parity(fixture.system, pos, class_name)
+    spec = system_spec(subsystem(fixture.system, class_name))
+    if spec.terms:
+        assert_double_backward(spec, fixture.conformers[0])
 
 
 def test_fixture_systems_are_what_the_ticket_says(fixture_systems):
@@ -110,7 +114,11 @@ def test_reference_terms_sum_to_the_whole_system(fixture_systems):
         openmm.Platform.getPlatformByName("Reference"),
     )
     context.setPositions(pos)
-    whole = context.getState(getEnergy=True).getPotentialEnergy()._value
+    whole = (
+        context.getState(getEnergy=True)
+        .getPotentialEnergy()
+        .value_in_unit(openmm.unit.kilojoule_per_mole)
+    )
     assert sum(e for _, e, _ in terms) == pytest.approx(whole, rel=1e-9)
 
 
@@ -131,3 +139,22 @@ def test_double_backward(fixture_systems, name):
     if spec is None:
         pytest.skip(f"no kernel for every force of {name}")
     assert_double_backward(spec, fixture_systems[name].conformers[0])
+
+
+def test_reference_places_virtual_sites():
+    """A force class subset keeps the virtual sites, and OpenMM places them from their parents."""
+    import openmm
+
+    system = openmm.System()
+    for mass in (1.0, 1.0, 0.0):
+        system.addParticle(mass)
+    system.setVirtualSite(2, openmm.TwoParticleAverageSite(0, 1, 0.5, 0.5))
+    bond = openmm.HarmonicBondForce()
+    bond.addBond(0, 2, 0.0, 100.0)
+    system.addForce(bond)
+    system.addForce(openmm.CMMotionRemover())
+    sub = subsystem(system, "HarmonicBondForce")
+    assert sub.getNumForces() == 1 and sub.isVirtualSite(2)
+    pos = np.array([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [5.0, 5.0, 5.0]])  # site row is stale
+    ((_, e, _),) = openmm_terms(sub, pos)
+    assert e == pytest.approx(0.5 * 100.0 * 0.1**2)

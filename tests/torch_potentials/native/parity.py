@@ -153,26 +153,23 @@ def build_fixture_systems() -> dict[str, FixtureSystem]:
     return out
 
 
-def clone_force(force: openmm.Force) -> openmm.Force:
-    """An independent copy of ``force`` (through its XML form)."""
-    return openmm.XmlSerializer.deserialize(openmm.XmlSerializer.serialize(force))
-
-
 def subsystem(system: openmm.System, class_name: str | None) -> openmm.System:
-    """A copy of ``system`` holding only its forces of class ``class_name`` (all of them if ``None``)."""
-    out = openmm.System()
-    for i in range(system.getNumParticles()):
-        out.addParticle(system.getParticleMass(i))
-    for force in system.getForces():
-        if class_name is None or type(force).__name__ == class_name:
-            out.addForce(clone_force(force))
+    """A copy of ``system`` holding only its forces of class ``class_name`` (all of them if ``None``).
+
+    The copy keeps everything else of ``system``, virtual sites included."""
+    out = openmm.XmlSerializer.deserialize(openmm.XmlSerializer.serialize(system))
+    for i in reversed(range(out.getNumForces())):
+        if class_name is not None and type(out.getForce(i)).__name__ != class_name:
+            out.removeForce(i)
     return out
 
 
 def openmm_terms(system: openmm.System, pos: np.ndarray) -> list[tuple[str, float, np.ndarray]]:
     """Energy (kJ/mol) and forces (kJ/mol/nm) of each force of ``system`` at ``pos`` (nm).
 
-    Runs on a Reference ``Context`` of a copy of ``system``, force ``i`` in force group ``i``.
+    Runs on a Reference ``Context`` of a copy of ``system``, force ``i`` in force group ``i``; virtual
+    sites are placed from their parents, so ``pos`` holds every particle and its virtual-site rows are
+    ignored.
 
     :return: ``(class name, energy, (N, 3) forces)`` per force, in system order.
     :raises ValueError: when the system has more than OpenMM's 32 force groups."""
@@ -187,6 +184,7 @@ def openmm_terms(system: openmm.System, pos: np.ndarray) -> list[tuple[str, floa
         openmm.Platform.getPlatformByName(OPENMM_PLATFORM),
     )
     context.setPositions(pos)
+    context.computeVirtualSites()
     terms = []
     for i, force in enumerate(work.getForces()):
         state = context.getState(getEnergy=True, getForces=True, groups={i})

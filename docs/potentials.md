@@ -161,4 +161,5 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   energy and forces of one force class with the same forces on a Reference `Context`
   (`rtol=1e-7, atol=1e-6` kJ/mol; forces `rtol=1e-6, atol=1e-5` kJ/mol/nm), and
   `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
-  `test_parity.py` has one case per (system, force class) and skips a class with no kernel.
+  The class subset keeps virtual sites, which OpenMM places from their parents. `test_parity.py` has
+  one case per (system, force class), parity plus double backward, and skips a class with no kernel.
