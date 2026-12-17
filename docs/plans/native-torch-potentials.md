@@ -268,7 +268,7 @@ of this plan and the CLAUDE.md Python bullet.
 
 Each K ticket removes the skips of its classes in `test_parity.py`; its Done is "those cases pass, not skipped".
 
-### K5. Bonds, angles, periodic and RB torsions (sonnet) — code
+### K5. Bonds, angles, periodic and RB torsions (sonnet) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/bonded.py`, new `tests/torch_potentials/native/test_bonded.py`.
 - **Read:** this plan's Brief (kernel contract).

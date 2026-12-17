@@ -153,6 +153,13 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`.
   `register_kernel(name, module)` adds one from elsewhere. `energy(pos, collated)` gathers
   particles by `source`, then sums every group's kernel energy.
+- **Bonded kernel.** `kernels/bonded.py` covers `HarmonicBondForce` (`k/2 (r - r0)²`),
+  `HarmonicAngleForce` (`k/2 (θ - θ0)²`), `PeriodicTorsionForce` (`k (1 + cos(nφ - φ0))`) and
+  `RBTorsionForce` (`Σ C_n cos^n ψ`, ψ = φ - 180°). Each force becomes one term whose `meta["form"]`
+  (`bond`, `angle`, `periodic`, `rb`) separates its collation group and picks the energy;
+  `indices["atoms"]` is `(k, M)`. Angles and dihedrals are `atan2` of cross and dot products with
+  OpenMM's dihedral sign, never `acos`; norms have a zero gradient at zero length, so linear
+  angles and zero-length bonds give finite gradients.
 - **Parity tests.** `tests/torch_potentials/native/parity.py` holds the harness and builds seven
   unconstrained, non-periodic fixture systems once per process (alanine dipeptide from
   `tests/fixtures/ala2.pdb` and villin from OpenMM's `test.pdb` without water and ions, in
