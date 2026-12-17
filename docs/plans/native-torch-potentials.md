@@ -234,6 +234,17 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     is not a parity case; the kernel follows `native/geometry.py`'s conventions there. AWSEM's beta terms read only
     `distance` between distinct particles (also when a donor and an acceptor of one residue share atoms), so A5's
     parity does not reach it.
+27. **Scoring never defaults a data root** (F8 review), binding on A4, P5 and every later `scoring_system`:
+    `build_spec` resolves the root by the usual precedence (`data_root` > `MD_DATA_ROOT` > workspace > config) and,
+    when none is set, hands the engine `data_root=None`, never the working directory; `config.resolve(None, rel)`
+    raises the "No data root" `ValueError`, an absolute path passes. So a `scoring_system` may read inputs it
+    resolves through `config.resolve` (A4: AWSEM's `memory_pdbs`, and `parameters_dir` as given) and fails loudly
+    without a root rather than reading from the cwd; it never reads `input_pdb` (the caller's topology replaces
+    it). A4 also tests what F8 could not: `spec.n_input == topology.getNumAtoms()` and `spec.source` as the
+    all-atom index per bead (`-1` for the N/C/H sites), set by `build_spec` whenever `source` is not `None`. P5:
+    `build_potential(backend="auto")` routes only configs `build_spec` scores as the config means (AMBER implicit
+    solvent); an explicit-solvent config stays on the ASE path, since `build_spec` would score it in vacuum
+    (decision 9), and the native branch passes `data_root` through without requiring one.
 
 ## F. Foundation
 
@@ -492,7 +503,8 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials -rs`.
 - **Done:** `NativePotential(spec, topology)` satisfies `PotentialLike` (`(N,3)` and `(F,N,3)`; unit cell
   rejected); `build_potential(top, amber_implicit_config)` returns it and equals the ASE `Potential` to 1e-6;
-  explicit-solvent configs return the ASE `Potential`; `backend="native"` raises on them.
+  explicit-solvent configs return the ASE `Potential`; `backend="native"` raises on them; no root is defaulted
+  (decision 27).
 - **Risks:** `build_potential` callers using `.atoms` → `Breaking changes`; batch cache per frame count keyed on
   device and dtype → `test_to_clears_cache`.
 
@@ -553,7 +565,9 @@ aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` o
 - **Read:** openawsem `openAWSEM.py` 146–230 (virtual sites) and `prepare_pdb` (355–).
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_awsem.py tests/test_engines.py -rs`.
 - **Done:** `build_spec(awsem_config, villin_topology, positions)` maps CA/CB/O from the all-atom input and
-  places N/C/H as `ThreeParticleAverageSite`; `build_system` output is unchanged; `positions=None` raises.
+  places N/C/H as `ThreeParticleAverageSite`; `build_system` output is unchanged; `positions=None` raises;
+  `spec.n_input` equals the topology's atoms; no data root and a relative `memory_pdbs` raise "No data root"
+  (decision 27).
 - **Risks:** glycine's CB bead → check what `prepare_pdb` writes, `test_glycine`; chain termini without N/H
   sites → case.
 - **Stop if:** `prepare_pdb` renumbers residues so the CA/CB/O source atoms can't be matched by

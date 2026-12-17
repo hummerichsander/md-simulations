@@ -22,13 +22,15 @@ from md_simulations.tracking import CsvTracker, TrackedRun, Tracker, open_runs, 
 class Engine(ABC):
     """Base class for all simulation engines.
 
+    :param data_root: ``None`` only when no root was given and the engine only scores a caller's
+        topology; resolving a relative input against it then raises.
     :param resume: Continue from the checkpoint of an earlier run (replica exchange only).
     :param tracker: Where runs are logged; a :class:`CsvTracker` if omitted."""
 
     def __init__(
         self,
         config,
-        data_root: Path,
+        data_root: Path | None,
         logger: logging.Logger,
         resume: bool = False,
         *,

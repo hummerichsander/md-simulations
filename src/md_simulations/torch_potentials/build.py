@@ -68,19 +68,20 @@ def _openmm_engine(
     """Build the config's engine, rejecting engines with no OpenMM bridge.
 
     :param data_root: Data root for resolving inputs, or ``None`` for the usual precedence.
-    :param needs_root: ``False`` when nothing is read from the data root (scoring a caller's
-        topology), so a missing root is no error and the engine gets the working directory.
+    :param needs_root: ``False`` when scoring a caller's topology: a missing root is then no error
+        here and the engine gets ``None``, so only an input resolved against it raises.
     :raises NotImplementedError: If the config's engine has no calculator bridge."""
     # Imported here, not at module scope: the engines pull in openmm, and
     # ``import md_simulations`` must stay free of it (the ``simulate`` extra).
     from md_simulations.engines import OpenMMEngine, build_engine
 
+    root: Path | None
     try:
         root = resolve_data_root(config, str(data_root) if data_root is not None else None)
     except ValueError:
         if needs_root:
             raise
-        root = Path()
+        root = None
 
     logger = logging.getLogger("md_simulations.torch_potentials")
     if not logger.handlers:

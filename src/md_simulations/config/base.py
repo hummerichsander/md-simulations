@@ -181,10 +181,20 @@ class _Common(BaseModel):
         """The tracking run name: ``tracking.name``, else the last part of ``output_subdir``."""
         return self.tracking.name or Path(self.output_subdir).name
 
-    def resolve(self, data_root: Path, path: str) -> Path:
-        """Resolve *path* against *data_root* (absolute paths pass through)."""
+    def resolve(self, data_root: Path | None, path: str) -> Path:
+        """Resolve *path* against *data_root* (absolute paths pass through).
+
+        :param data_root: ``None`` when no root was given (scoring a caller's topology).
+        :raises ValueError: If *path* is relative and there is no data root."""
         p = Path(path)
-        return p if p.is_absolute() else data_root / p
+        if p.is_absolute():
+            return p
+        if data_root is None:
+            raise ValueError(
+                f"No data root to resolve {path!r} against: pass data_root, set MD_DATA_ROOT, "
+                "set data_root in md-workspace.yaml or in the config, or give an absolute path."
+            )
+        return data_root / p
 
     def input_paths(self) -> dict[str, tuple[str, Literal["file", "dir"]]]:
         """Return the input paths this config sets, as ``{field: (value, "file" | "dir")}``.

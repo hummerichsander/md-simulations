@@ -327,5 +327,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `nonbonded_cutoff` (and the salt concentration), `implicit_solvent: false` scores in vacuum
   (`NoCutoff`) since samples carry no water. Hydrogens are never added: a topology without them
   fails with OpenMM's "No template found" `ValueError`. `source` is `None` for AMBER (particle `i`
-  is atom `i`); an engine with a CG map returns the all-atom index of each bead. Scoring reads
-  nothing from the data root, so a missing root is no error here.
+  is atom `i`); an engine with a CG map returns the all-atom index of each bead. A missing data
+  root is no error here: the engine gets `None` instead of a default, AMBER scoring reads nothing
+  from it, and an engine that resolves a relative input against it (AWSEM's `memory_pdbs`) raises
+  the "No data root" `ValueError`; an absolute path needs no root.

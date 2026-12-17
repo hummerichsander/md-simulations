@@ -1,5 +1,7 @@
 """``build_spec``: a caller's all-atom topology parameterised by the config's engine, then compiled."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -18,6 +20,7 @@ from md_simulations.torch_potentials.native import collate, energy, system_spec 
 from .parity import ENERGY_TOL, assert_parity  # noqa: E402
 
 FORCEFIELD = ["amber14-all.xml", "implicit/gbn2.xml"]
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
 
 def _config(**fields) -> AmberConfig:
@@ -152,6 +155,21 @@ def test_engine_without_openmm_bridge_raises_naming_the_engine(villin) -> None:
     from md_simulations.config import load_config
 
     topology, _ = villin
-    config = load_config("tests/fixtures/trpcage-cgschnet.yaml")
+    config = load_config(FIXTURES / "trpcage-cgschnet.yaml")
     with pytest.raises(NotImplementedError, match="cgschnet"):
         build_spec(config, topology)
+
+
+def test_missing_data_root_is_not_defaulted(villin, monkeypatch) -> None:
+    """Without a root the engine gets ``None``, not the working directory, and AMBER still scores."""
+    from md_simulations.torch_potentials.build import _openmm_engine
+
+    monkeypatch.delenv("MD_DATA_ROOT", raising=False)
+    config = _config(implicit_solvent=True)
+    engine = _openmm_engine(config, None, needs_root=False)
+    assert engine.data_root is None
+    with pytest.raises(ValueError, match="No data root"):
+        config.resolve(engine.data_root, config.input_pdb)
+    assert config.resolve(None, "/abs/villin.pdb").is_absolute()
+    topology, _ = villin
+    assert build_spec(config, topology).n_particles == topology.getNumAtoms()
