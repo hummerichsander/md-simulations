@@ -17,7 +17,6 @@ Each hydrogen belongs to a class set by the heavy neighbours ``h`` and hydrogens
   180 degrees for a planar ``NH2``, recognised by ``θ(H-P-H) + 2 θ(H-P-A)`` within 1 degree of 360)."""
 
 import math
-from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -61,6 +60,11 @@ def _items(owner: Any, name: str) -> list[Any]:
 def _is_hydrogen(atom: Any) -> bool:
     """Whether the atom's element is hydrogen (or deuterium)."""
     return atom.element is not None and atom.element.symbol in _HYDROGEN_SYMBOLS
+
+
+def _column(rows: list[dict[str, Any]], key: str, dtype: type) -> np.ndarray:
+    """The ``key`` entries of ``rows`` as one array."""
+    return np.array([r[key] for r in rows], dtype=dtype)
 
 
 def _force_tables(system: Any) -> tuple[dict, dict, dict]:
@@ -336,23 +340,22 @@ class _Builder:
     def build(self, n_atoms: int, heavy: np.ndarray) -> HydrogenPlacement:
         """The ``HydrogenPlacement`` of the recorded rows, hydrogens in ascending index."""
         order = sorted(self.rows)
-        rows: Iterable[dict[str, Any]] = [self.rows[i] for i in order]
+        rows = [self.rows[i] for i in order]
         width = max([3] + [len(r["neighbours"]) for r in rows if r["kind"] == METHINE])
         neighbours = np.full((len(order), width), -1, dtype=np.int64)
         for k, r in enumerate(rows):
             if r["kind"] == METHINE:
                 neighbours[k, : len(r["neighbours"])] = r["neighbours"]
-        column = lambda key, dtype: np.array([r[key] for r in rows], dtype=dtype)  # noqa: E731
         return HydrogenPlacement(
             n_atoms=n_atoms,
             heavy=heavy,
             hydrogen=np.array(order, dtype=np.int64),
-            parent=column("parent", np.int64),
+            parent=_column(rows, "parent", np.int64),
             frame=np.array([r["frame"] for r in rows], dtype=np.int64).reshape(len(order), 2),
             neighbours=neighbours,
-            kind=column("kind", np.int64),
-            length=column("length", np.float64),
-            angle=column("angle", np.float64),
-            angle2=column("angle2", np.float64),
-            dihedral=column("dihedral", np.float64),
+            kind=_column(rows, "kind", np.int64),
+            length=_column(rows, "length", np.float64),
+            angle=_column(rows, "angle", np.float64),
+            angle2=_column(rows, "angle2", np.float64),
+            dihedral=_column(rows, "dihedral", np.float64),
         )

@@ -304,6 +304,20 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     them in OpenMM, and `Modeller.addHydrogens` (used by `AmberEngine.build_system`) places them from templates in
     numpy; none maps heavy atoms to hydrogens differentiably. Rejected: OpenMM virtual sites (they would change
     the engine's `System` and wait for A4); a heavy-only `System` (the force fields in scope are all-atom).
+30. **Modeller comparison of `HydrogenPlacement`: villin re-protonated, bound 0.03 nm** (V5 review), binding on V6
+    and any later placement change: V5's Done compared placed hydrogens with "the fixture's own
+    (`Modeller.addHydrogens`)", but villin's input (`openmm/app/data/test.pdb`) carries hydrogens from an MD snapshot,
+    which `addHydrogens` keeps unmoved, so villin's fixture hydrogens are thermal (H angles 3.4 degrees mean, 16.6
+    max from θ0) and the 0.045 nm V5 measured against them says nothing about the rule; the placed hydrogens have
+    lower bond, angle and torsion energy than the fixture's (amber14: angles 717 vs 1262 kJ/mol) at equal
+    non-bonded energy. With villin's hydrogens stripped and re-added by `Modeller.addHydrogens` (CPU platform),
+    the deviation is at most 0.025-0.026 nm (median 0.006 nm) on amber14, amber19 and charmm36, largest on backbone
+    NH and methine CH: Modeller minimises the new hydrogens in the full force field, non-bonded terms included,
+    which the geometric rule of decision 29 leaves out by design. The test therefore keeps 0.02 nm on ala2
+    (measured 0.004 nm, its hydrogens are Modeller's) and checks villin at 0.03 nm against the re-protonated
+    structure; the xfail is gone. Rejected: loosening the bound against the thermal hydrogens (it would test the
+    snapshot's noise) and minimising the hydrogens in the placement (that is `rotors="minimize"`, issue #2, and
+    would leave decision 29's geometry).
 
 ## F. Foundation
 
@@ -631,8 +645,9 @@ extended to named particles as decision 23 says; this ticket therefore also touc
   1e-10 kJ/mol; built from an ala2 `System` with `constraints=HBonds` the lengths equal the constraint lengths; each
   rotor hydrogen's H-P-A angle equals θ0 to 1e-9 rad, with staggered dihedrals; heavy atoms pass through bit for
   bit; `gradcheck` and `gradgradcheck` pass on ala2 (float64); `(3, N_heavy, 3)` equals each frame alone to 1e-12;
-  each non-rotor hydrogen lies within 0.02 nm of the fixture's own (`Modeller.addHydrogens`) on conformer 0, max
-  recorded in the test; a water hydrogen raises `ValueError`.
+  each non-rotor hydrogen lies within 0.02 nm of the fixture's own (`Modeller.addHydrogens`) on ala2 and within
+  0.03 nm of Modeller's hydrogens re-added to villin's stripped conformer 0 (decision 30), max recorded in the
+  test; a water hydrogen raises `ValueError`.
 - **Risks:** CHARMM's Urey-Bradley 1-3 entries in `HarmonicBondForce` taken for X-H bonds → `villin-charmm36-vac`
   case (only topology bonds count); planar NH2 (Asn, Gln, Arg) vs sp3 NH2 (neutral Lys) → `test_nh2_planarity`;
   a collinear P-A-B frame → `test_gradients_finite` away from it; `(N_heavy, 3)` vs `(F, N_heavy, 3)` input → case.

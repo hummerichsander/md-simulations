@@ -382,7 +382,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   (they share parameters). `h = 0` (water, an ion), `h = 1` without a `B`, an unsupported count, a bond
   with neither a term nor a constraint, a missing angle entry or any other `rotors` raise `ValueError`
   naming the atom. Smooth and twice differentiable away from a collinear frame (a degenerate frame gives
-  finite, not NaN, positions and gradients). Measured against `Modeller.addHydrogens` on conformer 0
-  (non-rotor hydrogens, two-site parents matched in the better order): 0.004 nm on ala2, but up to 0.045
-  nm (median 0.013 nm) on villin, whose Modeller hydrogens are tilted out of the plane or pyramidalised
-  where this rule is exact, so the rule is a geometric choice, not a reproduction of Modeller.
+  finite, not NaN, positions and gradients). Measured against `Modeller.addHydrogens` (non-rotor
+  hydrogens, two-site parents matched in the better order): 0.004 nm on ala2 and at most 0.026 nm
+  (median 0.006 nm) on villin with its hydrogens stripped and re-added; the residual is Modeller's
+  minimisation of the new hydrogens in the full force field (non-bonded terms included), which this
+  purely geometric rule leaves out, so the rule is not a reproduction of Modeller.
