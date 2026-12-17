@@ -43,6 +43,20 @@ terms = build_potential_terms(top, "trpcage-amber14-implicit-300K.yaml")
 Each term keeps its own calculator on a shared `Context`, because ASE caches on geometry
 alone — mutating `groups` on one calculator would return the previous term.
 
+`build_potential(top, config, backend="auto")` takes the route itself. `"auto"` returns the
+native potential (`NativePotential`, below) where it covers the config, which today is an AMBER
+config with `implicit_solvent: true` and every force having a native kernel, and the ASE
+`Potential` otherwise: explicit solvent (periodic, and the native path would score it in vacuum),
+any other engine, `groups=` other than `-1`, or a force without a kernel. `backend="ase"` always
+builds the ASE `Potential`; `backend="native"` raises `NotImplementedError` for what auto would
+not route (and re-raises `UnsupportedForceError`). Both routes agree to 1e-6 kJ/mol on OpenMM's
+double-precision Reference platform (`platform="Reference"`; the default platform is single
+precision). **Two differences to know:** the native potential parameterises the topology you pass
+as is, *unconstrained*, so with `constraints: hbonds` it counts the X-H bond springs that the
+engine's constrained system (and so the ASE potential) leaves out; set `constraints: none` for
+identical energies. And it has no `.atoms` handle: code that reads `pot.atoms` (the ASE `Atoms`)
+needs `backend="ase"`, or `isinstance(pot, Potential)`.
+
 The one real limitation: on the ASE path you get first derivatives and nothing more. The
 engine is opaque to autograd, so `backward` reconstructs the gradient from the forces the
 engine reports, which means no Hessians and no double-backward. CGSchNet, below, is the
@@ -316,6 +330,17 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
   The class subset keeps virtual sites, which OpenMM places from their parents. `test_parity.py` has
   one case per (system, force class), parity plus double backward, and skips a class with no kernel.
+- **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None)` in
+  `native/potential.py` binds a `SystemSpec` to the mdtraj `Topology` of its input atoms
+  (`topology.n_atoms == spec.n_input`, else `ValueError`) and satisfies `PotentialLike`:
+  `(N, 3)` in gives a scalar, `(F, N, 3)` an `(F,)` energy in kJ/mol, differentiable twice, and
+  `unitcell_lengths`/`unitcell_angles` raise `NotImplementedError` (non-periodic). A frame is a
+  sample, so `F` frames collate the spec `F` times; the collated batch is cached per
+  `(F, device, dtype)` (the 8 most recent frame counts), so a repeated call collates nothing.
+  Device and dtype follow the positions unless pinned, by the constructor or `to(device, dtype)`,
+  which also clears the cache; the energy comes back in the input's device and dtype. `forces(x)`
+  is `-dU/dx` by autograd. `build_potential`'s native route reads its `platform` as the torch device
+  (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU).
 - **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, quiet=True)`
   in `torch_potentials/build.py` parameterises a caller's exact all-atom topology (an OpenMM or an
   mdtraj `Topology`; the atoms are the particles, in order) and compiles it with `system_spec`. The

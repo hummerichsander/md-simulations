@@ -495,7 +495,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 
 ## P. Public API
 
-### P5. `NativePotential` and `build_potential(backend=…)` (sonnet + review) — code
+### P5. `NativePotential` and `build_potential(backend=…)` (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/potential.py`, `src/md_simulations/torch_potentials/build.py` (`build_potential` 137–167),
   `src/md_simulations/torch_potentials/__init__.py`, `docs/potentials.md`, new `tests/torch_potentials/native/test_potential.py`.

@@ -10,6 +10,7 @@ from md_simulations.torch_potentials.build import (
     build_potential,
     build_potential_terms,
 )
+from md_simulations.torch_potentials.native.potential import NativePotential
 from md_simulations.torch_potentials.potential import Potential
 from md_simulations.torch_potentials.protocol import PotentialLike
 from md_simulations.torch_potentials.resampled import (
@@ -19,6 +20,7 @@ from md_simulations.torch_potentials.resampled import (
 
 __all__ = [
     "CGSchNetPotential",
+    "NativePotential",
     "Potential",
     "PotentialLike",
     "ResampledBondPotential",

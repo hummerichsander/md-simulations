@@ -1,10 +1,12 @@
 """Bridge simulation configs to ASE calculators and differentiable torch potentials.
 
 OpenMM-family engines export an ASE ``Calculator`` (:func:`build_calculator`, ``ase`` only) that
-:class:`Potential` makes differentiable (:func:`build_potential`, needs ``torch``). ``cgschnet`` has
-no ASE calculator; its native torch module is returned by :func:`build_potential` only. Both
-satisfy :class:`~md_simulations.torch_potentials.protocol.PotentialLike`. The extras are imported
-lazily, so this module imports on a core install."""
+:class:`Potential` makes differentiable (:func:`build_potential`, needs ``torch``); the same force
+field also compiles to native torch terms (:func:`build_spec`, :class:`NativePotential`), which
+:func:`build_potential` prefers where they cover the config. ``cgschnet`` has no ASE calculator;
+its native torch module is returned by :func:`build_potential` only. All of them satisfy
+:class:`~md_simulations.torch_potentials.protocol.PotentialLike`. The extras are imported lazily,
+so this module imports on a core install."""
 
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import os
 import warnings
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from md_simulations._extras import CGSCHNET_HINT, TORCH_POTENTIALS_HINT
 from md_simulations.config import load_config, resolve_data_root
@@ -196,19 +198,48 @@ def build_potential(
     platform: str | None = None,
     groups: int | set[int] = -1,
     quiet: bool = True,
+    backend: Literal["auto", "native", "ase"] = "auto",
 ) -> PotentialLike:
     """Build a torch-differentiable potential (nm in, kJ/mol out) from a simulation config.
 
-    For OpenMM-family engines this is ``Potential(topology, build_calculator(config))``; for
-    ``cgschnet`` it is the native, batched, twice differentiable ``CGSchNetPotential``.
+    ``cgschnet`` is the native, batched, twice differentiable ``CGSchNetPotential``. For
+    OpenMM-family engines ``backend`` picks the route: ``"native"`` compiles the force field into
+    torch terms (:class:`NativePotential`, batched, twice differentiable, no ASE) and ``"ase"`` is
+    ``Potential(topology, build_calculator(config))``. ``"auto"`` takes the native potential where
+    it covers the config (an AMBER config with ``implicit_solvent: true``, no force groups, every
+    force having a kernel) and the ASE one otherwise.
+
+    The native potential scores the topology as is: unconstrained and non-periodic (see
+    :func:`build_spec`), so for a config with ``constraints: hbonds`` it counts the X-H bond
+    springs the ASE potential does not.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
-    :param groups: OpenMM force groups; cgschnet has no force groups, so anything other than the
-        default ``-1`` is an error.
-    :raises NotImplementedError: If the config's engine has no potential bridge."""
+    :param platform: An OpenMM platform name for the ASE route. The native route reads ``cpu``,
+        ``cuda`` (or ``cuda:N``) and ``mps`` as its torch device and any other name as the CPU.
+    :param groups: OpenMM force groups; the native potential and cgschnet have none, so anything
+        other than the default ``-1`` selects the ASE route (an error for those two).
+    :param backend: ``"auto"``, ``"native"`` or ``"ase"``.
+    :raises NotImplementedError: If the config's engine has no potential bridge, or
+        ``backend="native"`` is asked for a config the native path does not score as configured.
+    :raises ValueError: On an unknown ``backend``."""
+    if backend not in ("auto", "native", "ase"):
+        raise ValueError(f"backend must be 'auto', 'native' or 'ase', got {backend!r}")
     config = load_config(config) if isinstance(config, (str, Path)) else config
     if config.engine == "cgschnet":
+        if backend == "ase":
+            build_calculator(config)  # raises the NotImplementedError naming cgschnet
         return _build_cgschnet_potential(topology, config, data_root, platform, groups, quiet)
+
+    if backend != "ase":
+        reason = _native_gap(config, groups)
+        if reason is not None and backend == "native":
+            raise NotImplementedError(f"backend='native' cannot score this config: {reason}")
+        if reason is None:
+            native = _build_native_potential(
+                topology, config, data_root, platform, quiet, strict=backend == "native"
+            )
+            if native is not None:
+                return native
 
     try:
         from md_simulations.torch_potentials.potential import Potential
@@ -219,6 +250,58 @@ def build_potential(
         topology,
         build_calculator(config, data_root, platform=platform, groups=groups, quiet=quiet),
     )
+
+
+def _native_gap(config: SimulationConfig, groups: int | set[int]) -> str | None:
+    """Why the native path cannot score ``config`` as it means, or ``None`` when it can.
+
+    Only engines whose ``scoring_system`` builds the configured system qualify; explicit solvent
+    does not, since the native path would score it in vacuum."""
+    if groups != -1:
+        return "the native potential has no OpenMM force groups"
+    if config.engine != "amber":
+        return f"engine {config.engine!r} has no native scoring system yet"
+    if not config.implicit_solvent:  # type: ignore[attr-defined]
+        return "explicit solvent is periodic and would be scored in vacuum"
+    return None
+
+
+def _build_native_potential(
+    topology: mdtraj.Topology,  # noqa: F821
+    config: SimulationConfig,
+    data_root: str | Path | None,
+    platform: str | None,
+    quiet: bool,
+    *,
+    strict: bool,
+) -> PotentialLike | None:
+    """Compile the config for ``topology`` into a :class:`NativePotential` on the platform's device.
+
+    :param strict: Raise when a force has no native kernel instead of returning ``None``.
+    :return: The potential, or ``None`` when ``strict`` is off and a force has no kernel.
+    :raises UnsupportedForceError: If ``strict`` and a force of the system has no native kernel."""
+    try:
+        from md_simulations.torch_potentials.native.potential import NativePotential
+        from md_simulations.torch_potentials.native.spec import UnsupportedForceError
+    except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
+        raise ModuleNotFoundError(f"building a potential {EXTRA_HINT}") from exc
+
+    try:
+        spec = build_spec(config, topology, None, data_root, quiet=quiet)
+    except UnsupportedForceError as exc:
+        if strict:
+            raise
+        logging.getLogger("md_simulations.torch_potentials").info(
+            "native backend skipped, using ASE: %s", exc
+        )
+        return None
+    return NativePotential(spec, topology, device=_torch_device(platform))
+
+
+def _torch_device(platform: str | None) -> str:
+    """The torch device a platform name means (``cpu``, ``cuda[:N]``, ``mps``), else ``cpu``."""
+    name = (platform or "cpu").lower()
+    return name if name in ("cpu", "mps") or name.split(":")[0] == "cuda" else "cpu"
 
 
 def _build_cgschnet_potential(
