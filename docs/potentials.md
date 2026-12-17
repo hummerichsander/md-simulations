@@ -231,6 +231,28 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   parameter raise `UnsupportedForceError`. Parity covers CHARMM36's `acoef/bcoef` tables, AWSEM's
   `excl_term` shape (a `step` wall over one group with chain exclusions and a cutoff) and asymmetric
   suffix cases.
+- **Custom GB kernel.** `kernels/custom_gb.py` covers `CustomGBForce` (one term per force), the
+  implicit-solvent forces of the AMBER engine (OBC2, GBn2) and AWSEM's burial and contact terms. Computed
+  values run in order: a `SingleParticle` value reads one particle's parameters and the earlier values by
+  plain name; a pair value (`ParticlePair` drops the excluded pairs, `ParticlePairNoExclusions` keeps
+  them) reads `r` and parameters and earlier values as `name1`/`name2` and is added to particle 1 for
+  both orders of every pair, so an asymmetric expression gives each particle its own sum. Energy terms
+  then read every value: `SingleParticle` once per particle, the pair types once per unordered pair, where
+  particle 1 is the lower index under `NoCutoff` and the higher one under `CutoffNonPeriodic` (measured
+  against Reference, as for `CustomNonbondedForce`). `CutoffNonPeriodic` keeps pairs with `r < cutoff` for
+  values and terms alike, exclusions or not. Value derivatives come from autograd, so there is no
+  hand-written chain rule. `meta` holds the expression texts and types, value names, parameter names,
+  globals, tables, method and cutoff (the collation key); parameters are `particle` tensors and the
+  exclusions `pairs["exclusions"]`. Per-particle work is restricted to the group's samples, so a batch
+  with samples that lack the force stays finite. Periodic methods, energy parameter derivatives,
+  `Continuous*` tables, a name used twice (parameter, global, value) and a name an expression cannot
+  see (`name` in a pair expression, `name1` in a single-particle one, a value not yet computed) raise
+  `UnsupportedForceError` when the force is compiled. Parity covers OBC2 and GBn2 (with their
+  `Discrete2D` neck tables) and a synthetic AWSEM-burial-like force. OpenMM's Reference platform
+  allows one pair value (the first) and returns a force that is not the gradient of its own energy for
+  a value free of the pair value or three single values deep; the kernel returns the gradient, checked by
+  finite differences instead. GBn2's neck term is a `step` of `r`, a jump in the energy, so
+  finite-difference derivative checks of it need a small step near that boundary.
 - **Geometry functions.** `compile_expression(text, functions, particles=k)` also reads
   `distance(p1, p2)`, `angle(p1, p2, p3)` (at `p2`, in `[0, π]`) and `dihedral(p1, p2, p3, p4)` (signed,
   in `(-π, π]`, the dihedral of the torsion kernels; all three come from `native/geometry.py`, which the kernels share) with particle names

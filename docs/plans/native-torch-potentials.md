@@ -428,7 +428,7 @@ tensor in the term's `meta`/`params`.
 - **Risks:** a pair in two overlapping interaction groups counts once per group (Reference and CPU agree,
   decision 24) → case; suffix `1`/`2` assignment for asymmetric expressions → case.
 
-### E10. `CustomGBForce` (sonnet + review) — code
+### E10. `CustomGBForce` (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_gb.py`, new `tests/torch_potentials/native/test_custom_gb.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k CustomGB`.

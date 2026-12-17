@@ -24,6 +24,10 @@ from .parity import (  # noqa: E402
     subsystem,
 )
 
+# GBn2's neck term is a ``step`` of the pair distance: on villin's input conformer a pair sits within 1e-6 nm of its
+# jump, so the default central difference straddles it (the Hessian product itself agrees to 5e-5 at 1e-7).
+DOUBLE_BACKWARD_STEP = {"villin-amber14-gbn2": 1e-7}
+
 
 def _cases() -> list:
     """One ``(system name, force class)`` parameter per distinct class of each fixture system."""
@@ -60,7 +64,8 @@ def test_force_parity(fixture_systems, name, class_name):
     for pos in fixture.conformers:
         assert_parity(fixture.system, pos, class_name, spec=spec)
     if spec.terms:
-        assert_double_backward(spec, fixture.conformers[0])
+        step = DOUBLE_BACKWARD_STEP.get(name, 1e-6)
+        assert_double_backward(spec, fixture.conformers[0], step=step)
 
 
 def test_fixture_systems_are_what_the_ticket_says(fixture_systems):
@@ -141,7 +146,8 @@ def test_double_backward(fixture_systems, name):
     spec = _covered({name: fixture_systems[name]}).get(name)
     if spec is None:
         pytest.skip(f"no kernel for every force of {name}")
-    assert_double_backward(spec, fixture_systems[name].conformers[0])
+    step = DOUBLE_BACKWARD_STEP.get(name, 1e-6)
+    assert_double_backward(spec, fixture_systems[name].conformers[0], step=step)
 
 
 def test_reference_places_virtual_sites():
