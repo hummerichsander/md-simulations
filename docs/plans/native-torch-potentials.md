@@ -221,6 +221,19 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     filter: villin-amber14-gbn2 uses 1e-7 nm because its nearest pair sits 8.3e-7 nm from GBn2's neck cutoff
     `step(radius1+radius2+neckCut-r)` on conformer 0 (fixed fixture, so the margin is fixed); the tolerances stay.
     A conformer swap would hide the jump only by luck, and a pair filter cannot act on a whole-system difference.
+26. **`CustomHbondForce` pairs, exclusions and degenerate geometry** (E11 review), binding on A5, P6 and every later
+    kernel that builds bipartite pairs: exclusions are a dense `params["excluded"]` `(M, n_acceptors)` bool (donor rows
+    used) with `n_acceptors` in `meta`, so systems with another acceptor count form another group. Accepted: AWSEM's
+    hydrogen-bond forces (`beta_term_1/2/3`; `helical_term` is a `CustomCompoundBondForce`) add no exclusions and
+    carry `nres x nres` `Discrete2D` tables in `meta`, so they already split by sequence and the acceptor count adds no
+    group; for villin the mask is ~2.4 kB per sample (~0.6 MB at B = 256), well below the Md x Ma bipartite pairs
+    the kernel builds before its cutoff (decision 11). `custom_hbond` does not call `pair_list`: P6 filters its
+    bipartite build in blocks inside the kernel (or a bipartite helper in `pairs.py`), keeping `r < r_c` on `d1-a1`
+    only and the exclusions by list index. Degenerate geometry (a distance between two identical particles, a
+    collinear angle or dihedral) is undefined in OpenMM (Reference returns NaN forces or an arbitrary dihedral) and
+    is not a parity case; the kernel follows `native/geometry.py`'s conventions there. AWSEM's beta terms read only
+    `distance` between distinct particles (also when a donor and an acceptor of one residue share atoms), so A5's
+    parity does not reach it.
 
 ## F. Foundation
 
@@ -485,11 +498,12 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 
 ### P6. Cutoff pair filtering (sonnet + review) — code
 
-- **Touches:** `src/md_simulations/torch_potentials/native/pairs.py`, kernels calling `pair_list` with a cutoff (`nonbonded`, `custom_nonbonded`,
+- **Touches:** `src/md_simulations/torch_potentials/native/pairs.py`, kernels filtering pairs by a cutoff (`nonbonded`, `custom_nonbonded`,
   `custom_gb`, `custom_hbond`), `tests/torch_potentials/native/test_batch.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.
 - **Done:** `pair_list(…, cutoff=r_c, pos=pos, block=…)` returns only pairs within `r_c`, built in blocks so peak
-  memory stays bounded for 64 × villin; every parity case unchanged.
+  memory stays bounded for 64 × villin; `custom_hbond`'s bipartite donor × acceptor build likewise (decision 26);
+  every parity case unchanged.
 - **Risks:** a pair exactly at the cutoff (OpenMM uses `r < r_c`) → case; the filtered list must not cut the
   autograd path → double-backward test. Keep `custom_nonbonded`'s particle order and per-group repetition (decision 24); its
   asymmetric-suffix and overlapping-group cases must pass unchanged.
