@@ -170,6 +170,16 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `energy[i + size * j]` with the first angle fastest, node `i` at angle `2π i / size` (origin 0, not
   −π), and the angles wrap, so ±π needs no special case. A map with fewer than three nodes raises
   `UnsupportedForceError`.
+- **Nonbonded kernel (no cutoff).** `kernels/nonbonded.py` covers `NonbondedForce` with
+  `NoCutoff`: Coulomb `ONE_4PI_EPS0 qi qj / r` (`units.ONE_4PI_EPS0`, OpenMM's own digits,
+  kJ mol⁻¹ nm e⁻²) plus Lennard-Jones `4ε((σ/r)¹² − (σ/r)⁶)` with Lorentz-Berthelot mixing
+  (`σ = (σi + σj)/2`, `ε = √(εi εj)`). One term per force: `particle` holds `charge`, `sigma`,
+  `epsilon`; the normal pairs are `pair_list(batch, exclude=term.pairs["exceptions"],
+  samples=term.samples)`, i.e. all pairs of the group's samples minus every exception pair. An
+  exception *replaces* its pair with its own `chargeProd, σ, ε` (`indices["atoms"]` and `params`),
+  and one with `chargeProd = ε = 0` is an exclusion: it is dropped from the pair sum and makes no
+  indexed term. A cutoff or periodic method, or parameter offsets, raise `UnsupportedForceError`
+  (the cutoff variants come with K8).
 - **Parity tests.** `tests/torch_potentials/native/parity.py` holds the harness and builds seven
   unconstrained, non-periodic fixture systems once per process (alanine dipeptide from
   `tests/fixtures/ala2.pdb` and villin from OpenMM's `test.pdb` without water and ions, in

@@ -12,6 +12,10 @@ ANG_TO_NM: float = 0.1
 R_KJMOL: float = 8.31446261815324e-3
 R_KCALMOL: float = R_KJMOL / KCALMOL_TO_KJMOL
 
+# Coulomb constant 1/(4 pi eps0) in kJ mol^-1 nm e^-2: OpenMM's ONE_4PI_EPS0 (all digits it carries), so the
+# native NonbondedForce kernel agrees with a Reference Context to rounding.
+ONE_4PI_EPS0: float = 138.93545764438198
+
 _ENERGY_TO_KJMOL = {"kcal/mol": KCALMOL_TO_KJMOL, "kJ/mol": 1.0}
 
 

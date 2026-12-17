@@ -1,6 +1,6 @@
 """Parity of the native torch path with OpenMM, force by force, on the shared fixture systems.
 
-One case per (fixture system, force class); a class without a kernel is skipped by name, so the
+One case per (fixture system, force class); a class (or force configuration) without a kernel is skipped by name, so the
 skip list is the to-do list of the kernel tickets."""
 
 import numpy as np
@@ -53,9 +53,12 @@ def test_force_parity(fixture_systems, name, class_name):
     except UnsupportedForceError:
         pytest.skip(f"no kernel for {class_name}")
     fixture = fixture_systems[name]
+    try:
+        spec = system_spec(subsystem(fixture.system, class_name))
+    except UnsupportedForceError as error:
+        pytest.skip(str(error))
     for pos in fixture.conformers:
-        assert_parity(fixture.system, pos, class_name)
-    spec = system_spec(subsystem(fixture.system, class_name))
+        assert_parity(fixture.system, pos, class_name, spec=spec)
     if spec.terms:
         assert_double_backward(spec, fixture.conformers[0])
 

@@ -300,7 +300,7 @@ cross/dot products, never `acos`.
 Reproduce OpenMM's bicubic patches: derivatives from periodic cubic splines along each axis, then the bicubic
 coefficients per cell, precomputed in `from_force` (float64) and stored in `meta` (decision 20).
 
-### K7. `NonbondedForce` without cutoff (sonnet + review) — code
+### K7. `NonbondedForce` without cutoff (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/nonbonded.py`, `src/md_simulations/units.py` (`ONE_4PI_EPS0 = 138.935456`),
   new `tests/torch_potentials/native/test_nonbonded.py`.
