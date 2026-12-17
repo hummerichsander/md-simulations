@@ -29,8 +29,8 @@ FORCEFIELD = ["amber14-all.xml", "implicit/gbn2.xml"]
 
 
 def _config(**fields) -> AmberConfig:
-    """An implicit-solvent AMBER config for the ala2 fixture, unconstrained like a scoring
-    potential."""
+    """An implicit-solvent AMBER config for the ala2 fixture, unconstrained unless a test says
+    otherwise."""
     options = dict(
         system="ala2",
         output_subdir="ala2",
