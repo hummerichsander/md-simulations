@@ -201,7 +201,7 @@ of this plan and the CLAUDE.md Python bullet.
 6. `kernels/zero.py`: the decision-6 whitelist, `from_force` returning `[]`.
 7. `test_packaging.py`: a subprocess test importing the evaluation modules asserts `"openmm" not in sys.modules`.
 
-### F7. Parity harness and fixture systems (sonnet + review) — code
+### F7. Parity harness and fixture systems (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/torch_potentials/native/{conftest,parity,test_parity}.py`, new `tests/fixtures/ala2.pdb`
   (copy of `examples/multiscale_ala2/data/pdbs/ala2.pdb`).

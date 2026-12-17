@@ -153,3 +153,12 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`.
   `register_kernel(name, module)` adds one from elsewhere. `energy(pos, collated)` gathers
   particles by `source`, then sums every group's kernel energy.
+- **Parity tests.** `tests/torch_potentials/native/parity.py` holds the harness and builds seven
+  unconstrained, non-periodic fixture systems once per process (alanine dipeptide from
+  `tests/fixtures/ala2.pdb` and villin from OpenMM's `test.pdb` without water and ions, in
+  AMBER14/AMBER19/CHARMM36, vacuum, OBC2, GBn2 and a switched cutoff), each with four conformers
+  (the input, two Gaussian perturbations, one near-clash). `assert_parity` compares the native
+  energy and forces of one force class with the same forces on a Reference `Context`
+  (`rtol=1e-7, atol=1e-6` kJ/mol; forces `rtol=1e-6, atol=1e-5` kJ/mol/nm), and
+  `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
+  `test_parity.py` has one case per (system, force class) and skips a class with no kernel.
