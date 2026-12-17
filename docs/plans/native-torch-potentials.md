@@ -157,6 +157,12 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
     of step 1e-6 nm on conformer 0 only, since a cutoff, switch or `step` boundary within 1e-6 nm makes the
     difference meaningless; batch invariance `1e-9` (summation order only). Fixture systems are built in
     `parity.py` (`build_fixture_systems`, cached per process) because collection parametrises over them.
+20. **Bulky per-force tables live in `meta`** (K6 review): a table shared by a force's terms (CMAP patch
+    coefficients, `Discrete*` values) goes into `meta`, so it is hashed into the key and held once per group;
+    `params` carries only each term's index or offset into it, since per-term copies would scale with M·B
+    (~640 MB for CMAP at B = 256). `collate` leaves `meta` on the host, so a kernel converts it per call (~1 MB per
+    step for amber19's CMAP on GPU); if P7's `--device cuda` run shows that copy, move `meta` arrays once in P5's
+    per-device batch cache, not in the kernels.
 
 ## F. Foundation
 
@@ -284,7 +290,7 @@ cross/dot products, never `acos`.
 ### K6. CMAP torsions (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/cmap.py`, new `tests/torch_potentials/native/test_cmap.py`.
-- **Read:** OpenMM `CMAPTorsionForce` docs (map grid from −π, row order).
+- **Read:** OpenMM `CMAPTorsionForce` docs (map grid from angle 0: `energy[i + size*j]` at `(2π i/size, 2π j/size)`).
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs -k CMAP`.
 - **Done:** parity for `CMAPTorsionForce` on `villin-amber19-vac`, and on a synthetic map whose angles cross
   ±π.
@@ -292,7 +298,7 @@ cross/dot products, never `acos`.
   angles at ±π.
 
 Reproduce OpenMM's bicubic patches: derivatives from periodic cubic splines along each axis, then the bicubic
-coefficients per cell, precomputed in `from_force` (float64) and stored in `params`.
+coefficients per cell, precomputed in `from_force` (float64) and stored in `meta` (decision 20).
 
 ### K7. `NonbondedForce` without cutoff (sonnet + review) — code
 
