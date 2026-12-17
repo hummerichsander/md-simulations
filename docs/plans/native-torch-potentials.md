@@ -405,7 +405,7 @@ tensor in the term's `meta`/`params`.
   and globals (AWSEM `chi_term`- and `rama_term`-like expressions).
 - **Risks:** particle numbering `p1…pk` vs coordinates → case; `dihedral` sign identical to K5 → shared helper.
 
-### E9. `CustomNonbondedForce` (sonnet + review) — code
+### E9. `CustomNonbondedForce` (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_nonbonded.py`, new
   `tests/torch_potentials/native/test_custom_nonbonded.py`.

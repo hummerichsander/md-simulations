@@ -210,6 +210,27 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   derivatives, a `Continuous*` table or a name nothing defines raise `UnsupportedForceError`. Parity
   covers AWSEM's `chi_term` and `rama_term` expressions, table lookups indexed by a per-bond
   parameter, and the geometry functions below.
+- **Custom nonbonded kernel.** `kernels/custom_nonbonded.py` covers `CustomNonbondedForce` (one term per
+  force): the expression reads `r`, each per-particle parameter `name` as `name1` and `name2`, global
+  parameters (default values) and `Discrete1D/2D/3DFunction` tables. Per-particle parameters are
+  `particle` tensors; `meta` holds the expression text, globals, parameter names, tables, method,
+  cutoff, switching distance and the number of interaction groups, so all of them enter the collation
+  key. Pairs are every pair of a sample (`pair_list`, restricted to the group's samples) minus the
+  exclusions (`pairs["exclusions"]`), which OpenMM applies with or without interaction groups. With
+  interaction groups the memberships are boolean `particle["set1"]` and `particle["set2"]` of shape
+  `(N, groups)`; each group takes every pair with one particle in `set1` and the other in `set2`
+  (an empty set gives none), once per group, so a pair in two groups counts twice and a pair inside
+  `set1 ∩ set2` counts once (all measured against Reference). Which particle is `1` matters only for an
+  expression that is not symmetric in `name1`/`name2`: with groups it is the `set1` member (the lower
+  index when both orders qualify), without groups the lower index under `NoCutoff` and the higher one
+  under `CutoffNonPeriodic` (Reference's neighbour-list order; the CPU platform does not keep one). With a cutoff
+  only pairs with `r < cutoff` count, and a switching distance `r_s` multiplies the energy by the
+  quintic switch beyond `r_s`, as in the nonbonded kernel. The long-range correction is ignored, as
+  OpenMM does without periodicity. `CutoffPeriodic`, computed values, energy parameter derivatives,
+  `Continuous*` tables, a name nothing defines and a name that is both a per-particle and a global
+  parameter raise `UnsupportedForceError`. Parity covers CHARMM36's `acoef/bcoef` tables, AWSEM's
+  `excl_term` shape (a `step` wall over one group with chain exclusions and a cutoff) and asymmetric
+  suffix cases.
 - **Geometry functions.** `compile_expression(text, functions, particles=k)` also reads
   `distance(p1, p2)`, `angle(p1, p2, p3)` (at `p2`, in `[0, π]`) and `dihedral(p1, p2, p3, p4)` (signed,
   in `(-π, π]`, the dihedral of the torsion kernels; all three come from `native/geometry.py`, which the kernels share) with particle names
