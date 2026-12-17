@@ -2,6 +2,8 @@ import logging
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+import numpy as np
+import openmm.app as app
 import openmm.unit as unit
 
 from md_simulations.core.freezing import freeze_atoms
@@ -60,6 +62,17 @@ class OpenMMEngine(Engine):
         if self.config.frozen_atoms is not None:
             freeze_atoms(built.system, built.topology, self.config.frozen_atoms, self.logger)
         return built
+
+    def scoring_system(
+        self, topology: app.Topology, positions: object | None = None
+    ) -> tuple[BuiltSystem, np.ndarray | None]:
+        """Parameterise a caller's topology as is, for scoring: no constraints, added atoms or box.
+
+        :param topology: Taken as it is; its atoms are the system's particles, in order.
+        :param positions: Where the engine needs them to parameterise (CG maps), else ``None``.
+        :return: The built system, and the all-atom to particle map when the engine has one, else ``None``.
+        :raises NotImplementedError: If the engine cannot parameterise a caller's topology."""
+        raise NotImplementedError(f"{self.config.engine} cannot parameterise a caller's topology")
 
     def run(self) -> Path:
         """Run the simulation as one tracked run, or as a group of runs for replica exchange."""

@@ -1,5 +1,6 @@
 from typing import Literal
 
+import numpy as np
 import openmm.app as app
 import openmm.unit as unit
 
@@ -77,3 +78,28 @@ class AmberEngine(OpenMMEngine):
             ewaldErrorTolerance=0.0005,
         )
         return BuiltSystem(modeller.topology, system, modeller.positions)
+
+    def scoring_system(
+        self, topology: app.Topology, positions: object | None = None
+    ) -> tuple[BuiltSystem, np.ndarray | None]:
+        """Parameterise *topology* unconstrained, with the config's force field, in vacuum or GB.
+
+        ``constraints`` of the config is ignored (every bond is a spring) and explicit solvent
+        scores in vacuum, since the samples carry no water. Hydrogens are not added, so a
+        topology without them raises OpenMM's template error. ``positions`` default to zeros."""
+        cfg = self.config
+        forcefield = app.ForceField(*resolve_forcefield_files(cfg.forcefield))
+        kwargs: dict[str, object] = dict(constraints=None, rigidWater=False)
+        if cfg.implicit_solvent:
+            kwargs.update(
+                nonbondedMethod=app.CutoffNonPeriodic,
+                nonbondedCutoff=cfg.nonbonded_cutoff * unit.nanometer,
+            )
+            if cfg.salt_conc > 0.0:
+                kwargs["implicitSolventSaltConc"] = cfg.salt_conc * (unit.moles / unit.liter)
+        else:
+            kwargs["nonbondedMethod"] = app.NoCutoff
+        system = forcefield.createSystem(topology, **kwargs)  # type: ignore[arg-type]
+        if positions is None:
+            positions = np.zeros((topology.getNumAtoms(), 3)) * unit.nanometer
+        return BuiltSystem(topology, system, positions), None

@@ -24,7 +24,8 @@ from md_simulations.torch_potentials.protocol import PotentialLike
 if TYPE_CHECKING:
     from ase.calculators.calculator import Calculator
 
-    from md_simulations.engines import BuiltSystem
+    from md_simulations.engines import BuiltSystem, OpenMMEngine
+    from md_simulations.torch_potentials.native.spec import SystemSpec
     from md_simulations.torch_potentials.potential import Potential
 
 EXTRA_HINT = TORCH_POTENTIALS_HINT
@@ -61,6 +62,38 @@ def _silence_build() -> Iterator[None]:
         pkg_logger.setLevel(prev_level)
 
 
+def _openmm_engine(
+    config: SimulationConfig, data_root: str | Path | None, *, needs_root: bool = True
+) -> OpenMMEngine:
+    """Build the config's engine, rejecting engines with no OpenMM bridge.
+
+    :param data_root: Data root for resolving inputs, or ``None`` for the usual precedence.
+    :param needs_root: ``False`` when nothing is read from the data root (scoring a caller's
+        topology), so a missing root is no error and the engine gets the working directory.
+    :raises NotImplementedError: If the config's engine has no calculator bridge."""
+    # Imported here, not at module scope: the engines pull in openmm, and
+    # ``import md_simulations`` must stay free of it (the ``simulate`` extra).
+    from md_simulations.engines import OpenMMEngine, build_engine
+
+    try:
+        root = resolve_data_root(config, str(data_root) if data_root is not None else None)
+    except ValueError:
+        if needs_root:
+            raise
+        root = Path()
+
+    logger = logging.getLogger("md_simulations.torch_potentials")
+    if not logger.handlers:
+        logger.addHandler(logging.NullHandler())
+
+    engine = build_engine(config, root, logger)
+    if not isinstance(engine, OpenMMEngine):
+        raise NotImplementedError(
+            f"calculator export is not yet supported for engine {config.engine!r}"
+        )
+    return engine
+
+
 def _build_openmm_system(
     config: SimulationConfig,
     data_root: str | Path | None,
@@ -68,27 +101,47 @@ def _build_openmm_system(
 ) -> BuiltSystem:
     """Build the engine's ``BuiltSystem``, rejecting engines with no OpenMM bridge.
 
-    :param data_root: Data root for resolving inputs, or ``None`` for the usual precedence.
     :raises NotImplementedError: If the config's engine has no calculator bridge."""
-    # Imported here, not at module scope: the engines pull in openmm, and
-    # ``import md_simulations`` must stay free of it (the ``simulate`` extra).
-    from md_simulations.engines import OpenMMEngine, build_engine
-
-    root = resolve_data_root(config, str(data_root) if data_root is not None else None)
-
-    logger = logging.getLogger("md_simulations.torch_potentials")
-    if not logger.handlers:
-        logger.addHandler(logging.NullHandler())
-
     with _silence_build() if quiet else contextlib.nullcontext():
-        engine = build_engine(config, root, logger)
+        return _openmm_engine(config, data_root).build_system()
 
-        if not isinstance(engine, OpenMMEngine):
-            raise NotImplementedError(
-                f"calculator export is not yet supported for engine {config.engine!r}"
-            )
 
-        return engine.build_system()
+def build_spec(
+    config: SimulationConfig | str | Path,
+    topology: object,
+    positions: object | None = None,
+    data_root: str | Path | None = None,
+    *,
+    quiet: bool = True,
+) -> SystemSpec:
+    """Compile the native-torch spec of a caller's exact all-atom topology under the config's force field.
+
+    The system is parameterised as is: no constraints, no added atoms, no box. See
+    ``OpenMMEngine.scoring_system`` for what each engine does with the config.
+
+    :param topology: An OpenMM or mdtraj ``Topology`` whose atoms are the system's particles.
+    :param positions: ``(n_atoms, 3)`` in nm, for engines that need them to parameterise.
+    :return: A spec whose ``source`` maps input atoms to particles (``None`` when the identity).
+    :raises NotImplementedError: If the config's engine cannot parameterise a caller's topology.
+    :raises UnsupportedForceError: If a force of the system has no native kernel."""
+    config = load_config(config) if isinstance(config, (str, Path)) else config
+    try:
+        from md_simulations.torch_potentials.native.spec import system_spec
+    except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
+        raise ModuleNotFoundError(f"building a spec {EXTRA_HINT}") from exc
+
+    if hasattr(topology, "to_openmm"):  # an mdtraj Topology
+        topology = topology.to_openmm()
+    with _silence_build() if quiet else contextlib.nullcontext():
+        engine = _openmm_engine(config, data_root, needs_root=False)
+        built, source = engine.scoring_system(topology, positions)  # type: ignore[arg-type]
+    spec = system_spec(built.system)
+    if source is not None:
+        import torch
+
+        spec.source = torch.as_tensor(source, dtype=torch.long)
+        spec.n_input = topology.getNumAtoms()  # type: ignore[attr-defined]
+    return spec
 
 
 def build_calculator(

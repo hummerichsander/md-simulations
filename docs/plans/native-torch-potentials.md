@@ -318,7 +318,7 @@ of this plan and the CLAUDE.md Python bullet.
    forces parity; per fixture system with every force covered: batch invariance across all such systems, and
    double backward.
 
-### F8. `scoring_system` and `build_spec` for AMBER (sonnet + review) — code
+### F8. `scoring_system` and `build_spec` for AMBER (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/engines/base.py` (`OpenMMEngine` 47–), `src/md_simulations/engines/amber.py` (`AmberEngine`
   24–79), `src/md_simulations/torch_potentials/build.py` (new `build_spec`), `tests/test_engines.py`, new

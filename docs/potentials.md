@@ -316,3 +316,16 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
   The class subset keeps virtual sites, which OpenMM places from their parents. `test_parity.py` has
   one case per (system, force class), parity plus double backward, and skips a class with no kernel.
+- **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, quiet=True)`
+  in `torch_potentials/build.py` parameterises a caller's exact all-atom topology (an OpenMM or an
+  mdtraj `Topology`; the atoms are the particles, in order) and compiles it with `system_spec`. The
+  engine does the parameterising in `OpenMMEngine.scoring_system(topology, positions)`, which
+  returns `(BuiltSystem, source)` with no constraints, no added atoms and no box, and whose default
+  raises `NotImplementedError` naming the engine (so does a non-OpenMM engine). `AmberEngine` builds
+  with the config's force field, `rigidWater=False` and no constraints, so `constraints: hbonds`
+  does not turn X-H bonds into constraints; `implicit_solvent` gives `CutoffNonPeriodic` at
+  `nonbonded_cutoff` (and the salt concentration), `implicit_solvent: false` scores in vacuum
+  (`NoCutoff`) since samples carry no water. Hydrogens are never added: a topology without them
+  fails with OpenMM's "No template found" `ValueError`. `source` is `None` for AMBER (particle `i`
+  is atom `i`); an engine with a CG map returns the all-atom index of each bead. Scoring reads
+  nothing from the data root, so a missing root is no error here.

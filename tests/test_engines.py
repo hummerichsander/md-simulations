@@ -109,6 +109,13 @@ def test_constraints_none_restores_the_hydrogen_bond_terms(tmp_path: Path) -> No
     assert bond_count(flexible.system) == bond_count(constrained.system) + n_constraints
 
 
+@pytest.mark.parametrize("config,cls", _CASES[1:], ids=[c[0].engine for c in _CASES[1:]])
+def test_scoring_system_defaults_to_not_implemented(config, cls: type) -> None:
+    """An engine that does not override ``scoring_system`` raises, naming itself."""
+    with pytest.raises(NotImplementedError, match=config.engine):
+        cls(config, _ROOT, _LOG).scoring_system(None)
+
+
 def test_gromacs_input_velocity_flag_from_config() -> None:
     """The gromacs_input engine mirrors initialize_velocities from its config."""
     on = GromacsInputConfig(
