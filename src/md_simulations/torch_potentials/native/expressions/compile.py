@@ -6,7 +6,7 @@ result has the broadcast shape. Everything is differentiable to any order, and t
 match OpenMM's Lepton: ``step(x)`` is 1 for ``x >= 0``, ``delta(x)`` is 1 only at exactly 0 and
 ``select(c, a, b)`` is ``a`` when ``c != 0`` (the gradients of ``step`` and ``delta`` are zero)."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import torch
@@ -156,39 +156,49 @@ _PARTICLE_FORMS: dict[str, tuple[str, int]] = {
 BUILTINS: frozenset[str] = frozenset((*_UNARY, *_BINARY, *_GEOMETRY, "select"))
 
 
-def _lower_particles(node: Node, particles: int, memo: dict[int, Node]) -> Node:
-    """Rewrite ``distance/angle/dihedral(p1, ...)`` into the point function of ``x1, y1, z1, ...``.
+def _lower_particles(node: Node, names: Mapping[str, str], memo: dict[int, Node]) -> Node:
+    """Rewrite ``distance/angle/dihedral(name, ...)`` into the point function of ``x<tag>, y<tag>, z<tag>, ...``.
 
-    Shared subtrees stay shared (one result per node). A particle name must be ``p1..p<particles>``."""
+    ``names`` maps each allowed particle name to its coordinate tag. Shared subtrees stay shared
+    (one result per node)."""
     key = id(node)
     if key in memo:
         return memo[key]
     if isinstance(node, Neg):
-        result: Node = Neg(_lower_particles(node.operand, particles, memo))
+        result: Node = Neg(_lower_particles(node.operand, names, memo))
     elif isinstance(node, BinOp):
         result = BinOp(
             node.op,
-            _lower_particles(node.left, particles, memo),
-            _lower_particles(node.right, particles, memo),
+            _lower_particles(node.left, names, memo),
+            _lower_particles(node.right, names, memo),
         )
     elif isinstance(node, Call) and node.name in _PARTICLE_FORMS:
         point_function, count = _PARTICLE_FORMS[node.name]
-        names = [a.name if isinstance(a, Var) else None for a in node.args]
-        valid = {f"p{i}" for i in range(1, particles + 1)}
-        if len(names) != count or any(name not in valid for name in names):
+        given = [a.name if isinstance(a, Var) else None for a in node.args]
+        if len(given) != count or any(name not in names for name in given):
             raise ExpressionError(
-                f"{node.name} takes {count} particle names among p1..p{particles}, got {names}"
+                f"{node.name} takes {count} particle names among {', '.join(names)}, got {given}"
             )
         result = Call(
             point_function,
-            tuple(Var(f"{axis}{name[1:]}") for name in names for axis in "xyz"),
+            tuple(Var(f"{axis}{names[name]}") for name in given for axis in "xyz"),
         )
     elif isinstance(node, Call):
-        result = Call(node.name, tuple(_lower_particles(a, particles, memo) for a in node.args))
+        result = Call(node.name, tuple(_lower_particles(a, names, memo) for a in node.args))
     else:
         result = node
     memo[key] = result
     return result
+
+
+def _particle_tags(particles: int | Sequence[str]) -> dict[str, str]:
+    """The particle names an expression may use, each with its coordinate tag.
+
+    An ``int`` ``k`` means ``p1..pk`` with tags ``1..k`` (coordinates ``x1``); a sequence names the
+    particles and tags each by its own name (``d1`` reads ``xd1, yd1, zd1``)."""
+    if isinstance(particles, int):
+        return {f"p{i}": str(i) for i in range(1, particles + 1)}
+    return {name: name for name in particles}
 
 
 class _Context:
@@ -295,13 +305,16 @@ class CompiledExpression:
     """A compiled Lepton expression: call it with ``{name: tensor | float}``; ``variables`` lists the names it reads."""
 
     def __init__(
-        self, text: str, functions: Mapping[str, Callable[..., Tensor]], particles: int = 0
+        self,
+        text: str,
+        functions: Mapping[str, Callable[..., Tensor]],
+        particles: int | Sequence[str] = 0,
     ) -> None:
         self.text = text
         self.functions = dict(functions)
         self.tree = parse(text)
         if particles:
-            self.tree = _lower_particles(self.tree, particles, {})
+            self.tree = _lower_particles(self.tree, _particle_tags(particles), {})
         _check_calls(self.tree, self.functions, set())
         self.variables: tuple[str, ...] = tuple(sorted(free_names(self.tree)))
 
@@ -312,16 +325,21 @@ class CompiledExpression:
 
 
 def compile_expression(
-    text: str, functions: Mapping[str, Callable[..., Tensor]] | None = None, *, particles: int = 0
+    text: str,
+    functions: Mapping[str, Callable[..., Tensor]] | None = None,
+    *,
+    particles: int | Sequence[str] = 0,
 ) -> CompiledExpression:
     """Compile a Lepton expression into a callable of ``{name: tensor | float}``.
 
     :param functions: Extra functions by name (tabulated and geometry functions), called with
         the evaluated arguments as tensors; one that shares a built-in's name replaces it.
-    :param particles: Number ``k`` of particles of a ``CustomCompoundBondForce``: ``distance(p1, p2)``,
-        ``angle(p1, p2, p3)`` and ``dihedral(p1, p2, p3, p4)`` then read the variables ``x1, y1, z1, ...``
-        (so ``.variables`` lists those, not ``p1``). ``pointdistance``, ``pointangle`` and
-        ``pointdihedral`` of coordinates are always available.
+    :param particles: The particles ``distance``, ``angle`` and ``dihedral`` may name. A number ``k``
+        (``CustomCompoundBondForce``) allows ``p1..pk``, read as the variables ``x1, y1, z1, ...``;
+        a sequence of names (``CustomHbondForce``: ``d1..d3, a1..a3``) allows exactly those, each read
+        as ``x<name>, y<name>, z<name>`` (``xd1, yd1, zd1``). ``.variables`` lists the coordinates,
+        not the particle names. ``pointdistance``, ``pointangle`` and ``pointdihedral`` of
+        coordinates are always available.
     :raises ExpressionError: At compile time on a syntax error, an unknown function or a wrong
         argument count; at call time on a variable the mapping lacks."""
     return CompiledExpression(text, functions or {}, particles)

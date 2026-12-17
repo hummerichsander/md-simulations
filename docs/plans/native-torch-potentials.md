@@ -456,7 +456,7 @@ tensor in the term's `meta`/`params`.
 Computed values in order (each `SingleParticle` or a pair sum into particle 1); energy terms likewise; all pair
 lists from `pair_list` per sample.
 
-### E11. `CustomHbondForce` (sonnet + review) — code
+### E11. `CustomHbondForce` (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/custom_hbond.py`,
   `src/md_simulations/torch_potentials/native/expressions/compile.py` (named particles), new `tests/torch_potentials/native/test_custom_hbond.py`.

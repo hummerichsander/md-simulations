@@ -253,12 +253,33 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   a value free of the pair value or three single values deep; the kernel returns the gradient, checked by
   finite differences instead. GBn2's neck term is a `step` of `r`, a jump in the energy, so
   finite-difference derivative checks of it need a small step near that boundary.
+- **Custom hydrogen-bond kernel.** `kernels/custom_hbond.py` covers `CustomHbondForce` (one term per
+  donor and per acceptor, none if either list is empty): the expression reads `distance`, `angle` and
+  `dihedral` of the particle names `d1, d2, d3, a1, a2, a3`, per-donor and per-acceptor parameters by
+  their own names, global parameters (default values) and `Discrete1D/2D/3DFunction` tables. Every donor
+  of a sample pairs with every acceptor of the same sample (built in the kernel, bipartite, since
+  `pair_list` pairs a sample's particles with themselves), minus the exclusions, which name a donor and
+  an acceptor by their index in the force's lists; donors and acceptors may share particles. With
+  `CutoffNonPeriodic` a pair counts when `|d1 - a1| < cutoff`, the cutoff acting on those two particles
+  only, however far the others are. `indices["atoms"]` is `(3, M)` with `is_donor` telling the rows apart;
+  an absent particle (`-1`; OpenMM requires only `d1` and `a1`) is filled with the row's first before
+  collation, so the offsets stay valid, and is never read. A donor's parameters sit in the donor rows and an
+  acceptor's in the acceptor rows (zero elsewhere); `excluded` is `(M, n_acceptors)`, per donor row the
+  excluded acceptors of its sample. `meta` holds the expression text, globals, parameter names, tables,
+  method, cutoff and the acceptor count, so all of them enter the collation key (systems with another
+  acceptor count form their own group). `CutoffPeriodic`, a name defined twice among the per-donor,
+  per-acceptor and global parameters, `Continuous*` tables, a name nothing defines and an expression that
+  reads a particle some donor or acceptor lacks (OpenMM segfaults there) raise `UnsupportedForceError`.
+  Parity covers a villin backbone (donors N/H/CA, acceptors O/C/CA, a `Discrete2D` table, exclusions, a
+  cutoff), placeholder particles, exclusions by index with shared particles and collation across samples.
 - **Geometry functions.** `compile_expression(text, functions, particles=k)` also reads
   `distance(p1, p2)`, `angle(p1, p2, p3)` (at `p2`, in `[0, π]`) and `dihedral(p1, p2, p3, p4)` (signed,
   in `(-π, π]`, the dihedral of the torsion kernels; all three come from `native/geometry.py`, which the kernels share) with particle names
   `p1..pk`; they are rewritten at compile time into `pointdistance(x1, y1, z1, x2, y2, z2)`,
   `pointangle(...)` (9 arguments) and `pointdihedral(...)` (12 arguments), so `variables` lists
-  coordinates, never `p1`. The point functions are always available. A name outside `p1..pk` or a
+  coordinates, never `p1`. `particles` may also be a sequence of names (`CustomHbondForce` passes
+  `d1..d3, a1..a3`), each read as the coordinates `x<name>, y<name>, z<name>` (`xd1, yd1, zd1`). The point
+  functions are always available. A name outside the allowed ones or a
   wrong count raises `ExpressionError`; without `particles`, `distance` is an unknown function.
   Distances and angles have a zero (not NaN) gradient at coincident points.
 - **Lepton expressions.** `native/expressions/` turns OpenMM's expression language into torch, for
