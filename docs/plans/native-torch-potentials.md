@@ -281,7 +281,7 @@ Each K ticket removes the skips of its classes in `test_parity.py`; its Done is 
 Energies: `k/2 (r − r0)²`, `k/2 (θ − θ0)²`, `k (1 + cos(nφ − φ0))`, `Σ C_n cos^n(φ − π)`. Angles via `atan2` of
 cross/dot products, never `acos`.
 
-### K6. CMAP torsions (sonnet + review) — code
+### K6. CMAP torsions (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/kernels/cmap.py`, new `tests/torch_potentials/native/test_cmap.py`.
 - **Read:** OpenMM `CMAPTorsionForce` docs (map grid from −π, row order).

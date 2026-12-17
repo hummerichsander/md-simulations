@@ -160,6 +160,16 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `indices["atoms"]` is `(k, M)`. Angles and dihedrals are `atan2` of cross and dot products with
   OpenMM's dihedral sign, never `acos`; norms have a zero gradient at zero length, so linear
   angles and zero-length bonds give finite gradients.
+- **CMAP kernel.** `kernels/cmap.py` covers `CMAPTorsionForce`. `from_force` reproduces OpenMM's
+  fit in float64: a periodic cubic spline along each axis of every map gives the node derivatives
+  `d/dφ`, `d/dψ`, `d²/dφdψ`, and each grid cell becomes a bicubic patch of 16 coefficients
+  (`c[i*4 + j]` multiplies `a^i b^j`, `a`, `b` the fractional position in the cell). The
+  `(Σ size², 16)` table of all maps is a per-force constant, so it sits in `meta` (and the collation
+  key) and each term holds only the `size` and `offset` of its map in `params`; `indices["atoms"]`
+  is `(8, M)`, the four φ atoms then the four ψ atoms. Measured against OpenMM, the grid is
+  `energy[i + size * j]` with the first angle fastest, node `i` at angle `2π i / size` (origin 0, not
+  −π), and the angles wrap, so ±π needs no special case. A map with fewer than three nodes raises
+  `UnsupportedForceError`.
 - **Parity tests.** `tests/torch_potentials/native/parity.py` holds the harness and builds seven
   unconstrained, non-periodic fixture systems once per process (alanine dipeptide from
   `tests/fixtures/ala2.pdb` and villin from OpenMM's `test.pdb` without water and ions, in
