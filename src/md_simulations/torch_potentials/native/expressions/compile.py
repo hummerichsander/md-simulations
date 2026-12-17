@@ -1,0 +1,266 @@
+"""Compile a Lepton expression into a torch function of named tensors.
+
+``compile_expression(text, functions)`` returns ``f(variables) -> Tensor`` where ``variables``
+maps each free name to a tensor (or float); all of them broadcast against each other and the
+result has the broadcast shape. Everything is differentiable to any order, and the semantics
+match OpenMM's Lepton: ``step(x)`` is 1 for ``x >= 0``, ``delta(x)`` is 1 only at exactly 0 and
+``select(c, a, b)`` is ``a`` when ``c != 0`` (the gradients of ``step`` and ``delta`` are zero)."""
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import torch
+from torch import Tensor
+
+from md_simulations.torch_potentials.native.expressions.parser import (
+    BinOp,
+    Call,
+    ExpressionError,
+    Neg,
+    Node,
+    Num,
+    Var,
+    free_names,
+    parse,
+)
+
+Value = Tensor | float
+Variables = Mapping[str, Value]
+Expression = Callable[[Variables], Tensor]
+
+
+def _tensor(x: Value, like: Tensor | None) -> Tensor:
+    """``x`` as a tensor of ``like``'s dtype and device (float64 on the CPU without ``like``)."""
+    if isinstance(x, Tensor):
+        return x
+    if like is None:
+        return torch.tensor(x, dtype=torch.float64)
+    return torch.tensor(x, dtype=like.dtype, device=like.device)
+
+
+def _unary(fn: Callable[[Tensor], Tensor]) -> Callable[..., Tensor]:
+    """Lift a one-tensor torch function to accept a float argument."""
+    return lambda x, like: fn(_tensor(x, like))
+
+
+def _binary(fn: Callable[[Tensor, Tensor], Tensor]) -> Callable[..., Tensor]:
+    """Lift a two-tensor torch function to accept float arguments."""
+    return lambda x, y, like: fn(_tensor(x, like), _tensor(y, like))
+
+
+def _step(x: Tensor) -> Tensor:
+    """1 where ``x >= 0`` else 0, with a zero gradient."""
+    return (x >= 0).to(x.dtype)
+
+
+def _delta(x: Tensor) -> Tensor:
+    """1 where ``x == 0`` else 0, with a zero gradient."""
+    return (x == 0).to(x.dtype)
+
+
+def _sec(x: Tensor) -> Tensor:
+    """Secant."""
+    return 1.0 / torch.cos(x)
+
+
+def _csc(x: Tensor) -> Tensor:
+    """Cosecant."""
+    return 1.0 / torch.sin(x)
+
+
+def _cot(x: Tensor) -> Tensor:
+    """Cotangent."""
+    return 1.0 / torch.tan(x)
+
+
+def _min(x: Tensor, y: Tensor) -> Tensor:
+    """Elementwise minimum; the gradient goes to the smaller argument (to ``x`` on a tie)."""
+    return torch.where(x <= y, x, y)
+
+
+def _max(x: Tensor, y: Tensor) -> Tensor:
+    """Elementwise maximum; the gradient goes to the larger argument (to ``x`` on a tie)."""
+    return torch.where(x >= y, x, y)
+
+
+_UNARY: dict[str, Callable[[Tensor], Tensor]] = {
+    "sqrt": torch.sqrt,
+    "exp": torch.exp,
+    "log": torch.log,
+    "sin": torch.sin,
+    "cos": torch.cos,
+    "sec": _sec,
+    "csc": _csc,
+    "tan": torch.tan,
+    "cot": _cot,
+    "asin": torch.asin,
+    "acos": torch.acos,
+    "atan": torch.atan,
+    "sinh": torch.sinh,
+    "cosh": torch.cosh,
+    "tanh": torch.tanh,
+    "erf": torch.erf,
+    "erfc": torch.erfc,
+    "step": _step,
+    "delta": _delta,
+    "square": torch.square,
+    "cube": lambda x: x * x * x,
+    "recip": torch.reciprocal,
+    "abs": torch.abs,
+    "floor": torch.floor,
+    "ceil": torch.ceil,
+}
+_BINARY: dict[str, Callable[[Tensor, Tensor], Tensor]] = {
+    "atan2": torch.atan2,
+    "min": _min,
+    "max": _max,
+}
+BUILTINS: frozenset[str] = frozenset((*_UNARY, *_BINARY, "select"))
+
+
+class _Context:
+    """One evaluation: the variables, the functions and the per-node result cache."""
+
+    def __init__(
+        self, env: Variables, functions: Mapping[str, Callable[..., Tensor]], like: Tensor | None
+    ):
+        self.env = env
+        self.functions = functions
+        self.like = like
+        self.cache: dict[int, Value] = {}
+
+    def derived(self, env: Variables) -> "_Context":
+        """A context over ``env`` with an empty cache (cached values depend on the variables)."""
+        return _Context(env, self.functions, self.like)
+
+
+def _evaluate(node: Node, ctx: _Context) -> Value:
+    """Evaluate ``node`` in ``ctx``, once per shared subtree."""
+    key = id(node)
+    if key in ctx.cache:
+        return ctx.cache[key]
+    value = _dispatch(node, ctx)
+    ctx.cache[key] = value
+    return value
+
+
+def _dispatch(node: Node, ctx: _Context) -> Value:
+    """Evaluate one node, its operands first."""
+    if isinstance(node, Num):
+        return node.value
+    if isinstance(node, Var):
+        try:
+            return ctx.env[node.name]
+        except KeyError:
+            raise ExpressionError(f"no value for variable {node.name!r}") from None
+    if isinstance(node, Neg):
+        return -_evaluate(node.operand, ctx)
+    if isinstance(node, BinOp):
+        left = _evaluate(node.left, ctx)
+        right = _evaluate(node.right, ctx)
+        if node.op == "+":
+            return left + right
+        if node.op == "-":
+            return left - right
+        if node.op == "*":
+            return left * right
+        if node.op == "/":
+            if not isinstance(left, Tensor) and not isinstance(right, Tensor):
+                right = _tensor(right, ctx.like)
+            return left / right
+        if not isinstance(left, Tensor):
+            left = _tensor(left, ctx.like)
+        return torch.pow(left, right)
+    assert isinstance(node, Call)
+    if node.name == "select":
+        return _select(node, ctx)
+    args = [_evaluate(arg, ctx) for arg in node.args]
+    if node.name in ctx.functions:
+        return ctx.functions[node.name](*[_tensor(a, ctx.like) for a in args])
+    if node.name in _UNARY:
+        return _UNARY[node.name](_tensor(args[0], ctx.like))
+    return _BINARY[node.name](_tensor(args[0], ctx.like), _tensor(args[1], ctx.like))
+
+
+def _guarded(node: Node, mask: Tensor, ctx: _Context) -> Tensor:
+    """Evaluate a ``select`` branch with the deselected entries moved to a point where it is regular.
+
+    ``where`` alone gives a NaN gradient when the deselected branch is singular there
+    (``select(x, 1/x, 0)`` at ``x = 0``): the zero cotangent times an infinite derivative.
+    Every variable with more than one element is therefore replaced, where ``mask`` is false,
+    by its value at the first selected entry, so the branch only sees points that some
+    selected entry already evaluates."""
+    env: dict[str, Value] = {}
+    for name, value in ctx.env.items():
+        if isinstance(value, Tensor) and value.numel() > 1:
+            shape = torch.broadcast_shapes(value.shape, mask.shape)
+            full, keep = value.expand(shape), mask.expand(shape).reshape(-1)
+            safe = full.reshape(-1)[torch.argmax(keep.to(torch.int8))]
+            value = torch.where(keep.reshape(shape), full, safe)
+        env[name] = value
+    return _tensor(_evaluate(node, ctx.derived(env)), ctx.like)
+
+
+def _select(node: Call, ctx: _Context) -> Value:
+    """``select(c, a, b)``: ``a`` where ``c != 0``, else ``b``; only the selected branch is differentiated."""
+    cond = _tensor(_evaluate(node.args[0], ctx), ctx.like)
+    mask = cond != 0
+    if mask.numel() == 1:
+        return _evaluate(node.args[1] if bool(mask) else node.args[2], ctx)
+    take_a, take_b = bool(mask.any()), not bool(mask.all())
+    if not take_b:
+        return _guarded(node.args[1], mask, ctx)
+    if not take_a:
+        return _guarded(node.args[2], ~mask, ctx)
+    return torch.where(mask, _guarded(node.args[1], mask, ctx), _guarded(node.args[2], ~mask, ctx))
+
+
+class CompiledExpression:
+    """A compiled Lepton expression: call it with ``{name: tensor | float}``; ``variables`` lists the names it reads."""
+
+    def __init__(self, text: str, functions: Mapping[str, Callable[..., Tensor]]) -> None:
+        self.text = text
+        self.functions = dict(functions)
+        self.tree = parse(text)
+        _check_calls(self.tree, self.functions, set())
+        self.variables: tuple[str, ...] = tuple(sorted(free_names(self.tree)))
+
+    def __call__(self, variables: Variables) -> Tensor:
+        """Evaluate with ``variables`` broadcast against each other."""
+        like = next((v for v in variables.values() if isinstance(v, Tensor)), None)
+        return _tensor(_evaluate(self.tree, _Context(variables, self.functions, like)), like)
+
+
+def compile_expression(
+    text: str, functions: Mapping[str, Callable[..., Tensor]] | None = None
+) -> CompiledExpression:
+    """Compile a Lepton expression into a callable of ``{name: tensor | float}``.
+
+    :param functions: Extra functions by name (tabulated and geometry functions), called with
+        the evaluated arguments as tensors; one that shares a built-in's name replaces it.
+    :raises ExpressionError: At compile time on a syntax error, an unknown function or a wrong
+        argument count; at call time on a variable the mapping lacks."""
+    return CompiledExpression(text, functions or {})
+
+
+def _check_calls(node: Node, functions: Mapping[str, Any], seen: set[int]) -> None:
+    """Reject unknown function names and wrong argument counts anywhere in the tree."""
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, Neg):
+        _check_calls(node.operand, functions, seen)
+    elif isinstance(node, BinOp):
+        _check_calls(node.left, functions, seen)
+        _check_calls(node.right, functions, seen)
+    elif isinstance(node, Call):
+        arity = {"select": 3, **dict.fromkeys(_UNARY, 1), **dict.fromkeys(_BINARY, 2)}
+        if node.name not in functions:
+            if node.name not in arity:
+                raise ExpressionError(f"unknown function {node.name!r}")
+            if len(node.args) != arity[node.name]:
+                raise ExpressionError(
+                    f"{node.name} takes {arity[node.name]} argument(s), got {len(node.args)}"
+                )
+        for arg in node.args:
+            _check_calls(arg, functions, seen)

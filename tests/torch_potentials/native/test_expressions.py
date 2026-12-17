@@ -1,0 +1,510 @@
+"""Lepton parser and torch compiler: every operator, built-in and definition against OpenMM's own evaluation."""
+
+import numpy as np
+import pytest
+import torch
+
+from md_simulations.torch_potentials.native.expressions import (
+    ExpressionError,
+    compile_expression,
+    free_names,
+    parse,
+)
+
+RTOL = 1e-12
+ATOL = 1e-14
+BUILTIN_NAMES = (
+    "sqrt exp log sin cos sec csc tan cot asin acos atan atan2 sinh cosh tanh erf erfc "
+    "step delta square cube recip min max abs floor ceil select"
+).split()
+
+# Obc2 and GBn2 strings of openmm/app/data/implicit (Finding 3), as built by the AMBER engine.
+OBC2_I = (
+    "select(step(r+sr2-or1), 0.5*(1/L-1/U+0.25*(r-sr2^2/r)*(1/(U^2)-1/(L^2))+0.5*log(L/U)/r), 0);"
+    "U=r+sr2;L=max(or1, D);D=abs(r-sr2)"
+)
+OBC2_B = "1/(1/or-tanh(psi-0.8*psi^2+4.85*psi^3)/radius);psi=I*or; radius=or+offset; offset=0.009"
+GB_SELF = (
+    "-0.5*138.935485*(1/soluteDielectric-1/solventDielectric)*charge^2/B; solventDielectric=78.5; "
+    "soluteDielectric=1; kappa=0; offset=0.008999999999999999; cutoff=2"
+)
+GB_SURFACE = (
+    "28.3919551*(radius+0.14)^2*(radius/B)^6; radius=or+offset; solventDielectric=78.5; "
+    "soluteDielectric=1; kappa=0; offset=0.008999999999999999; cutoff=2"
+)
+GB_PAIR = (
+    "-138.935485*(1/soluteDielectric-1/solventDielectric)*charge1*charge2*(1/f-0.5);"
+    "f=sqrt(r^2+B1*B2*exp(-r^2/(4*B1*B2))); solventDielectric=78.5; soluteDielectric=1; "
+    "kappa=0; offset=0.008999999999999999; cutoff=2"
+)
+GBN2_I = (
+    "Ivdw+neckScale*Ineck;Ineck=step(radius1+radius2+neckCut-r)*getm0(radindex1,radindex2)/"
+    "(1+100*(r-getd0(radindex1,radindex2))^2+0.3*1000000*(r-getd0(radindex1,radindex2))^6);"
+    "Ivdw=select(step(r+sr2-or1), 0.5*(1/L-1/U+0.25*(r-sr2^2/r)*(1/(U^2)-1/(L^2))+0.5*log(L/U)/r), 0);"
+    "U=r+sr2;L=max(or1, D);D=abs(r-sr2);radius1=or1+offset; radius2=or2+offset;"
+    "neckScale=0.826836; neckCut=0.68; offset=0.0195141"
+)
+GBN2_B = "1/(1/or-tanh(alpha*psi-beta*psi^2+gamma*psi^3)/radius);psi=I*or; radius=or+offset; offset=0.0195141"
+GBN2_PAIR = (
+    "-138.935485*(1/soluteDielectric-1/solventDielectric)*charge1*charge2/f;"
+    "f=sqrt(r^2+B1*B2*exp(-r^2/(4*B1*B2))); solventDielectric=78.5; soluteDielectric=1; kappa=0; "
+    "offset=0.0195141"
+)
+CHARMM_BOND = "4*epsilon*((sigma/r)^12-(sigma/r)^6)"
+CHARMM_TORSION = "k*(theta-theta0)^2"
+CHARMM_NONBONDED = "acoef(type1, type2)/r^12 - bcoef(type1, type2)/r^6;"
+
+TABLE_SIZE = 4
+_RNG = np.random.default_rng(2)
+TABLE_NAMES = (("getm0", "m0"), ("getd0", "d0"), ("acoef", "acoef"), ("bcoef", "bcoef"))
+TABLES = {
+    name: _RNG.uniform(0.1, 2.0, TABLE_SIZE * TABLE_SIZE) for name in ("m0", "d0", "acoef", "bcoef")
+}
+
+
+def _lookup(name: str):
+    """A native ``Discrete2DFunction``: the value at the rounded index pair, first index fastest."""
+    table = torch.tensor(TABLES[name[3:] if name.startswith("get") else name])
+
+    def lookup(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        return table[torch.floor(x + 0.5).long() + TABLE_SIZE * torch.floor(y + 0.5).long()]
+
+    return lookup
+
+
+FUNCTIONS = {
+    "getm0": _lookup("getm0"),
+    "getd0": _lookup("getd0"),
+    "acoef": _lookup("acoef"),
+    "bcoef": _lookup("bcoef"),
+}
+
+
+def _openmm_values(text: str, points: dict[str, list[float]]) -> np.ndarray:
+    """OpenMM's value of ``text`` per sample: a two-particle bond force, variables as globals.
+
+    ``r`` is the distance of the pair. An expression without tabulated functions runs in a
+    ``CustomBondForce``; one with them (``CustomBondForce`` takes none) in a two-particle
+    ``CustomCompoundBondForce`` with ``r = distance(p1, p2)`` appended, the ``Discrete2DFunction``
+    tables of ``TABLES`` attached under their names."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    n = len(next(iter(points.values())))
+    tables = [(name, key) for name, key in TABLE_NAMES if name in text]
+    if tables:
+        suffix = "r=distance(p1,p2)" if "r" in points else ""
+        force = openmm.CustomCompoundBondForce(2, text.rstrip().rstrip(";") + ";" + suffix)
+        for name, key in tables:
+            force.addTabulatedFunction(
+                name, openmm.Discrete2DFunction(TABLE_SIZE, TABLE_SIZE, TABLES[key].tolist())
+            )
+        force.addBond([0, 1], [])
+    else:
+        force = openmm.CustomBondForce(text)
+        force.addBond(0, 1, [])
+    for name in points:
+        if name != "r":
+            force.addGlobalParameter(name, 0.0)
+    system = openmm.System()
+    system.addParticle(1.0)
+    system.addParticle(1.0)
+    system.addForce(force)
+    context = openmm.Context(
+        system, openmm.VerletIntegrator(0.001), openmm.Platform.getPlatformByName("Reference")
+    )
+    out = np.empty(n)
+    for i in range(n):
+        for name, values in points.items():
+            if name != "r":
+                context.setParameter(name, values[i])
+        distance = points["r"][i] if "r" in points else 1.0
+        context.setPositions([openmm.Vec3(0, 0, 0), openmm.Vec3(distance, 0, 0)])
+        out[i] = context.getState(getEnergy=True).getPotentialEnergy()._value
+    return out
+
+
+def assert_matches_openmm(text: str, points: dict[str, list[float]]) -> None:
+    """The compiled ``text`` equals OpenMM's value at every point (``rtol=1e-12``, NaN equal to NaN)."""
+    expected = _openmm_values(text, points)
+    got = compile_expression(text, FUNCTIONS)({k: torch.tensor(v) for k, v in points.items()})
+    expected = torch.tensor(expected)
+    torch.testing.assert_close(
+        torch.broadcast_to(got, expected.shape),
+        expected,
+        rtol=RTOL,
+        atol=ATOL,
+        equal_nan=True,
+        msg=lambda m: f"{text}\n{m}",
+    )
+
+
+def _draw(
+    spec: dict[str, tuple[float, float]], n: int = 12, seed: int = 0
+) -> dict[str, list[float]]:
+    """``n`` uniform samples per variable from its ``(low, high)`` range."""
+    rng = np.random.default_rng(seed)
+    return {name: rng.uniform(lo, hi, n).tolist() for name, (lo, hi) in spec.items()}
+
+
+XY = {"x": (-2.0, 2.0), "y": (0.3, 2.5)}
+
+OPERATORS = [
+    "x+y",
+    "x-y",
+    "x*y",
+    "x/y",
+    "y^x",
+    "x-y-x",
+    "x/y/y",
+    "x-y+x",
+    "x*y/y",
+    "x+y*x",
+    "(x+y)*x",
+    "x/(y+1)",
+    "-x^2",
+    "-x*y",
+    "-2^2",
+    "2^3^2",
+    "2^-1",
+    "2^-y^2",
+    "y^-x^2",
+    "-y^-x",
+    "x^-1^2",
+    "2*-x",
+    "x- -y",
+    "--x",
+    "1/-x",
+    "-1/y^2",
+    "-(x)^2",
+    "(-x)^2",
+    "2*3^2",
+    "y^x^2",
+    "(y^x)^2",
+    "-x^3",
+    "x^3",
+    "x^2",
+    "x^4",
+    "x^0",
+    "y^0.5",
+    "y^-0.5",
+    "1e2+.5+5.",
+    "1e-3*x",
+    "2 ^ 3 * 2",
+    "x   +   y",
+]
+
+
+@pytest.mark.parametrize("text", OPERATORS)
+def test_operators(text: str) -> None:
+    """Each operator, the right associativity of ``^`` and the binding of a prefix minus match OpenMM."""
+    assert_matches_openmm(text, _draw(XY))
+
+
+UNARY_DOMAINS = {
+    "sqrt": (0.0, 3.0),
+    "exp": (-3.0, 3.0),
+    "log": (0.1, 5.0),
+    "sin": (-4.0, 4.0),
+    "cos": (-4.0, 4.0),
+    "sec": (-1.2, 1.2),
+    "csc": (0.2, 2.9),
+    "tan": (-1.2, 1.2),
+    "cot": (0.2, 2.9),
+    "asin": (-0.99, 0.99),
+    "acos": (-0.99, 0.99),
+    "atan": (-5.0, 5.0),
+    "sinh": (-3.0, 3.0),
+    "cosh": (-3.0, 3.0),
+    "tanh": (-3.0, 3.0),
+    "erf": (-3.0, 3.0),
+    "erfc": (-3.0, 3.0),
+    "step": (-2.0, 2.0),
+    "delta": (-2.0, 2.0),
+    "square": (-3.0, 3.0),
+    "cube": (-3.0, 3.0),
+    "recip": (0.2, 4.0),
+    "abs": (-3.0, 3.0),
+    "floor": (-3.0, 3.0),
+    "ceil": (-3.0, 3.0),
+}
+
+
+@pytest.mark.parametrize("name", sorted(UNARY_DOMAINS))
+def test_unary_functions(name: str) -> None:
+    """Every one-argument built-in equals OpenMM's over its domain."""
+    assert_matches_openmm(f"{name}(x)", _draw({"x": UNARY_DOMAINS[name]}))
+    assert_matches_openmm(
+        f"2*{name}(x/2)+y", _draw({"x": UNARY_DOMAINS[name], "y": (0.0, 1.0)}, seed=1)
+    )
+
+
+@pytest.mark.parametrize("name", ["atan2", "min", "max"])
+def test_binary_functions(name: str) -> None:
+    """``atan2``, ``min`` and ``max`` equal OpenMM's, including a tie."""
+    assert_matches_openmm(f"{name}(x, y)", _draw(XY))
+    assert_matches_openmm(f"{name}(x, y)", {"x": [1.5, -1.0, 0.0], "y": [1.5, -1.0, 0.0]})
+
+
+def test_select() -> None:
+    """``select(c, a, b)`` is ``a`` for every non-zero ``c`` (tiny and negative included), ``b`` for 0."""
+    c = [0.0, 1e-300, -1.0, 1.0, 5.0, -1e-300, 0.0, 2.0]
+    points = {"c": c, "x": list(range(1, 9)), "y": [10.0 * i for i in range(1, 9)]}
+    assert_matches_openmm("select(c, x, y)", points)
+    assert_matches_openmm("select(c, x, y)*2+select(step(x-4), y, c)", points)
+    assert_matches_openmm("select(1, x, y)+select(0, x, y)", points)
+
+
+def test_step_and_delta_at_the_boundary() -> None:
+    """``step(0)`` is 1, ``step`` of the smallest negative double 0, and ``delta`` is 1 only at exactly 0.
+
+    OpenMM's Reference platform answers 0 for both at ``-0.0`` (measured); the compiler follows IEEE, where
+    ``-0.0 == 0``, and is not compared there."""
+    x = [0.0, 1e-300, -1e-300, 1e-16, -1e-16, 1.0, -1.0, float(np.finfo(float).tiny), -5e-324]
+    assert_matches_openmm("step(x)", {"x": x})
+    assert_matches_openmm("delta(x)", {"x": x})
+    assert_matches_openmm("step(x)+3*delta(x)+step(x-1)", {"x": x})
+    got = compile_expression("step(x)")({"x": torch.tensor([0.0, -0.0, -1e-300])})
+    assert got.tolist() == [1.0, 1.0, 0.0]
+    got = compile_expression("delta(x)")({"x": torch.tensor([0.0, -0.0, 1e-300])})
+    assert got.tolist() == [1.0, 1.0, 0.0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a;a=1+b;b=2",
+        "a*b+x;b=a+1;a=x^2",
+        "a+b+c;a=x*b;b=y/c;c=2+x^2",
+        "x*(a+a);a=y+1",
+        "5;",
+        "x+1 ; ",
+        "a/b; a = x+1 ;  b = y*y+1;",
+        "step(a)*b;a=x-1;b=y",
+    ],
+)
+def test_definitions(text: str) -> None:
+    """``;`` definitions (each may use those written after it) are substituted; a trailing ``;`` is allowed."""
+    assert_matches_openmm(text, _draw(XY))
+
+
+def test_definition_order_is_free() -> None:
+    """A definition may use one written before it, which Lepton itself rejects, and the value is the same."""
+    f = compile_expression("a*b;a=3;b=a+1")
+    assert f({}).item() == 12.0
+    assert compile_expression("a*b;b=a+1;a=3")({}).item() == 12.0
+
+
+def test_definition_cycles() -> None:
+    """A definition that depends on itself, directly or through another, is an error naming the cycle."""
+    with pytest.raises(ExpressionError, match="recursive definition a -> a"):
+        parse("a+1;a=a*2")
+    with pytest.raises(ExpressionError, match=r"a -> b -> a|b -> a -> b"):
+        parse("a;a=b+1;b=a+1")
+    with pytest.raises(ExpressionError, match="recursive"):
+        parse("1;a=b;b=c;c=a")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("", "empty"),
+        ("  ;a=1", "empty"),
+        ("+x", "unexpected"),
+        ("1 +", "more input"),
+        ("(1+2", "expected"),
+        ("2^3!", "unexpected text"),
+        ("1 2", "unexpected"),
+        ("x;a=", "bad definition"),
+        ("x;a=1;a=2", "defined twice"),
+        ("x;1=2", "bad definition"),
+        ("f(1,)", "unexpected"),
+        ("f()", "unexpected"),
+    ],
+)
+def test_parse_errors(text: str, message: str) -> None:
+    """Malformed input raises ``ExpressionError`` rather than guessing."""
+    with pytest.raises(ExpressionError, match=message):
+        parse(text)
+
+
+def test_compile_errors() -> None:
+    """An unknown function or a wrong argument count fails at compile time, a missing variable at call time."""
+    with pytest.raises(ExpressionError, match="unknown function 'foo'"):
+        compile_expression("foo(x)")
+    with pytest.raises(ExpressionError, match="sqrt takes 1 argument"):
+        compile_expression("sqrt(x, y)")
+    with pytest.raises(ExpressionError, match="select takes 3"):
+        compile_expression("select(x, y)")
+    assert (
+        compile_expression("foo(x)", {"foo": lambda a: 2 * a})({"x": torch.tensor(3.0)}).item()
+        == 6.0
+    )
+    with pytest.raises(ExpressionError, match="no value for variable 'y'"):
+        compile_expression("x+y")({"x": torch.tensor(1.0)})
+
+
+def test_names_and_functions() -> None:
+    """``variables`` lists the free names (definitions and functions excluded); a supplied function wins over a built-in."""
+    f = compile_expression("a*getm0(i, j)+x;a=y^2", FUNCTIONS)
+    assert f.variables == ("i", "j", "x", "y")
+    assert free_names(parse("f(a)+b;b=c")) == {"a", "c"}
+    assert (
+        compile_expression("abs(x)", {"abs": lambda a: a + 100})({"x": torch.tensor(1.0)}).item()
+        == 101.0
+    )
+
+
+def test_constants_only_and_dtypes() -> None:
+    """A constant expression gives a 0-d tensor; the variables' dtype and shape carry through."""
+    assert compile_expression("2^3^2")({}).item() == 512.0
+    assert compile_expression("1/4")({}).dtype == torch.float64
+    x = torch.linspace(1, 2, 5, dtype=torch.float32)
+    out = compile_expression("sqrt(x)+2*x^2-1/x")({"x": x})
+    assert out.dtype == torch.float32 and out.shape == (5,)
+    grid = compile_expression("a*b")({"a": torch.ones(3, 1), "b": torch.ones(1, 4)})
+    assert grid.shape == (3, 4)
+    assert compile_expression("x+3")({"x": 2.0}).item() == 5.0
+
+
+def test_shared_subtrees_evaluate_once() -> None:
+    """A definition used many times is one node, so a function it calls runs once per evaluation."""
+    calls = []
+
+    def counting(a: torch.Tensor) -> torch.Tensor:
+        calls.append(1)
+        return a
+
+    f = compile_expression("g+g*g+g^2;g=probe(x)", {"probe": counting})
+    f({"x": torch.tensor(2.0)})
+    assert len(calls) == 1
+
+
+def test_obc2_strings() -> None:
+    """The OBC2 computed values ``I`` and ``B`` and its three energy terms equal OpenMM's, inside and outside the descreening cutoff."""
+    r = (0.05, 1.2)
+    assert_matches_openmm(OBC2_I, _draw({"r": r, "sr2": (0.05, 0.18), "or1": (0.08, 0.2)}, 40))
+    assert_matches_openmm(OBC2_B, _draw({"I": (0.5, 6.0), "or": (0.08, 0.2)}, 20))
+    assert_matches_openmm(GB_SELF, _draw({"B": (0.1, 0.9), "charge": (-1.0, 1.0)}))
+    assert_matches_openmm(GB_SURFACE, _draw({"B": (0.1, 0.9), "or": (0.08, 0.2)}))
+    assert_matches_openmm(
+        GB_PAIR,
+        _draw(
+            {
+                "r": (0.1, 1.5),
+                "B1": (0.1, 0.9),
+                "B2": (0.1, 0.9),
+                "charge1": (-1, 1),
+                "charge2": (-1, 1),
+            }
+        ),
+    )
+
+
+def test_gbn2_strings() -> None:
+    """The GBn2 computed values (two discrete tables, the neck term) and pair term equal OpenMM's."""
+    indices = {
+        "radindex1": [float(i % TABLE_SIZE) for i in range(30)],
+        "radindex2": [float((i // 3) % TABLE_SIZE) for i in range(30)],
+    }
+    points = _draw(
+        {"r": (0.05, 1.0), "sr2": (0.05, 0.18), "or1": (0.08, 0.2), "or2": (0.08, 0.2)}, 30
+    )
+    assert_matches_openmm(GBN2_I, {**points, **indices})
+    assert_matches_openmm(
+        GBN2_B,
+        _draw(
+            {
+                "I": (0.5, 6.0),
+                "or": (0.08, 0.2),
+                "alpha": (0.7, 1.1),
+                "beta": (0.0, 0.5),
+                "gamma": (1.0, 2.5),
+            },
+            20,
+        ),
+    )
+    assert_matches_openmm(
+        GBN2_PAIR,
+        _draw(
+            {
+                "r": (0.1, 1.5),
+                "B1": (0.1, 0.9),
+                "B2": (0.1, 0.9),
+                "charge1": (-1, 1),
+                "charge2": (-1, 1),
+            }
+        ),
+    )
+
+
+def test_charmm_strings() -> None:
+    """The CHARMM36 custom bond, torsion and nonbonded expressions (``Discrete2DFunction`` tables) equal OpenMM's."""
+    assert_matches_openmm(
+        CHARMM_BOND, _draw({"r": (0.1, 0.9), "epsilon": (0.1, 1.0), "sigma": (0.2, 0.4)})
+    )
+    assert_matches_openmm(
+        CHARMM_TORSION, _draw({"theta": (-3.0, 3.0), "theta0": (-3.0, 3.0), "k": (1.0, 100.0)})
+    )
+    types = {
+        "type1": [float(i % TABLE_SIZE) for i in range(16)],
+        "type2": [float(i // TABLE_SIZE) for i in range(16)],
+    }
+    assert_matches_openmm(CHARMM_NONBONDED, {**_draw({"r": (0.2, 1.0)}, 16), **types})
+
+
+def test_select_gradient_finite() -> None:
+    """The branch ``select`` does not choose never feeds a NaN or infinite gradient back, at any order."""
+    x = torch.tensor([0.0, 0.5, 0.0, 2.0, -1.0], requires_grad=True)
+    for text, expected in (
+        ("select(x, 1/x, 0)", [0.0, -4.0, 0.0, -0.25, -1.0]),
+        ("select(step(x-1), sqrt(x-1), 0)", [0.0, 0.0, 0.0, 0.5, 0.0]),
+        ("select(step(x-1), log(x-1), 0)", [0.0, 0.0, 0.0, 1.0, 0.0]),
+    ):
+        y = compile_expression(text)({"x": x})
+        (g,) = torch.autograd.grad(y.sum(), x, create_graph=True)
+        (h,) = torch.autograd.grad(g.sum(), x)
+        assert torch.isfinite(g).all() and torch.isfinite(h).all(), text
+        torch.testing.assert_close(
+            g, torch.tensor(expected), msg=lambda m, text=text: f"{text}\n{m}"
+        )
+
+
+def test_select_gradient_all_or_none_selected() -> None:
+    """A condition true everywhere or nowhere evaluates one branch only and keeps its gradient."""
+    x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+    (g,) = torch.autograd.grad(compile_expression("select(x, x^2, 1/0)")({"x": x}).sum(), x)
+    torch.testing.assert_close(g, 2 * x.detach())
+    (g,) = torch.autograd.grad(compile_expression("select(x-x, 1/0, x^3)")({"x": x}).sum(), x)
+    torch.testing.assert_close(g, 3 * x.detach() ** 2)
+
+
+def test_obc2_descreening_gradient_finite() -> None:
+    """The OBC2 ``I`` gradient is finite on both sides of its ``step`` and where ``r`` equals ``sr2``."""
+    f = compile_expression(OBC2_I)
+    r = torch.tensor([0.02, 0.1, 0.1, 0.3, 0.8], dtype=torch.float64, requires_grad=True)
+    other = {
+        "sr2": torch.tensor([0.1, 0.1, 0.05, 0.1, 0.1]),
+        "or1": torch.tensor([0.15, 0.12, 0.2, 0.1, 0.1]),
+    }
+    y = f({"r": r, **other})
+    (g,) = torch.autograd.grad(y.sum(), r, create_graph=True)
+    (h,) = torch.autograd.grad(g.sum(), r)
+    assert torch.isfinite(y).all() and torch.isfinite(g).all() and torch.isfinite(h).all()
+
+
+def test_gradients_match_finite_differences() -> None:
+    """First and second derivatives of a smooth expression pass torch's ``gradcheck`` and ``gradgradcheck``."""
+    f = compile_expression(
+        "x^3*exp(-y)/(1+x^2) + atan2(x, y) + erf(x*y) - sqrt(y)*sinh(x)^2 + 2^x - cot(y)"
+    )
+    x = torch.tensor([0.3, 0.9, -0.5], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([1.1, 0.7, 1.9], dtype=torch.float64, requires_grad=True)
+    assert torch.autograd.gradcheck(lambda a, b: f({"x": a, "y": b}), (x, y))
+    assert torch.autograd.gradgradcheck(lambda a, b: f({"x": a, "y": b}), (x, y))
+
+
+def test_step_and_delta_have_zero_gradient() -> None:
+    """``step``, ``delta``, ``floor`` and ``ceil`` pass no gradient, as in OpenMM's force."""
+    x = torch.tensor([-1.0, 0.0, 0.5, 2.0], dtype=torch.float64, requires_grad=True)
+    y = compile_expression("step(x)*x + 5*delta(x) + floor(x) + ceil(x)")({"x": x})
+    (g,) = torch.autograd.grad(y.sum(), x)
+    assert g.tolist() == [0.0, 1.0, 1.0, 1.0]

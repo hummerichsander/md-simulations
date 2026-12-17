@@ -340,7 +340,7 @@ exceptions are an indexed term with their own `chargeProd, σ, ε`.
 
 ## E. The `Custom*` expression compiler and kernels
 
-### E5. Lepton parser and torch compiler (sonnet + review) — code
+### E5. Lepton parser and torch compiler (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/expressions/{__init__,parser,compile}.py`, new
   `tests/torch_potentials/native/test_expressions.py`.

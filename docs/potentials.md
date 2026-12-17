@@ -190,6 +190,24 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   computes (checked by parity, `test_exceptions_cutoff`; other platforms were not compared). A
   periodic method (`CutoffPeriodic`, Ewald, PME, LJPME) or parameter offsets raise
   `UnsupportedForceError`.
+- **Lepton expressions.** `native/expressions/` turns OpenMM's expression language into torch, for
+  the `Custom*` kernels. `parse(text)` is a recursive-descent parser (`+ - * /` left associative, `^`
+  right associative and tighter than `*`, a prefix `-` taking the whole power after it, so
+  `-x^2 = -(x^2)` and `2^-x^2 = 2^(-(x^2))`, no prefix `+`); `expr; a = ...; b = ...` definitions
+  are substituted as one shared subtree each, in any order (Lepton itself only lets a definition use
+  those written after it), and a cycle raises `ExpressionError`. `compile_expression(text,
+  functions=None)` returns a `CompiledExpression`, called with `{name: tensor | float}` (values
+  broadcast, the dtype and device are the tensors'), whose `variables` lists the free names.
+  Built-ins: `sqrt exp log sin cos sec csc tan cot asin acos atan atan2 sinh cosh tanh erf erfc step
+  delta square cube recip min max abs floor ceil select`; `functions` supplies tabulated and geometry
+  functions by name. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
+  is `a` for any `c != 0`; `step`, `delta`, `floor` and `ceil` have a zero gradient. `select`
+  evaluates each branch with the entries it does not choose moved to the first chosen entry's
+  variable values, so a singular unchosen branch (`select(x, 1/x, 0)` at 0) gives no NaN gradient;
+  it costs a host sync per `select`. OpenMM's Reference platform returns 0 for `step(-0.0)` and
+  `delta(-0.0)`; the compiler follows IEEE (`-0.0 == 0`). Parity is measured through a two-particle
+  `CustomBondForce` (a `CustomCompoundBondForce` where tables are needed) with the variables as
+  global parameters, `rtol=1e-12`.
 - **Parity tests.** `tests/torch_potentials/native/parity.py` holds the harness and builds seven
   unconstrained, non-periodic fixture systems once per process (alanine dipeptide from
   `tests/fixtures/ala2.pdb` and villin from OpenMM's `test.pdb` without water and ions, in
