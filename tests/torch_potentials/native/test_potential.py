@@ -1,4 +1,5 @@
-"""``NativePotential`` and ``build_potential(backend=...)``: the native route behind ``PotentialLike``."""
+"""``NativePotential`` and ``build_potential(backend=...)``: the native route behind
+``PotentialLike``."""
 
 import logging
 from pathlib import Path
@@ -28,7 +29,8 @@ FORCEFIELD = ["amber14-all.xml", "implicit/gbn2.xml"]
 
 
 def _config(**fields) -> AmberConfig:
-    """An implicit-solvent AMBER config for the ala2 fixture, unconstrained like a scoring potential."""
+    """An implicit-solvent AMBER config for the ala2 fixture, unconstrained like a scoring
+    potential."""
     options = dict(
         system="ala2",
         output_subdir="ala2",
@@ -53,7 +55,8 @@ def ala2(fixture_systems):
 
 @pytest.fixture(scope="module")
 def built():
-    """The engine's own system for the fixture config (hydrogens as it adds them): mdtraj topology, nm positions."""
+    """The engine's own system for the fixture config (hydrogens as it adds them): mdtraj
+    topology, nm positions."""
     config = _config()
     system = build_engine(config, FIXTURES, logging.getLogger("test")).build_system()
     return md.Topology.from_openmm(system.topology), np.array(
@@ -62,7 +65,8 @@ def built():
 
 
 def test_satisfies_potential_like_and_handles_both_shapes(ala2) -> None:
-    """One frame gives a scalar, a batch ``(F,)``, equal frame by frame; the unit cell is rejected."""
+    """One frame gives a scalar, a batch ``(F,)``, equal frame by frame; a unit cell is
+    rejected."""
     top, spec, conformers = ala2
     pot = NativePotential(spec, top)
     assert isinstance(pot, PotentialLike)
@@ -108,7 +112,8 @@ def test_forces_are_the_negative_gradient_and_twice_differentiable(ala2) -> None
 
 
 def test_follows_input_dtype_and_to_pins_it(ala2) -> None:
-    """Float32 input gives a float32 energy; ``to(dtype=...)`` pins the evaluation and casts back."""
+    """Float32 input gives a float32 energy; ``to(dtype=...)`` pins the evaluation and casts
+    back."""
     top, spec, conformers = ala2
     pot = NativePotential(spec, top)
     x = torch.tensor(conformers[0])
@@ -124,7 +129,8 @@ def test_follows_input_dtype_and_to_pins_it(ala2) -> None:
 
 
 def test_batch_cache_per_frame_count_device_and_dtype(ala2) -> None:
-    """A collated batch is reused for the same frame count, device and dtype, and not across them."""
+    """A collated batch is reused for the same frame count, device and dtype, and not across
+    them."""
     top, spec, conformers = ala2
     pot = NativePotential(spec, top)
     x = torch.tensor(conformers)
@@ -164,8 +170,8 @@ def test_to_clears_cache(ala2) -> None:
 
 
 def test_amber_implicit_config_gives_native_potential_equal_to_ase(built) -> None:
-    """``build_potential`` returns the native potential for an implicit-solvent config, equal to the ASE one
-    on OpenMM's double-precision Reference platform."""
+    """``build_potential`` returns the native potential for an implicit-solvent config, equal to
+    the ASE one on OpenMM's double-precision Reference platform."""
     top, pos = built
     config = _config()
     native = build_potential(top, config, data_root=FIXTURES)
@@ -213,13 +219,16 @@ def test_force_groups_select_ase_and_native_refuses_them(built) -> None:
 
 
 def test_other_engines_and_unknown_backend(built) -> None:
-    """An engine with no native scoring system stays off the native route; an unknown backend raises."""
+    """An engine with no native scoring system stays off the native route; an unknown backend
+    raises."""
     top, _ = built
     config = AwsemConfig(system="t", output_subdir="t", input_pdb="a.pdb")
     with pytest.raises(NotImplementedError, match="awsem"):
         build_potential(top, config, data_root=FIXTURES, backend="native")
     with pytest.raises(ValueError, match="backend must be"):
-        build_potential(top, _config(), data_root=FIXTURES, backend="torch")  # type: ignore[arg-type]
+        build_potential(  # type: ignore[arg-type]
+            top, _config(), data_root=FIXTURES, backend="torch"
+        )
 
 
 def test_auto_falls_back_to_ase_when_a_force_has_no_kernel(built, monkeypatch) -> None:
@@ -250,9 +259,20 @@ def test_no_data_root_is_defaulted(built, monkeypatch, tmp_path) -> None:
 
 @pytest.mark.parametrize(
     ("platform", "device"),
-    [(None, "cpu"), ("CPU", "cpu"), ("Reference", "cpu"), ("OpenCL", "cpu"), ("CUDA", "cuda"),
+    [(None, None), ("CPU", "cpu"), ("Reference", "cpu"), ("OpenCL", "cpu"), ("CUDA", "cuda"),
      ("cuda:1", "cuda:1"), ("mps", "mps")],
 )  # fmt: skip
 def test_platform_names_map_to_torch_devices(platform, device) -> None:
     """The native route reads a platform name as a torch device and anything else as the CPU."""
     assert build_module._torch_device(platform) == device
+
+
+def test_default_platform_follows_the_positions_device(built) -> None:
+    """Without a ``platform`` the native potential pins no device (the ASE default is OpenMM's
+    fastest platform, so pinning the CPU would move GPU positions to the host)."""
+    top, _ = built
+    pot = build_potential(top, _config(), data_root=FIXTURES)
+    assert isinstance(pot, NativePotential) and pot._device is None
+    assert build_potential(top, _config(), data_root=FIXTURES, platform="CPU")._device == (
+        torch.device("cpu")
+    )

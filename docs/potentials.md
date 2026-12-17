@@ -340,7 +340,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   Device and dtype follow the positions unless pinned, by the constructor or `to(device, dtype)`,
   which also clears the cache; the energy comes back in the input's device and dtype. `forces(x)`
   is `-dU/dx` by autograd. `build_potential`'s native route reads its `platform` as the torch device
-  (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU).
+  (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU; `None`, the default,
+  pins nothing, so the potential follows the positions' device).
 - **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, quiet=True)`
   in `torch_potentials/build.py` parameterises a caller's exact all-atom topology (an OpenMM or an
   mdtraj `Topology`; the atoms are the particles, in order) and compiles it with `system_spec`. The

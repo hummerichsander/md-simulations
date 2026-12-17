@@ -20,8 +20,9 @@ _CACHE_SIZE = 8
 class NativePotential:
     """Differentiable potential energy of one system compiled to native torch terms.
 
-    Positions go in as ``(N, 3)`` or ``(F, N, 3)`` nm and energies come out in kJ/mol, differentiable
-    twice. By default it follows the device and dtype of the positions; :meth:`to` pins them."""
+    Positions go in as ``(N, 3)`` or ``(F, N, 3)`` nm and energies come out in kJ/mol,
+    differentiable twice. By default it follows the device and dtype of the positions; :meth:`to`
+    pins them."""
 
     def __init__(
         self,
@@ -124,7 +125,7 @@ class NativePotential:
         return -torch.autograd.grad(self(positions).sum(), positions)[0]
 
     def _collated(self, n_frames: int, device: torch.device, dtype: torch.dtype) -> CollatedSystem:
-        """The spec repeated ``n_frames`` times and collated, cached per frame count, device and dtype."""
+        """``n_frames`` copies of the spec, collated; cached per frame count, device and dtype."""
         key = (n_frames, device, dtype)
         if (cached := self._cache.get(key)) is not None:
             self._cache.move_to_end(key)

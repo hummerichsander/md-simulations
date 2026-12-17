@@ -1,7 +1,8 @@
 """Native torch potentials compiled from an OpenMM ``System``, batched over heterogeneous systems.
 
 ``system_spec`` compiles a ``System`` into a ``SystemSpec``, ``collate`` batches specs and
-``energy`` evaluates a batch in one pass; ``NativePotential`` binds one spec to a topology. Nothing here imports openmm."""
+``energy`` evaluates a batch in one pass; ``NativePotential`` binds one spec to a topology.
+Nothing here imports openmm."""
 
 from md_simulations.torch_potentials.native.batch import (
     Batch,

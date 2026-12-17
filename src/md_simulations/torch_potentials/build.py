@@ -215,7 +215,8 @@ def build_potential(
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
     :param platform: An OpenMM platform name for the ASE route. The native route reads ``cpu``,
-        ``cuda`` (or ``cuda:N``) and ``mps`` as its torch device and any other name as the CPU.
+        ``cuda`` (or ``cuda:N``) and ``mps`` as its torch device, any other name as the CPU, and
+        ``None`` as following the positions' device.
     :param groups: OpenMM force groups; the native potential and cgschnet have none, so anything
         other than the default ``-1`` selects the ASE route (an error for those two).
     :param backend: ``"auto"``, ``"native"`` or ``"ase"``.
@@ -298,9 +299,13 @@ def _build_native_potential(
     return NativePotential(spec, topology, device=_torch_device(platform))
 
 
-def _torch_device(platform: str | None) -> str:
-    """The torch device a platform name means (``cpu``, ``cuda[:N]``, ``mps``), else ``cpu``."""
-    name = (platform or "cpu").lower()
+def _torch_device(platform: str | None) -> str | None:
+    """The torch device a platform name means (``cpu``, ``cuda[:N]``, ``mps``, else ``cpu``).
+
+    ``None`` stays ``None``, so the potential follows the device of the positions."""
+    if platform is None:
+        return None
+    name = platform.lower()
     return name if name in ("cpu", "mps") or name.split(":")[0] == "cuda" else "cpu"
 
 
