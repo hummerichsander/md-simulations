@@ -170,16 +170,26 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `energy[i + size * j]` with the first angle fastest, node `i` at angle `2π i / size` (origin 0, not
   −π), and the angles wrap, so ±π needs no special case. A map with fewer than three nodes raises
   `UnsupportedForceError`.
-- **Nonbonded kernel (no cutoff).** `kernels/nonbonded.py` covers `NonbondedForce` with
-  `NoCutoff`: Coulomb `ONE_4PI_EPS0 qi qj / r` (`units.ONE_4PI_EPS0`, OpenMM's own digits,
+- **Nonbonded kernel.** `kernels/nonbonded.py` covers `NonbondedForce` with `NoCutoff` and
+  `CutoffNonPeriodic`: Coulomb `ONE_4PI_EPS0 qi qj / r` (`units.ONE_4PI_EPS0`, OpenMM's own digits,
   kJ mol⁻¹ nm e⁻²) plus Lennard-Jones `4ε((σ/r)¹² − (σ/r)⁶)` with Lorentz-Berthelot mixing
   (`σ = (σi + σj)/2`, `ε = √(εi εj)`). One term per force: `particle` holds `charge`, `sigma`,
   `epsilon`; the normal pairs are `pair_list(batch, exclude=term.pairs["exceptions"],
   samples=term.samples)`, i.e. all pairs of the group's samples minus every exception pair. An
   exception *replaces* its pair with its own `chargeProd, σ, ε` (`indices["atoms"]` and `params`),
   and one with `chargeProd = ε = 0` is an exclusion: it is dropped from the pair sum and makes no
-  indexed term. A cutoff or periodic method, or parameter offsets, raise `UnsupportedForceError`
-  (the cutoff variants come with K8).
+  indexed term. With a cutoff `r_c`, `meta` holds `cutoff`, `epsilon_rf` (the force's reaction-field
+  dielectric) and `switch` (the switching distance, `None` when off), so they are hashed into the key
+  and forces differing in any of them evaluate as separate groups. Normal pairs with `r < r_c` get the
+  reaction field `ONE_4PI_EPS0 qi qj (1/r + k_rf r² − c_rf)`, `k_rf = r_c⁻³ (ε_rf − 1)/(2ε_rf + 1)`,
+  `c_rf = r_c⁻¹ 3ε_rf/(2ε_rf + 1)` (so `ε_rf = 1` leaves `k_rf = 0` but `c_rf = 1/r_c`), and with
+  switching the Lennard-Jones term is multiplied by `S = 1 − 6x⁵ + 15x⁴ − 10x³`,
+  `x = (r − r_s)/(r_c − r_s)` (Coulomb is not switched). Pairs beyond `r_c` are filtered out before
+  the energy, so they contribute nothing and their gradient is exactly zero. Exceptions and exclusions
+  get neither cutoff nor reaction field, at any distance: this is what OpenMM's Reference platform
+  computes (checked by parity, `test_exceptions_cutoff`; other platforms were not compared). A
+  periodic method (`CutoffPeriodic`, Ewald, PME, LJPME) or parameter offsets raise
+  `UnsupportedForceError`.
 - **Parity tests.** `tests/torch_potentials/native/parity.py` holds the harness and builds seven
   unconstrained, non-periodic fixture systems once per process (alanine dipeptide from
   `tests/fixtures/ala2.pdb` and villin from OpenMM's `test.pdb` without water and ions, in

@@ -1,4 +1,5 @@
-"""``NonbondedForce`` kernel: exceptions replace their pair, exclusions make no term, cutoffs raise."""
+"""``NonbondedForce`` kernel: exceptions replace their pair, exclusions make no term, cutoff, reaction field,
+switching; periodic methods raise."""
 
 import numpy as np
 import pytest
@@ -100,13 +101,99 @@ def test_close_pair_and_exception_parity():
 
 
 @pytest.mark.parametrize(
-    "method", [openmm.NonbondedForce.CutoffNonPeriodic, openmm.NonbondedForce.CutoffPeriodic]
+    "method",
+    [
+        openmm.NonbondedForce.CutoffPeriodic,
+        openmm.NonbondedForce.Ewald,
+        openmm.NonbondedForce.PME,
+        openmm.NonbondedForce.LJPME,
+    ],
 )
-def test_cutoff_methods_raise(method):
-    """A non-periodic cutoff (K8 lifts it) and a periodic method raise ``UnsupportedForceError`` naming the force."""
+def test_periodic_methods_raise(method):
+    """A periodic or Ewald method raises ``UnsupportedForceError`` naming the force."""
     system = _nonbonded(PARTICLES, method=method)
     with pytest.raises(UnsupportedForceError, match="NonbondedForce"):
         system_spec(system)
+
+
+def _cutoff(cutoff, eps_rf=78.3, switch=None, exceptions=(), particles=PARTICLES) -> openmm.System:
+    """A ``CutoffNonPeriodic`` system with ``cutoff``, reaction-field dielectric and optional switching."""
+    system = _nonbonded(particles, exceptions, openmm.NonbondedForce.CutoffNonPeriodic)
+    force = system.getForce(0)
+    force.setCutoffDistance(cutoff)
+    force.setReactionFieldDielectric(eps_rf)
+    if switch is not None:
+        force.setUseSwitchingFunction(True)
+        force.setSwitchingDistance(switch)
+    return system
+
+
+# Pair distances 0.31, 0.41, 0.69, 0.55, 0.63, 0.63 straddle the cutoffs below.
+@pytest.mark.parametrize("eps_rf", [1.0, 4.0, 78.3])
+@pytest.mark.parametrize(
+    "cutoff, switch", [(0.45, None), (0.45, 0.3), (0.6, None), (0.6, 0.5), (2.0, None), (2.0, 0.5)]
+)
+def test_cutoff_reaction_field_and_switching_parity(cutoff, switch, eps_rf):
+    """Reaction field (``eps_rf = 1`` gives ``k_rf = 0`` but ``c_rf = 1/r_c``) and switching match OpenMM."""
+    system = _cutoff(cutoff, eps_rf, switch)
+    assert_parity(system, POS, "NonbondedForce")
+    assert_double_backward(system_spec(system), POS)
+
+
+def test_exceptions_cutoff():
+    """Exceptions and exclusions get neither the cutoff nor the reaction field, even beyond ``r_c``."""
+    far = np.array([[0.0, 0.0, 0.0], [0.9, 0.0, 0.0], [0.0, 0.8, 0.0], [0.5, 0.5, 0.6]])
+    exceptions = [(0, 1, -0.2, 0.3, 0.4), (2, 3, 0.0, 0.0, 0.0), (0, 2, 0.0, 0.3, 0.5)]
+    for switch in (None, 0.3):
+        system = _cutoff(0.5, 4.0, switch, exceptions)
+        assert_parity(system, far, "NonbondedForce")
+        assert_parity(system, POS, "NonbondedForce")
+    # An exception pair beyond the cutoff still carries its plain Coulomb energy.
+    only = _cutoff(0.5, 4.0, None, [(0, 1, -0.2, 0.3, 0.0)], PARTICLES[:2])
+    spec = system_spec(only)
+    e = float(energy(torch.tensor(far[:2]), collate([spec]))[0])
+    assert e == pytest.approx(138.93545764438198 * -0.2 / 0.9, rel=1e-12)
+
+
+def test_pairs_beyond_cutoff_contribute_nothing_with_zero_gradient():
+    """Two particles beyond ``r_c`` have zero energy and an exactly zero gradient."""
+    system = _cutoff(0.5, 78.3, 0.4, particles=PARTICLES[:2])
+    pos = torch.tensor([[0.0, 0.0, 0.0], [0.7, 0.1, 0.0]], requires_grad=True)
+    e = energy(pos, collate([system_spec(system)]))
+    assert e.item() == 0.0
+    (grad,) = torch.autograd.grad(e.sum(), pos)
+    assert torch.count_nonzero(grad) == 0
+    assert_parity(system, pos.detach().numpy(), "NonbondedForce")
+
+
+def test_cutoff_parameters_enter_the_key():
+    """Cutoff, ``eps_rf`` and switching distance are in ``meta``, so differing forces collate apart."""
+    specs = [
+        system_spec(_cutoff(0.6, 78.3, 0.5)),
+        system_spec(_cutoff(0.6, 78.3, 0.5)),
+        system_spec(_cutoff(0.45, 78.3, 0.5)),
+        system_spec(_cutoff(0.6, 1.0, 0.5)),
+        system_spec(_cutoff(0.6, 78.3, 0.4)),
+        system_spec(_cutoff(0.6, 78.3)),
+        system_spec(_nonbonded(PARTICLES)),
+    ]
+    keys = [spec.terms[0].key for spec in specs]
+    assert keys[0] == keys[1]
+    assert len(set(keys)) == 6
+    assert specs[0].terms[0].meta["cutoff"] == 0.6 and specs[0].terms[0].meta["switch"] == 0.5
+    assert specs[5].terms[0].meta["switch"] is None
+
+
+def test_heterogeneous_cutoff_batch():
+    """Samples with different cutoffs, switching and sizes in one pass equal each alone."""
+    systems = [
+        _cutoff(0.45, 1.0),
+        _cutoff(0.6, 78.3, 0.5, [(0, 1, 0.1, 0.25, 0.3)]),
+        _nonbonded(PARTICLES[:3]),
+        _cutoff(0.6, 78.3, 0.5, particles=PARTICLES[:3]),
+    ]
+    positions = [POS, POS, POS[:3], POS[:3]]
+    assert_batch_invariance([system_spec(s) for s in systems], positions)
 
 
 def test_parameter_offsets_raise():

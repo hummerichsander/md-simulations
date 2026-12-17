@@ -1,11 +1,17 @@
-"""``NonbondedForce`` without a cutoff: Coulomb plus Lennard-Jones over all pairs of a sample.
+"""``NonbondedForce``: Coulomb plus Lennard-Jones over all pairs of a sample, with or without a cutoff.
 
 Normal pairs are every pair of a sample minus all exception pairs (``pair_list(exclude=...)``);
 each exception *replaces* its pair with its own ``chargeProd``, ``sigma`` and ``epsilon``, so it is
 an indexed term. Exceptions with ``chargeProd = epsilon = 0`` are exclusions and make no term, but
 their pair is still dropped from the all-pairs sum. Lorentz-Berthelot combining: ``sigma = (si + sj) / 2``,
-``epsilon = sqrt(ei ej)``. Only ``NoCutoff`` is supported here; a cutoff method raises
-``UnsupportedForceError``."""
+``epsilon = sqrt(ei ej)``.
+
+``NoCutoff`` and ``CutoffNonPeriodic`` are supported. With a cutoff ``r_c`` the normal pairs with
+``r < r_c`` get the reaction field ``qq/(4 pi eps0) (1/r + k_rf r^2 - c_rf)`` and, with a switching
+distance ``r_s``, the Lennard-Jones term times ``S(x) = 1 - 6x^5 + 15x^4 - 10x^3``,
+``x = (r - r_s)/(r_c - r_s)``; pairs beyond ``r_c`` give nothing. Exceptions (and exclusions) keep
+plain Coulomb and Lennard-Jones at any distance, as on OpenMM's Reference platform. Periodic
+methods raise ``UnsupportedForceError``."""
 
 from typing import Any
 
@@ -45,12 +51,14 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
     """Compile one ``NonbondedForce`` into a single term: per-particle charge, sigma and epsilon,
     the non-zero exceptions as indexed terms, and every exception pair for the all-pairs exclusion.
 
-    :raises UnsupportedForceError: for a cutoff or periodic method, or parameter offsets."""
+    The cutoff, reaction-field dielectric and switching distance (or ``None``) go into ``meta``.
+
+    :raises UnsupportedForceError: for a periodic method or parameter offsets."""
     method = int(force.getNonbondedMethod())
-    if method != 0:
+    if method not in (0, 1):
         raise UnsupportedForceError(
             f"NonbondedForce with nonbondedMethod {_METHODS.get(method, method)} is not supported "
-            "(only NoCutoff)"
+            "(only NoCutoff and CutoffNonPeriodic)"
         )
     if force.getNumParticleParameterOffsets() or force.getNumExceptionParameterOffsets():
         raise UnsupportedForceError("NonbondedForce with parameter offsets is not supported")
@@ -64,7 +72,14 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
     values = np.array([[_value(v) for v in r[2:]] for r in rows], dtype=np.float64).reshape(-1, 3)
     live = (values[:, 0] != 0.0) | (values[:, 2] != 0.0)  # chargeProd = epsilon = 0 is an exclusion
 
-    meta = {"form": "nonbonded", "method": "NoCutoff"}
+    meta: dict[str, Any] = {"form": "nonbonded", "method": _METHODS[method]}
+    if method == 1:
+        switched = bool(force.getUseSwitchingFunction())
+        meta.update(
+            cutoff=_value(force.getCutoffDistance()),
+            epsilon_rf=float(force.getReactionFieldDielectric()),
+            switch=_value(force.getSwitchingDistance()) if switched else None,
+        )
     return [
         TermSpec(
             kernel=KERNEL,
@@ -87,9 +102,24 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
 
 
 def _pair_energy(r: Tensor, charge_prod: Tensor, sigma: Tensor, epsilon: Tensor) -> Tensor:
-    """Coulomb plus 12-6 Lennard-Jones energy of pairs at distance ``r``, kJ/mol."""
+    """Plain Coulomb plus 12-6 Lennard-Jones energy of pairs at distance ``r``, kJ/mol."""
     sr6 = (sigma / r) ** 6
     return ONE_4PI_EPS0 * charge_prod / r + 4.0 * epsilon * (sr6 * sr6 - sr6)
+
+
+def _cutoff_pair_energy(
+    r: Tensor, charge_prod: Tensor, sigma: Tensor, epsilon: Tensor, meta: dict[str, Any]
+) -> Tensor:
+    """Reaction-field Coulomb plus (switched) Lennard-Jones of pairs with ``r < cutoff``, kJ/mol."""
+    cutoff, eps_rf, switch = meta["cutoff"], meta["epsilon_rf"], meta["switch"]
+    k_rf = (eps_rf - 1.0) / (2.0 * eps_rf + 1.0) / cutoff**3
+    c_rf = 3.0 * eps_rf / (2.0 * eps_rf + 1.0) / cutoff
+    sr6 = (sigma / r) ** 6
+    lj = 4.0 * epsilon * (sr6 * sr6 - sr6)
+    if switch is not None:
+        x = ((r - switch) / (cutoff - switch)).clamp(0.0, 1.0)
+        lj = lj * (1.0 + x**3 * (-10.0 + x * (15.0 - 6.0 * x)))
+    return ONE_4PI_EPS0 * charge_prod * (1.0 / r + k_rf * r * r - c_rf) + lj
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
@@ -97,7 +127,12 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     q, s, e = (term.particle[name] for name in ("charge", "sigma", "epsilon"))
     i, j = pair_list(batch, exclude=term.pairs["exceptions"], samples=term.samples)
     r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
-    pair_e = _pair_energy(r, q[i] * q[j], 0.5 * (s[i] + s[j]), torch.sqrt(e[i] * e[j]))
+    cutoff = term.meta.get("cutoff")
+    if cutoff is not None:
+        inside = r < cutoff
+        i, j, r = i[inside], j[inside], r[inside]
+    args = (r, q[i] * q[j], 0.5 * (s[i] + s[j]), torch.sqrt(e[i] * e[j]))
+    pair_e = _pair_energy(*args) if cutoff is None else _cutoff_pair_energy(*args, term.meta)
     total = pos.new_zeros(batch.size).index_add(0, term.particle_batch[i], pair_e)
 
     a, b = term.indices["atoms"]

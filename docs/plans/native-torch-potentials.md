@@ -324,7 +324,7 @@ coefficients per cell, precomputed in `from_force` (float64) and stored in `meta
 Lorentz–Berthelot (`σ = (σi+σj)/2`, `ε = √(εi εj)`); normal pairs = `pair_list` minus all exception pairs;
 exceptions are an indexed term with their own `chargeProd, σ, ε`.
 
-### K8. `NonbondedForce` with `CutoffNonPeriodic`, reaction field and switching (sonnet + review) — code
+### K8. `NonbondedForce` with `CutoffNonPeriodic`, reaction field and switching (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/native/kernels/nonbonded.py`, `tests/torch_potentials/native/test_nonbonded.py`.
 - **Read:** OpenMM theory docs § reaction field and switching function.
