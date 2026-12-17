@@ -111,3 +111,45 @@ energies and ~1e-4 relative on forces at float32
 (`tests/torch_potentials/test_cgschnet_regression.py`).
 
 
+
+## The native path (in progress)
+
+`md_simulations.torch_potentials.native` compiles an OpenMM `System` into pure torch terms
+and evaluates a *heterogeneous* batch of systems in one pass. It reads force objects by duck
+typing, so none of its modules imports openmm. So far it holds the scaffolding; the force
+kernels arrive one family at a time, and until then `system_spec` raises for any force
+without a kernel.
+
+```python
+from md_simulations.torch_potentials.native import collate, energy, system_spec
+
+specs = [system_spec(system_a), system_spec(system_b)]   # SystemSpec per system
+batch = collate(specs)                                   # float64 on the CPU by default
+e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, (2,) kJ/mol out
+```
+
+- **Specs.** `system_spec(system)` asks each force's kernel for `TermSpec`s: `indices`
+  (`(k, M)` local particle indices), `params` (`(M, …)`), `particle` (`(N, …)`), `pairs`
+  (`(2, E)` local pairs such as exclusions) and `meta` (the per-force constants).
+  `term_key(kernel, meta)` hashes `meta` deterministically (sorted JSON, arrays by their
+  bytes), so two forces that differ in an expression, table or cutoff never share a group.
+  A force class without a kernel, a periodic system or a system with virtual sites raises
+  `UnsupportedForceError` naming what is missing. `CMMotionRemover`, the Monte Carlo
+  barostats and `AndersenThermostat` compile to no term (`kernels/zero.py`).
+- **Collation.** `collate(specs, device=None, dtype=torch.float64)` lays positions out flat,
+  `(ΣN, 3)` with a `Batch(n_atoms, ptr, index)`, and concatenates terms of equal key across
+  systems into one `CollatedTerm` per group, offsetting `indices` and `pairs` by each sample's
+  `ptr` there and only there. A group's `particle` tensors span the whole batch, zero for
+  samples without that group; `samples` lists the samples that have it, `term_batch` gives
+  the sample of each term and `particle_batch` that of each particle. A key that appears twice
+  in one system makes a second group `<key>#1`. `SystemSpec.source` maps input atoms to
+  particles (`None` is the identity). `flatten` and `unflatten` convert to and from padded
+  `(B, N_max, 3)`.
+- **Pairs.** `pair_list(batch, exclude=None, samples=None)` returns every pair `i < j` within
+  a sample (one `triu_indices` per distinct sample size), minus the `(2, E)` exclusions in
+  either order, optionally only for the given samples; cutoffs are applied by the caller.
+- **Kernels.** Each module in `native/kernels/` is a kernel named after its module, found by
+  `registry.kernel_for(class_name)` scanning the package: it defines `FORCE_CLASSES`,
+  `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`.
+  `register_kernel(name, module)` adds one from elsewhere. `energy(pos, collated)` gathers
+  particles by `source`, then sums every group's kernel energy.

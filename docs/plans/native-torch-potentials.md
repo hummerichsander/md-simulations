@@ -160,7 +160,7 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 C5 C6 A4 A5 P
 resolution byte-identical. Try `--extra cgschnet-potentials` too and write the outcome into How to execute step 2
 of this plan and the CLAUDE.md Python bullet.
 
-### F6. Spec, collate, pairs and the energy pass (opus + review) — code
+### F6. Spec, collate, pairs and the energy pass (opus + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/{__init__,spec,batch,pairs,registry,energy}.py`,
   new `src/md_simulations/torch_potentials/native/kernels/__init__.py`, new `src/md_simulations/torch_potentials/native/kernels/zero.py`, new

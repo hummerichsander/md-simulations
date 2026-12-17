@@ -176,6 +176,23 @@ def test_core_numpy_submodules_import_without_openmm() -> None:
     assert proc.stdout.split() == ["ok"]
 
 
+@needs_torch
+def test_native_evaluation_modules_import_without_openmm() -> None:
+    """The native spec, batch, pair, registry, energy and kernel modules load with openmm unimportable.
+
+    openmm is blocked rather than merely checked for: ``md_simulations.torch_potentials`` imports
+    mdtraj, which loads openmm whenever it is installed."""
+    proc = _run(
+        _BLOCK_SIMULATE + "import md_simulations.torch_potentials.native\n"
+        "from md_simulations.torch_potentials.native import batch, energy, pairs, registry, spec\n"
+        "registry.kernel_for('CMMotionRemover')\n"
+        "assert 'openmm' not in sys.modules\n"
+        "print('ok')\n"
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["ok"]
+
+
 def test_extras_module_is_stdlib_only() -> None:
     """``_extras`` imports only the stdlib and re-raises foreign errors untouched."""
     import ast
