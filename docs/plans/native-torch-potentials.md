@@ -534,7 +534,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Risks:** `build_potential` callers using `.atoms` → `Breaking changes`; batch cache per frame count keyed on
   device and dtype → `test_to_clears_cache`.
 
-### P5b. `build_spec` follows the config's constraints (sonnet + review) — code
+### P5b. `build_spec` follows the config's constraints (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/engines/amber.py` (`scoring_system` 82–), `src/md_simulations/engines/base.py`
   (`OpenMMEngine.scoring_system` docstring), `src/md_simulations/torch_potentials/build.py` (`build_spec`,

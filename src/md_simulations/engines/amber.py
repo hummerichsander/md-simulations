@@ -82,14 +82,18 @@ class AmberEngine(OpenMMEngine):
     def scoring_system(
         self, topology: app.Topology, positions: object | None = None
     ) -> tuple[BuiltSystem, np.ndarray | None]:
-        """Parameterise *topology* unconstrained, with the config's force field, in vacuum or GB.
+        """Parameterise *topology* with the config's force field and constraints, in vacuum or GB.
 
-        ``constraints`` of the config is ignored (every bond is a spring) and explicit solvent
-        scores in vacuum, since the samples carry no water. Hydrogens are not added, so a
-        topology without them raises OpenMM's template error. ``positions`` default to zeros."""
+        ``constraints`` follows the config, so the system drops the bond terms OpenMM's
+        ``createSystem`` drops (X-H bonds for ``hbonds``, every bond for ``allbonds``) and equals the
+        engine's own system; ``constraints: none`` keeps every bond a spring. Explicit solvent scores
+        in vacuum, since the samples carry no water. Hydrogens are not added, so a topology without
+        them raises OpenMM's template error. ``positions`` default to zeros."""
         cfg = self.config
         forcefield = app.ForceField(*resolve_forcefield_files(cfg.forcefield))
-        kwargs: dict[str, object] = dict(constraints=None, rigidWater=False)
+        kwargs: dict[str, object] = dict(
+            constraints=resolve_constraints(cfg.constraints), rigidWater=False
+        )
         if cfg.implicit_solvent:
             kwargs.update(
                 nonbondedMethod=app.CutoffNonPeriodic,

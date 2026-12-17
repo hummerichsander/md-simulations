@@ -68,7 +68,7 @@ class OpenMMEngine(Engine):
     def scoring_system(
         self, topology: app.Topology, positions: object | None = None
     ) -> tuple[BuiltSystem, np.ndarray | None]:
-        """Parameterise a caller's topology as is, for scoring: no constraints, added atoms or box.
+        """Parameterise a caller's topology as is, for scoring: the config's constraints, no added atoms or box.
 
         :param topology: Taken as it is; its atoms are the system's particles, in order.
         :param positions: Where the engine needs them to parameterise (CG maps), else ``None``.

@@ -11,6 +11,7 @@ import torch  # noqa: E402
 
 from md_simulations.config.base import (  # noqa: E402
     AmberConfig,
+    AwsemConfig,
     MartiniConfig,
     PureLiquidConfig,
 )
@@ -24,9 +25,14 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
 
 def _config(**fields) -> AmberConfig:
-    """An AMBER config for a system named ``villin``; scoring reads no input file."""
+    """An AMBER config for a system named ``villin``, unconstrained unless a test says otherwise;
+    scoring reads no input file."""
     options = dict(
-        system="villin", output_subdir="villin", input_pdb="villin.pdb", forcefield=FORCEFIELD
+        system="villin",
+        output_subdir="villin",
+        input_pdb="villin.pdb",
+        forcefield=FORCEFIELD,
+        constraints="none",
     )
     return AmberConfig(**{**options, **fields})
 
@@ -52,26 +58,47 @@ def test_implicit_spec_covers_every_atom_and_xh_bond(villin) -> None:
     assert _bond_terms(spec) == topology.getNumBonds()
 
 
-def test_scoring_has_xh_bonds(villin) -> None:
-    """``constraints: hbonds`` in the config does not leak into scoring: X-H bonds stay springs."""
+def _hydrogen_bonds(topology) -> int:
+    """Number of bonds of the topology with a hydrogen end."""
+    return sum(1 for a, b in topology.bonds() if "H" in (a.element.symbol, b.element.symbol))
+
+
+def test_scoring_follows_the_config_constraints(villin) -> None:
+    """``hbonds`` drops exactly the X-H springs, ``allbonds`` every spring; the override restores them."""
     topology, _ = villin
-    config = _config(implicit_solvent=True, constraints="hbonds")
-    hydrogens = sum(1 for a, b in topology.bonds() if "H" in (a.element.symbol, b.element.symbol))
-    assert hydrogens > 0
-    spec = build_spec(config, topology)
-    assert _bond_terms(spec) == topology.getNumBonds()
+    hydrogens = _hydrogen_bonds(topology)
+    assert 0 < hydrogens < topology.getNumBonds()
+    hbonds = _config(implicit_solvent=True, constraints="hbonds")
+    allbonds = _config(implicit_solvent=True, constraints="allbonds")
+    assert _bond_terms(build_spec(hbonds, topology)) == topology.getNumBonds() - hydrogens
+    assert _bond_terms(build_spec(allbonds, topology)) == 0
+    for config in (hbonds, allbonds):
+        spec = build_spec(config, topology, constraints="none")
+        assert _bond_terms(spec) == topology.getNumBonds()
+    assert hbonds.constraints == "hbonds"  # the override never mutates the caller's config
 
 
-def test_scoring_system_is_unconstrained_and_non_periodic(villin) -> None:
-    """The engine's scoring system has no constraints and no periodic force, and zero positions by default."""
+def test_constraints_override_is_validated_and_engine_specific(villin) -> None:
+    """An unknown value raises through the config; an engine without the setting refuses an override."""
+    topology, _ = villin
+    with pytest.raises(ValueError, match="constraints"):
+        build_spec(_config(implicit_solvent=True), topology, constraints="bogus")
+    awsem = AwsemConfig(system="t", output_subdir="t", input_pdb="a.pdb")
+    with pytest.raises(ValueError, match="awsem"):
+        build_spec(awsem, topology, constraints="none")
+
+
+def test_scoring_system_constraints_and_box(villin) -> None:
+    """The scoring system follows the config's constraints, has no periodic force and defaults to zero positions."""
     from md_simulations.engines import build_engine
 
     topology, _ = villin
     config = _config(implicit_solvent=True, constraints="hbonds")
-    engine = build_engine(config, ".", None)
-    built, source = engine.scoring_system(topology)
+    built, source = build_engine(config, ".", None).scoring_system(topology)
     assert source is None
-    assert built.system.getNumConstraints() == 0
+    assert built.system.getNumConstraints() == _hydrogen_bonds(topology)
+    free, _ = build_engine(_config(implicit_solvent=True), ".", None).scoring_system(topology)
+    assert free.system.getNumConstraints() == 0
     assert not built.system.usesPeriodicBoundaryConditions()
     assert built.topology is topology
     assert len(built.positions) == topology.getNumAtoms()

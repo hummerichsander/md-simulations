@@ -109,25 +109,46 @@ def _build_openmm_system(
         return _openmm_engine(config, data_root).build_system()
 
 
+def _with_constraints(config: SimulationConfig, constraints: str | None) -> SimulationConfig:
+    """The config with ``constraints`` replaced (validated), or itself for ``None``.
+
+    :raises ValueError: If the config's engine has no ``constraints`` field, or the value is unknown."""
+    if constraints is None:
+        return config
+    if "constraints" not in type(config).model_fields:
+        raise ValueError(
+            f"engine {config.engine!r} has no 'constraints' setting to override "
+            f"(got constraints={constraints!r})"
+        )
+    return type(config).model_validate({**config.model_dump(), "constraints": constraints})
+
+
 def build_spec(
     config: SimulationConfig | str | Path,
     topology: object,
     positions: object | None = None,
     data_root: str | Path | None = None,
     *,
+    constraints: str | None = None,
     quiet: bool = True,
 ) -> SystemSpec:
     """Compile the native-torch spec of a caller's exact all-atom topology under the config's force field.
 
-    The system is parameterised as is: no constraints, no added atoms, no box. See
+    The system is parameterised as is: no added atoms, no box, and the config's constraints, so
+    ``constraints: hbonds`` leaves out the X-H bond springs and the energy equals the engine's own
+    system (and the ASE potential). No constraint terms are compiled. Pass ``constraints="none"`` to
+    score with every bond a spring, e.g. samples whose X-H bonds vary. See
     ``OpenMMEngine.scoring_system`` for what each engine does with the config.
 
     :param topology: An OpenMM or mdtraj ``Topology`` whose atoms are the system's particles.
     :param positions: ``(n_atoms, 3)`` in nm, for engines that need them to parameterise.
+    :param constraints: Overrides the config's ``constraints`` for this call; ``None`` keeps it.
     :return: A spec whose ``source`` maps input atoms to particles (``None`` when the identity).
     :raises NotImplementedError: If the config's engine cannot parameterise a caller's topology.
+    :raises ValueError: If ``constraints`` is unknown or the engine has no such setting.
     :raises UnsupportedForceError: If a force of the system has no native kernel."""
     config = load_config(config) if isinstance(config, (str, Path)) else config
+    config = _with_constraints(config, constraints)
     try:
         from md_simulations.torch_potentials.native.spec import system_spec
     except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
@@ -199,6 +220,7 @@ def build_potential(
     groups: int | set[int] = -1,
     quiet: bool = True,
     backend: Literal["auto", "native", "ase"] = "auto",
+    constraints: str | None = None,
 ) -> PotentialLike:
     """Build a torch-differentiable potential (nm in, kJ/mol out) from a simulation config.
 
@@ -209,9 +231,10 @@ def build_potential(
     it covers the config (an AMBER config with ``implicit_solvent: true``, no force groups, every
     force having a kernel) and the ASE one otherwise.
 
-    The native potential scores the topology as is: unconstrained and non-periodic (see
-    :func:`build_spec`), so for a config with ``constraints: hbonds`` it counts the X-H bond
-    springs the ASE potential does not.
+    Both routes score the config's system, constraints included (``constraints: hbonds`` leaves
+    out the X-H bond springs), and agree. ``constraints="none"`` overrides the config for this call
+    on either route, to score with every bond a spring (potentials and forces that need the X-H
+    degrees of freedom); ``None``, the default, keeps the config's value.
 
     :param topology: mdtraj ``Topology`` whose atoms match the config's system.
     :param platform: An OpenMM platform name for the ASE route. The native route reads ``cpu``,
@@ -220,12 +243,15 @@ def build_potential(
     :param groups: OpenMM force groups; the native potential and cgschnet have none, so anything
         other than the default ``-1`` selects the ASE route (an error for those two).
     :param backend: ``"auto"``, ``"native"`` or ``"ase"``.
+    :param constraints: Overrides the config's ``constraints`` for this call (both routes).
     :raises NotImplementedError: If the config's engine has no potential bridge, or
         ``backend="native"`` is asked for a config the native path does not score as configured.
-    :raises ValueError: On an unknown ``backend``."""
+    :raises ValueError: On an unknown ``backend``, or ``constraints`` unknown or not a setting of
+        the config's engine (AWSEM, CGSchNet)."""
     if backend not in ("auto", "native", "ase"):
         raise ValueError(f"backend must be 'auto', 'native' or 'ase', got {backend!r}")
     config = load_config(config) if isinstance(config, (str, Path)) else config
+    config = _with_constraints(config, constraints)
     if config.engine == "cgschnet":
         if backend == "ase":
             build_calculator(config)  # raises the NotImplementedError naming cgschnet

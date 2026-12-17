@@ -199,6 +199,49 @@ def test_native_forces_equal_ase_forces(built) -> None:
     torch.testing.assert_close(native.forces(torch.tensor(pos)), -x_ase.grad, rtol=1e-6, atol=1e-5)
 
 
+@pytest.mark.parametrize("constraints", ["hbonds", "allbonds"])
+def test_constrained_configs_route_native_and_equal_ase(constraints) -> None:
+    """``hbonds`` and ``allbonds`` configs give the native potential, equal to the ASE one built
+    from the engine's constrained system, on its own positions and on perturbed copies."""
+    config = _config(constraints=constraints)
+    system = build_engine(config, FIXTURES, logging.getLogger("test")).build_system()
+    top = md.Topology.from_openmm(system.topology)
+    pos = np.array(system.positions.value_in_unit(unit.nanometer))
+    native = build_potential(top, config, data_root=FIXTURES)
+    ase = build_potential(top, config, data_root=FIXTURES, backend="ase", platform="Reference")
+    assert isinstance(native, NativePotential)
+    x = torch.tensor(pos)
+    xs = x[None] + 0.01 * torch.randn(3, *x.shape, generator=torch.Generator().manual_seed(0))
+    torch.testing.assert_close(native(x), ase(x), rtol=0, atol=1e-6)
+    torch.testing.assert_close(native(xs), ase(xs), rtol=0, atol=1e-6)
+    x_ase = xs[1].clone().requires_grad_(True)
+    ase(x_ase).backward()
+    torch.testing.assert_close(native.forces(xs[1]), -x_ase.grad, rtol=1e-6, atol=1e-5)
+
+
+def test_constraints_override_reaches_both_routes(built) -> None:
+    """``constraints="none"`` overrides the config on native and ASE alike, differs from the
+    config's ``hbonds``, and an engine without the setting refuses it."""
+    top, pos = built
+    config = _config(constraints="hbonds")
+    x = (
+        torch.tensor(pos)
+        + 0.01 * torch.randn(*pos.shape, generator=torch.Generator().manual_seed(1)).double()
+    )
+    kwargs = dict(data_root=FIXTURES, constraints="none")
+    native = build_potential(top, config, **kwargs)
+    ase = build_potential(top, config, backend="ase", platform="Reference", **kwargs)
+    default = build_potential(top, config, data_root=FIXTURES)
+    assert isinstance(native, NativePotential)
+    torch.testing.assert_close(native(x), ase(x), rtol=0, atol=1e-6)
+    assert abs(float(native(x) - default(x))) > 1.0
+    awsem = AwsemConfig(system="t", output_subdir="t", input_pdb="a.pdb")
+    with pytest.raises(ValueError, match="awsem"):
+        build_potential(top, awsem, data_root=FIXTURES, constraints="none")
+    with pytest.raises(ValueError, match="constraints"):
+        build_potential(top, config, data_root=FIXTURES, constraints="bogus")
+
+
 def test_explicit_solvent_stays_on_ase_and_native_raises(built) -> None:
     """An explicit-solvent config returns the ASE potential; ``backend="native"`` raises."""
     top, _ = built

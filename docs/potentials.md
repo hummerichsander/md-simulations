@@ -51,11 +51,15 @@ any other engine, `groups=` other than `-1`, or a force without a kernel. `backe
 builds the ASE `Potential`; `backend="native"` raises `NotImplementedError` for what auto would
 not route (and re-raises `UnsupportedForceError`). Both routes agree to 1e-6 kJ/mol on OpenMM's
 double-precision Reference platform (`platform="Reference"`; the default platform is single
-precision). **Two differences to know:** the native potential parameterises the topology you pass
-as is, *unconstrained*, so with `constraints: hbonds` it counts the X-H bond springs that the
-engine's constrained system (and so the ASE potential) leaves out; set `constraints: none` for
-identical energies. And it has no `.atoms` handle: code that reads `pot.atoms` (the ASE `Atoms`)
-needs `backend="ase"`, or `isinstance(pot, Potential)`.
+precision). **Constraints** follow the config on both routes: the system drops what OpenMM's
+`createSystem` drops (with `constraints: hbonds` the X-H bond springs, with `allbonds` every
+bond spring; the constraints themselves are not energy terms and positions are not projected), so
+the two potentials are the engine's own energy. To score samples whose X-H bonds vary (force
+matching, the multiscale ala2 notebook), pass `constraints="none"` to `build_potential` or
+`build_spec`: it overrides the config's value for that call on either route, `None` (the default)
+keeps it, an unknown value raises, and an engine without the setting (AWSEM, CGSchNet) raises
+`ValueError`. One difference remains: the native potential has no `.atoms` handle, so code that
+reads `pot.atoms` (the ASE `Atoms`) needs `backend="ase"`, or `isinstance(pot, Potential)`.
 
 The one real limitation: on the ASE path you get first derivatives and nothing more. The
 engine is opaque to autograd, so `backward` reconstructs the gradient from the forces the
@@ -342,14 +346,16 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   is `-dU/dx` by autograd. `build_potential`'s native route reads its `platform` as the torch device
   (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU; `None`, the default,
   pins nothing, so the potential follows the positions' device).
-- **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, quiet=True)`
+- **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, constraints=None, quiet=True)`
   in `torch_potentials/build.py` parameterises a caller's exact all-atom topology (an OpenMM or an
   mdtraj `Topology`; the atoms are the particles, in order) and compiles it with `system_spec`. The
   engine does the parameterising in `OpenMMEngine.scoring_system(topology, positions)`, which
-  returns `(BuiltSystem, source)` with no constraints, no added atoms and no box, and whose default
+  returns `(BuiltSystem, source)` with the config's constraints, no added atoms and no box, and whose default
   raises `NotImplementedError` naming the engine (so does a non-OpenMM engine). `AmberEngine` builds
-  with the config's force field, `rigidWater=False` and no constraints, so `constraints: hbonds`
-  does not turn X-H bonds into constraints; `implicit_solvent` gives `CutoffNonPeriodic` at
+  with the config's force field, `rigidWater=False` and `resolve_constraints(cfg.constraints)`
+  (OpenMM's default `flexibleConstraints=False`), so the system drops the same bond terms as the
+  engine's own (`hbonds`: X-H; `allbonds`: all) and `constraints="none"` keeps every bond a
+  spring; the constraints are not terms and `system_spec` ignores them. `implicit_solvent` gives `CutoffNonPeriodic` at
   `nonbonded_cutoff` (and the salt concentration), `implicit_solvent: false` scores in vacuum
   (`NoCutoff`) since samples carry no water. Hydrogens are never added: a topology without them
   fails with OpenMM's "No template found" `ValueError`. `source` is `None` for AMBER (particle `i`
