@@ -367,7 +367,7 @@ exceptions are an indexed term with their own `chargeProd, σ, ε`.
    sin cos sec csc tan cot asin acos atan atan2 sinh cosh tanh erf erfc step delta square cube recip min max abs
    floor ceil select`; `functions` supplies tabulated and geometry functions by name.
 
-### E6. Discrete tabulated functions (sonnet) — code
+### E6. Discrete tabulated functions (sonnet) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/native/expressions/tables.py`, `tests/torch_potentials/native/test_expressions.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_expressions.py`.

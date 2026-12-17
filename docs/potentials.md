@@ -200,7 +200,13 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   broadcast, the dtype and device are the tensors'), whose `variables` lists the free names.
   Built-ins: `sqrt exp log sin cos sec csc tan cot asin acos atan atan2 sinh cosh tanh erf erfc step
   delta square cube recip min max abs floor ceil select`; `functions` supplies tabulated and geometry
-  functions by name. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
+  functions by name. `Discrete1D/2D/3DFunction` come from `expressions/tables.py`: `table_meta(f)`
+  reads an OpenMM function (by duck typing) into `{"kind", "sizes", "values"}`, which a kernel keeps
+  in `TermSpec.meta` (hashed into the key, one copy per group), and `table_function(f_or_meta)` returns
+  the lookup for `functions`. Each argument is rounded to the nearest integer (halves away from zero,
+  exact for every double), the flat index is `x + xsize*(y + ysize*z)`, an index outside the table is
+  clamped to its end (what OpenMM's Reference platform does; it does not raise) and the derivative
+  is zero. `Continuous*` functions raise `UnsupportedForceError`. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
   is `a` for any `c != 0`; `step`, `delta`, `floor` and `ceil` have a zero gradient. `select`
   evaluates each branch with the entries it does not choose moved to the first chosen entry's
   variable values, so a singular unchosen branch (`select(x, 1/x, 0)` at 0) gives no NaN gradient;

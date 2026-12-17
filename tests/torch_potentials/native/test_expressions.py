@@ -10,6 +10,11 @@ from md_simulations.torch_potentials.native.expressions import (
     free_names,
     parse,
 )
+from md_simulations.torch_potentials.native.expressions.tables import (
+    table_function,
+    table_meta,
+)
+from md_simulations.torch_potentials.native.spec import UnsupportedForceError
 
 RTOL = 1e-12
 ATOL = 1e-14
@@ -63,13 +68,11 @@ TABLES = {
 
 
 def _lookup(name: str):
-    """A native ``Discrete2DFunction``: the value at the rounded index pair, first index fastest."""
-    table = torch.tensor(TABLES[name[3:] if name.startswith("get") else name])
-
-    def lookup(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        return table[torch.floor(x + 0.5).long() + TABLE_SIZE * torch.floor(y + 0.5).long()]
-
-    return lookup
+    """A ``Discrete2DFunction`` lookup of the table ``name`` (first index fastest)."""
+    values = TABLES[name[3:] if name.startswith("get") else name].tolist()
+    return table_function(
+        {"kind": "Discrete2DFunction", "sizes": [TABLE_SIZE, TABLE_SIZE], "values": values}
+    )
 
 
 FUNCTIONS = {
@@ -517,3 +520,140 @@ def test_select_ignores_unread_variables() -> None:
     assert got.tolist() == [0.0, 0.5, 0.25]
     with pytest.raises(ExpressionError, match="no value for variable 'y'"):
         compile_expression("select(x, 1/y, 0)")({"x": x})
+
+
+# --- Discrete1D/2D/3DFunction against OpenMM --------------------------------------------------
+
+DISCRETE_SIZES = {1: (5,), 2: (3, 4), 3: (2, 3, 4)}  # asymmetric: a swapped index order is caught
+DISCRETE_ARGS = ("x", "y", "z")
+# Integers, near-integers (rounding either way), halves (away from zero) and a value just below one half.
+DISCRETE_INDEX_POINTS = (
+    0.0, 1.0, 1.0 + 1e-9, 1.0 - 1e-9, 0.4999999, 0.5, 0.49999999999999994, 1.5, 2.0, 2.5, 3.0 - 1e-12,
+    -0.4, -1e-3, 1.0000001, 1.4999999,
+)  # fmt: skip
+
+
+def _discrete_function(openmm, dim: int):
+    """An OpenMM ``Discrete{dim}DFunction`` with distinct values and its flat value list."""
+    sizes = DISCRETE_SIZES[dim]
+    values = np.random.default_rng(dim).uniform(-3.0, 3.0, int(np.prod(sizes))).tolist()
+    cls = getattr(openmm, f"Discrete{dim}DFunction")
+    return (cls(values) if dim == 1 else cls(*sizes, values)), values
+
+
+def _openmm_table(function, dim: int, points: list[tuple[float, ...]]) -> np.ndarray:
+    """OpenMM's table value at each point: the arguments are global parameters of a compound force."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    names = DISCRETE_ARGS[:dim]
+    force = openmm.CustomCompoundBondForce(2, f"tab({','.join(names)})")
+    force.addTabulatedFunction("tab", function)
+    for name in names:
+        force.addGlobalParameter(name, 0.0)
+    force.addBond([0, 1], [])
+    system = openmm.System()
+    system.addParticle(1.0)
+    system.addParticle(1.0)
+    system.addForce(force)
+    context = openmm.Context(
+        system, openmm.VerletIntegrator(0.001), openmm.Platform.getPlatformByName("Reference")
+    )
+    context.setPositions([openmm.Vec3(0, 0, 0), openmm.Vec3(1, 0, 0)])
+    out = np.empty(len(points))
+    for i, point in enumerate(points):
+        for name, value in zip(names, point, strict=True):
+            context.setParameter(name, value)
+        out[i] = context.getState(getEnergy=True).getPotentialEnergy()._value
+    return out
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_discrete_tables_match_openmm(dim: int) -> None:
+    """Lookups equal OpenMM's at integer, near-integer and half indices, in every argument position."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    function, _ = _discrete_function(openmm, dim)
+    sizes = DISCRETE_SIZES[dim]
+    # Every in-range rounded index per axis, so each point of the table is read at least once.
+    valid = [
+        [v for v in DISCRETE_INDEX_POINTS if 0 <= int(np.sign(v) * np.floor(abs(v) + 0.5)) < size]
+        for size in sizes
+    ]
+    rng = np.random.default_rng(10 + dim)
+    points = [tuple(float(rng.choice(axis)) for axis in valid) for _ in range(120)]
+    for corner in np.ndindex(*sizes):
+        points.append(tuple(float(c) for c in corner))
+    lookup = table_function(function)  # read before OpenMM's force takes ownership
+    expected = _openmm_table(function, dim, points)
+    args = [torch.tensor([p[axis] for p in points]) for axis in range(dim)]
+    got = lookup(*args)
+    torch.testing.assert_close(got, torch.tensor(expected), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_discrete_table_index_order(dim: int) -> None:
+    """The flat position of index ``(x, y, z)`` is ``x + xsize*(y + ysize*z)``, first index fastest."""
+    sizes = DISCRETE_SIZES[dim]
+    values = [float(i) for i in range(int(np.prod(sizes)))]
+    kind = f"Discrete{dim}DFunction"
+    lookup = table_function({"kind": kind, "sizes": list(sizes), "values": values})
+    for corner in np.ndindex(*sizes):
+        flat = corner[0] + sum(c * int(np.prod(sizes[:a])) for a, c in enumerate(corner) if a)
+        assert lookup(*[float(c) for c in corner]).item() == float(flat)
+
+
+def test_discrete_table_in_expression_and_gradient() -> None:
+    """A table inside an expression: the lookup has a zero derivative, the rest of the expression keeps its own."""
+    lookup = table_function(
+        {"kind": "Discrete1DFunction", "sizes": [3], "values": [10.0, 20.0, 30.0]}
+    )
+    f = compile_expression("tab(i)*r^2 + tab(i+1)", {"tab": lookup})
+    i = torch.tensor([0.0, 1.0], dtype=torch.float64, requires_grad=True)
+    r = torch.tensor([2.0, 3.0], dtype=torch.float64, requires_grad=True)
+    y = f({"i": i, "r": r})
+    assert y.tolist() == [10.0 * 4 + 20.0, 20.0 * 9 + 30.0]
+    (gr,) = torch.autograd.grad(y.sum(), r, create_graph=True)
+    assert gr.tolist() == [40.0, 120.0]
+    (hr,) = torch.autograd.grad(gr.sum(), r)
+    assert hr.tolist() == [20.0, 40.0]
+
+
+def test_discrete_table_dtype_and_scalars() -> None:
+    """Float arguments are accepted, and the result takes the dtype of tensor arguments."""
+    lookup = table_function(
+        {"kind": "Discrete2DFunction", "sizes": [2, 2], "values": [1.0, 2.0, 3.0, 4.0]}
+    )
+    assert lookup(1.0, 1.0).item() == 4.0
+    assert lookup(torch.tensor([0.0, 1.0], dtype=torch.float32), 1.0).dtype == torch.float32
+
+
+@pytest.mark.parametrize("dim", [1, 2])
+def test_discrete_table_clamps_like_openmm(dim: int) -> None:
+    """An index outside the table reads the nearest end, as OpenMM's Reference platform does."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    function, _ = _discrete_function(openmm, dim)
+    lookup = table_function(function)
+    out_of_range = [-1e9, -2.0, -0.5000001, 2.4, 2.5, 7.0, 1e30]
+    points = [(v,) * dim for v in out_of_range] + [(-3.0,) + (1.0,) * (dim - 1)]
+    expected = _openmm_table(function, dim, points)
+    args = [torch.tensor([p[axis] for p in points]) for axis in range(dim)]
+    torch.testing.assert_close(lookup(*args), torch.tensor(expected), rtol=0, atol=0)
+
+
+def test_discrete_table_argument_count() -> None:
+    """A wrong argument count raises ``ExpressionError`` at call time."""
+    lookup = table_function({"kind": "Discrete2DFunction", "sizes": [2, 2], "values": [0.0] * 4})
+    with pytest.raises(ExpressionError, match="2 argument"):
+        lookup(1.0)
+
+
+def test_continuous_tables_raise_unsupported() -> None:
+    """``Continuous1D/2D/3DFunction`` raise ``UnsupportedForceError`` naming the class."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    functions = (
+        openmm.Continuous1DFunction([0.0, 1.0, 2.0], 0.0, 1.0),
+        openmm.Continuous2DFunction(2, 2, [0.0] * 4, 0.0, 1.0, 0.0, 1.0),
+        openmm.Continuous3DFunction(2, 2, 2, [0.0] * 8, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
+    )
+    for function in functions:
+        for convert in (table_meta, table_function):
+            with pytest.raises(UnsupportedForceError, match=type(function).__name__):
+                convert(function)

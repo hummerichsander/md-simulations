@@ -13,6 +13,10 @@ from md_simulations.torch_potentials.native.expressions.parser import (
     free_names,
     parse,
 )
+from md_simulations.torch_potentials.native.expressions.tables import (
+    table_function,
+    table_meta,
+)
 
 __all__ = [
     "BUILTINS",
@@ -22,4 +26,6 @@ __all__ = [
     "compile_expression",
     "free_names",
     "parse",
+    "table_function",
+    "table_meta",
 ]
