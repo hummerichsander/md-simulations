@@ -86,17 +86,22 @@ a water hydrogen has no heavy frame and raises `ValueError`. Scope: `engine: amb
 and charmm36 force fields); every other engine, an unknown `hydrogens` and an unknown `rotors` raise
 `ValueError`. `hydrogens=None` (the default) changes nothing.
 
-The one real limitation: on the ASE path you get first derivatives and nothing more. The
+The one real limitation sits on the ASE path: you get first derivatives and nothing more. The
 engine is opaque to autograd, so `backward` reconstructs the gradient from the forces the
-engine reports, which means no Hessians and no double-backward. CGSchNet, below, is the
-exception.
+engine reports, which means no Hessians and no double-backward. The native path and CGSchNet
+(below) are twice differentiable. The ASE path stays as the reference the native potential is
+checked against and as the fallback for what has no kernel.
 
-Adding an engine is a small job — write an ASE `Calculator` under
-`torch_potentials/calculators/` and pass it to `Potential`; nothing else changes. If you
-want the calculator without torch in the picture at all, `build_calculator` gives you that.
-Working examples live in `examples/torch_potentials/`. `benchmark_native.py` times the ASE and the
-native path on a mixed ala2/villin AMBER14+OBC2 batch at B = 1, 64 and 256 (forward plus backward, per
-step); it reports the times only, with no threshold, and `--device cuda` runs the native path on a GPU.
+Adding a force field means giving its engine a `scoring_system` (`OpenMMEngine.scoring_system`
+returns the non-periodic `System` of a caller's topology) and, for a force class no kernel covers
+yet, one module in `torch_potentials/native/kernels/`; `build_potential` then routes it to the native
+path with nothing else changed. An ASE `Calculator` under `torch_potentials/calculators/` is only
+needed to keep the reference route alive for it; `Potential` and `bridge` stay untouched either
+way. If you want the calculator without torch in the picture at all, `build_calculator` gives you
+that. Working examples live in `examples/torch_potentials/`. `benchmark_native.py` times the ASE and
+the native path on a mixed ala2/villin AMBER14+OBC2 batch at B = 1, 64 and 256 (forward plus backward,
+per step); it reports the times only, with no threshold, and `--device cuda` runs the native path on
+a GPU.
 
 ### The CGSchNet potential
 
@@ -157,13 +162,24 @@ energies and ~1e-4 relative on forces at float32
 
 
 
-## The native path (in progress)
+## The native path
 
 `md_simulations.torch_potentials.native` compiles an OpenMM `System` into pure torch terms
-and evaluates a *heterogeneous* batch of systems in one pass. It reads force objects by duck
-typing, so none of its modules imports openmm. So far it holds the scaffolding; the force
-kernels arrive one family at a time, and until then `system_spec` raises for any force
-without a kernel.
+and evaluates a *heterogeneous* batch of systems in one pass: `(B,)` energies in kJ/mol,
+on CPU or GPU, differentiable twice, equal to OpenMM force by force on the Reference platform.
+It covers every non-periodic `System` the AMBER engine builds (amber14 and amber19; vacuum, OBC2,
+GBn2), CHARMM36 in vacuum and the AWSEM engine's bead system, and CGSchNet evaluates behind the same
+batch interface. Out of scope: Martini, periodic systems, PME/Ewald and explicit solvent,
+`Continuous*` tabulated functions, `CustomCVForce`, `CustomManyParticleForce`,
+`CustomCentroidBondForce` and `CustomExternalForce`. A force class without a kernel, or a periodic
+system, raises `UnsupportedForceError` naming it (strict coverage: nothing is dropped silently).
+
+**Import boundary.** The modules under `native/`, `hydrogens.py` and `mapped.py` read force
+objects by duck typing and import torch only, never openmm, and `cgschnet/native.py` imports torch
+only, mlcg arriving through the checkpoint (the whole `torch_potentials` package imports with openmm
+blocked). Compiling a *config* needs OpenMM, because the engine builds the
+`System`: `build_spec` and the native route of `build_potential` need the `openmm-potentials` extra
+(AWSEM adds `awsem`), while a `SystemSpec` that already exists evaluates with `torch-potentials` alone.
 
 ```python
 from md_simulations.torch_potentials.native import collate, energy, system_spec
@@ -212,7 +228,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   afterwards, so its particle order is unchanged. `pairs.chunk_bounds(counts, block)` splits items by their
   pair counts for the same purpose.
 - **Kernels.** Each module in `native/kernels/` is a kernel named after its module, found by
-  `registry.kernel_for(class_name)` scanning the package: it defines `FORCE_CLASSES`,
+  `registry.kernel_for(class_name)` scanning the package (no central list, so kernels added in
+  parallel edit no shared file; two modules claiming one class raise): it defines `FORCE_CLASSES`,
   `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`.
   `register_kernel(name, module)` adds one from elsewhere. `energy(pos, collated)` gathers
   particles by `source`, then sums every group's kernel energy.
@@ -379,7 +396,9 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   (`rtol=1e-7, atol=1e-6` kJ/mol; forces `rtol=1e-6, atol=1e-5` kJ/mol/nm), and
   `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
   The class subset keeps virtual sites, which OpenMM places from their parents. `test_parity.py` has
-  one case per (system, force class), parity plus double backward, and skips a class with no kernel.
+  one case per (system, force class), parity plus double backward; a class whose kernel rejects that
+  force's configuration is skipped with the `UnsupportedForceError` message (`pytest -rs` lists it), and
+  no fixture case is skipped today.
 - **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None)` in
   `native/potential.py` binds a `SystemSpec` to the mdtraj `Topology` of its input atoms
   (`topology.n_atoms == spec.n_input`, else `ValueError`) and satisfies `PotentialLike`:

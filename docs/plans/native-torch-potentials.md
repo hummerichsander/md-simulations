@@ -850,7 +850,7 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
 
 ## Z. Close
 
-### Z3. Docs and CLAUDE.md (sonnet) — code
+### Z3. Docs and CLAUDE.md (sonnet) — code — **done**
 
 - **Touches:** CLAUDE.md (§ Torch potentials l. 61–90, § Project shape `torch_potentials` bullet),
   `docs/potentials.md`, `README` if it names the ASE-only design.

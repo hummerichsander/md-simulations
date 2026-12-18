@@ -55,7 +55,7 @@ overrides for this project:
 - Keep smoke tests tiny (a handful of MD steps) so the suite stays fast.
 - **Lint and size**: `ruff check . && ruff format --check .` covers the whole tree including
   `tests/` (rules `E4`, `E7`, `E9`, `F`, `I`, `UP`, `B`); only `prep/_vendor/` is excluded. No
-  module of ours exceeds 700 lines (the largest, `cgschnet/dataset.py`, is 635 lines); a module that outgrows the bar is split by moving code, not by editing it.
+  module of ours exceeds 700 lines (the largest in `src/`, `cgschnet/dataset.py`, is 635 lines); a module that outgrows the bar is split by moving code, not by editing it.
 - **Docstrings** follow `../claude-instructions/python-style.md`: a one-line summary on every public
   class, method and function; `:param`/`:return:` only where the name and annotation do not already
   say it; never `:return: None`.
@@ -73,7 +73,8 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   keeps only the ASE/eV factors. ASE-backed engines convert
   inside `bridge.EnergyFn`; native-torch engines apply the factors as autograd ops at
   their own module boundary, so their force conversion is derived rather than
-  hand-written
+  hand-written; the native kernels keep to the same rule (`ONE_4PI_EPS0` and the other digits are
+  OpenMM's own, defined in `units.py`)
 - Third-party imports stay out of the entry points that run on a core install: `import md_simulations`
   (a docstring plus `__version__`) and `md_simulations.config`, `workspace`, `preflight`, `cli` import
   none of `openmm`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
@@ -87,11 +88,59 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   `md_simulations/_extras.py` (stdlib only) is the one home for the install hints:
   `extra_hint`, `TORCH_POTENTIALS_HINT`, `CGSCHNET_HINT`, `SIMULATE_MODULES` and
   `reraise_missing_extra`. `tests/test_packaging.py` pins the invariant.
+  `torch_potentials/native/`, `hydrogens.py`, `mapped.py` and `cgschnet/native.py` import torch only,
+  never openmm: they read OpenMM forces by duck typing, and only `build.py` and the engines, which it
+  imports inside functions, touch openmm.
 - **Extras**: `[project.dependencies]` is `numpy`, `pydantic`, `pyyaml` and nothing else. `simulate`
   (openmm, mdtraj, tqdm) is the MD half; `torch-potentials` (torch, ase, mdtraj) has no
   openmm; `openmm-potentials` is both; `prep`, `analysis`, `viz` and `mcp` carry what
   their modules import. A new third-party import goes into the extra of the module that makes it,
-  never back into `dependencies`. Tests need `simulate`: `uv sync --extra simulate`.
+  never back into `dependencies`. Tests need `simulate`: `uv sync --extra simulate`. Compiling a
+  config into a `SystemSpec` (`build_spec`, the native route of `build_potential`) builds a `System`,
+  so it needs `openmm-potentials` (AWSEM adds `awsem`); evaluating a spec needs `torch-potentials`.
+
+### Native potentials
+
+`src/md_simulations/torch_potentials/native/` compiles an OpenMM `System` into torch terms and
+evaluates a heterogeneous batch of systems in one pass: `(B,)` energies, CPU or GPU, twice
+differentiable, equal to OpenMM force by force. Coverage is strict: a force without a kernel or a
+periodic system raises `UnsupportedForceError` naming the class; nothing is dropped silently.
+
+- **Layout**: `spec.py` (`TermSpec`, `SystemSpec`, `system_spec`, `UnsupportedForceError`), `batch.py`
+  (`Batch`, `CollatedSystem`, `collate`, `flatten`, `unflatten`), `pairs.py` (`pair_list`, cutoff
+  filtering in blocks), `registry.py`, `energy.py` (`energy(pos, collated)`), `geometry.py`
+  (`norm`, `angle`, `dihedral`, shared by kernels and `expressions/`), `virtual_sites.py`,
+  `potential.py` (`NativePotential`, a `PotentialLike`), `expressions/` (own Lepton parser and
+  compiler, no sympy, `Discrete*` tables) and `kernels/`.
+- **Kernel contract**: one module per force family in `native/kernels/`, found by
+  `registry.kernel_for(class_name)` scanning the package (no central list, so parallel kernels share
+  no edited file; two modules claiming one class raise; `register_kernel(name, module)` adds one from
+  elsewhere, as `cgschnet/native.py` does for `"cgschnet"`). A kernel defines `FORCE_CLASSES` (OpenMM
+  class names), `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`,
+  and never offsets indices itself. A `TermSpec` carries `key` (kernel plus a hash of every per-force
+  constant, so forces differing in an expression, table or cutoff evaluate in separate groups of one
+  pass), `indices`, `params`, `particle`, `pairs` and `meta`, float64 or long on the CPU.
+- **Collation**: positions are flat `(ΣN, 3)` plus `ptr`; a group's `particle` tensors span the whole
+  batch, zero for samples without it, so a kernel restricts any per-particle or all-pairs sum to
+  `term.samples` (`pair_list(batch, exclude=..., samples=term.samples)`) and returns `(B,)` by
+  `index_add`. Bulky per-force tables go in `meta` (hashed, held once), not `params`.
+- **Parity** is against live OpenMM on the Reference platform in float64 (`tests/torch_potentials/native/
+  parity.py`: `assert_parity`, `assert_batch_invariance`, `assert_double_backward`); a kernel ticket's
+  Done includes "`pytest -rs` lists no skip naming its class". A feature a kernel does not compile
+  raises `UnsupportedForceError`; it is never ignored.
+- **Spec sources**: `build_spec(config, topology, positions=None, data_root=None, *, constraints=None)`
+  (in `build.py`) calls `OpenMMEngine.scoring_system(topology, positions)`, which builds the
+  non-periodic `System` of the caller's all-atom topology (no added atoms, no box, constraints as
+  the config says, `constraints="none"` to keep every bond a spring; an engine without it raises
+  `NotImplementedError`) and never defaults a data root. `build_potential(backend="auto")` returns
+  `NativePotential` for an AMBER implicit-solvent config and the ASE `Potential` otherwise;
+  `"native"` and `"ase"` force a route. `hydrogens="virtual"` wraps either in `MappedPotential`
+  (`mapped.py`) over the heavy atoms, with `HydrogenPlacement` (`hydrogens.py`) placing the hydrogens.
+  CGSchNet specs come from `cgschnet/native.py`; AWSEM maps all-atom positions to its beads in
+  `engines/awsem.py`, which also holds the openawsem 1.1.1 compatibility shims
+  (`_patch_openawsem_imports`, `_working_directory` for the beta tables): fix openawsem there,
+  never in `uv.lock` or the installed package.
+- The ASE path stays as the reference and the fallback; `docs/potentials.md` has the details.
 
 ## Project shape
 
@@ -164,12 +213,14 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
 - `src/md_simulations/torch_potentials/` — differentiable torch potentials built from
   a config (`torch-potentials` extra). `bridge`/`potential`/`batch` need torch;
   `build`/`interop`/`calculators` do not, but the package `__init__` imports its names
-  eagerly, so importing any submodule needs torch. New engines get an ASE calculator under
-  `calculators/` — never a change to `Potential` or `bridge`. `protocol.py` holds `PotentialLike`,
-  the contract both potentials satisfy. The exception is an engine whose native representation
+  eagerly, so importing any submodule needs torch. `native/` (see Native potentials above) is the
+  default route for AMBER; a new force class gets a kernel module and a new OpenMM-built engine a
+  `scoring_system`, while the ASE calculators under `calculators/` remain the reference and fallback
+  — never a change to `Potential` or `bridge`. `protocol.py` holds `PotentialLike`, the contract
+  every potential satisfies. An engine whose native representation
   is *already* a differentiable, batched torch module: `cgschnet` therefore ships a
-  `CGSchNetPotential` in `cgschnet/potential.py`, dispatched from `build_potential`, and still
-  touches neither `Potential` nor `bridge`. It imports torch only — mlcg arrives via
+  `CGSchNetPotential` in `cgschnet/potential.py`, dispatched from `build_potential` (and, as a
+  kernel, `cgschnet/native.py`), and touches neither `Potential` nor `bridge`. It imports torch only — mlcg arrives via
   `torch.load` at build time, so the module stays importable without the extra. Reading a
   checkpoint (model, configurations, bead topology) is `CGSchNetCheckpoint.load` in the same
   module; the engine and `CGSchNetPotential.from_config` call no `torch.load` themselves, and

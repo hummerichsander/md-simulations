@@ -19,7 +19,7 @@ Schema and `md-sim check-job`. Add an extra for the rest:
 ```bash
 pip install 'md-simulations[simulate]'           # run simulations: openmm, mdtraj, tqdm
 pip install 'md-simulations[torch-potentials]'   # differentiable torch wrapper (torch, ase; no openmm)
-pip install 'md-simulations[openmm-potentials]'  # the wrapper on AMBER/AWSEM configs (adds the MD stack)
+pip install 'md-simulations[openmm-potentials]'  # AMBER/AWSEM configs, AMBER as native torch terms (adds the MD stack)
 pip install 'md-simulations[mcp]'                # the agent server, `md-sim mcp`
 ```
 
