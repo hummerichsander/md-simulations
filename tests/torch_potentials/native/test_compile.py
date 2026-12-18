@@ -4,20 +4,29 @@ Compiled energies and forces equal eager ones, a second derivative raises a clea
 changes nothing, and a new batch size does not recompile everything."""
 
 import importlib
+import logging
 import warnings
+from pathlib import Path
 
 import mdtraj as md
 import pytest
 import torch
 
-from md_simulations.torch_potentials import NativePotential
+from md_simulations.config import load_config
+from md_simulations.config.base import AmberConfig
+from md_simulations.engines import build_engine
+from md_simulations.torch_potentials import NativePotential, build_potential
+from md_simulations.torch_potentials.mapped import MappedPotential
 from md_simulations.torch_potentials.native import collate, energy, system_spec
 from md_simulations.torch_potentials.native.expressions import compile_expression
+from md_simulations.torch_potentials.potential import Potential
 
 from .parity import ENERGY_TOL, FORCE_TOL
 
 # ``native.energy`` the function shadows the module on the package, so the module is imported by name.
 energy_module = importlib.import_module("md_simulations.torch_potentials.native.energy")
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
 # ala2 (OBC2, cutoff), villin (GBn2: the OBC2 force with another expression; no villin OBC2 fixture),
 # and ala2 with a switched cutoff.
@@ -208,3 +217,48 @@ def test_only_compiler_failures_fall_back(fixture_systems, monkeypatch) -> None:
         e = energy(flat, collated, compile=True)
     torch.testing.assert_close(e, energy(flat, collated), **ENERGY_TOL)
     assert energy_module._FAILED
+
+
+def _ala2_config(**fields) -> AmberConfig:
+    """An implicit-solvent AMBER config for the ala2 fixture."""
+    options = dict(
+        system="ala2",
+        output_subdir="ala2",
+        input_pdb="ala2.pdb",
+        forcefield=["amber14-all.xml", "implicit/obc2.xml"],
+        implicit_solvent=True,
+    )
+    return AmberConfig(**{**options, **fields})
+
+
+def test_build_potential_takes_compile_on_the_native_route_only() -> None:
+    """``compile=True`` reaches the ``NativePotential`` (inside a ``MappedPotential`` too) and raises
+    on the ASE and CGSchNet routes; the default builds an eager potential. Nothing is evaluated."""
+    config = _ala2_config()
+    system = build_engine(config, FIXTURES, logging.getLogger("test")).build_system()
+    top = md.Topology.from_openmm(system.topology)
+
+    default = build_potential(top, config, FIXTURES)
+    assert isinstance(default, NativePotential)
+    assert default._compile is False
+    compiled = build_potential(top, config, FIXTURES, compile=True)
+    assert isinstance(compiled, NativePotential)
+    assert compiled._compile is True
+
+    mapped = build_potential(top, config, FIXTURES, hydrogens="virtual", compile=True)
+    assert isinstance(mapped, MappedPotential)
+    assert isinstance(mapped.inner, NativePotential)
+    assert mapped.inner._compile is True
+    assert build_potential(top, config, FIXTURES, hydrogens="virtual").inner._compile is False
+
+    with pytest.raises(ValueError, match="compile=True"):
+        build_potential(top, config, FIXTURES, backend="ase", compile=True)
+    explicit = _ala2_config(
+        implicit_solvent=False, forcefield=["amber14-all.xml", "amber14/tip3pfb.xml"]
+    )
+    assert isinstance(build_potential(top, explicit, FIXTURES), Potential)
+    with pytest.raises(ValueError, match="compile=True"):
+        build_potential(top, explicit, FIXTURES, compile=True)
+    cgschnet = load_config(FIXTURES / "trpcage-cgschnet.yaml")
+    with pytest.raises(ValueError, match="compile=True"):
+        build_potential(top, cgschnet, FIXTURES, compile=True)

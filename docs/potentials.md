@@ -167,14 +167,14 @@ after. Every one that is left comes from the `pair_list` call in `custom_gb.ener
 loop frame eagerly and compiles the pieces around it separately (the remaining count is those resumed frames).
 Max |dE| against ASE is unchanged. The CUDA run is the user's.
 
-#### `torch.compile` (P10, experiment, off by default)
+#### `torch.compile` (P10, `build_potential(..., compile=False)` since P15)
 
 `energy(pos, collated, *, compile=False)` and `NativePotential(..., compile=False)` replace each group's
 `kernel(name).energy` by `torch.compile(energy_function, dynamic=True)`, one wrapper per kernel name in a
 module-level dict (built on first use; dynamo guards on device, dtype and shapes and keeps a graph per variant).
 The pair build stays eager: `pair_list` carries `torch.compiler.disable`, so a compiled kernel runs it as a graph
 break (host syncs, `nonzero`) and compiles the energy around it. With `compile=False` nothing changes. The default
-stays off; whether it becomes the default is decided after the CUDA run.
+stays off (decision 42 (c)).
 
 - **First derivatives only.** Probed on torch 2.13.0 (macOS arm64, CPU): a compiled kernel matches eager in value
   and in a first `torch.autograd.grad` (1e-13 kJ/mol/nm), but a second derivative (`create_graph=True` and a grad of
@@ -197,25 +197,47 @@ stays off; whether it becomes the default is decided after the CUDA run.
   times, past torch's default limit of 8, beyond which dynamo would run them eagerly; a compiled call therefore runs
   under `torch._dynamo.config.patch(recompile_limit=64)` (`energy.RECOMPILE_LIMIT`, decision 39), and
   `test_villin_kernels_stay_under_the_recompile_limit` pins that no frame hits it.
-- **Cost and gain on the CPU.** Apple M3, `benchmark_native.py --device cpu --repeats 2 --compile`, float64,
-  2026-12-18, mixed ala2/villin AMBER14+OBC2 (native s/step; the first step is the compilation, with a warm inductor
-  cache; with an empty cache a new group mix took about 30 s per step in the probe):
+- **Cost and gain on the CPU.** Apple M3, `benchmark_native.py --device cpu --repeats 2` with and without
+  `--compile`, float64, mixed ala2/villin AMBER14+OBC2, native s/step as re-measured after P13 (the range of two
+  back-to-back runs, decision 43; the P13 table above has the before columns). The first step is the compilation
+  (P10's measurement, warm inductor cache; with an empty cache a new group mix took about 30 s per step in the
+  probe):
 
   | B | eager | compiled | 1st step (s) |
   |---|-------|----------|--------------|
-  | 1 | 0.0017 | 0.0026 (eager fallback) | 8.8 |
-  | 64 | 0.55 | 0.85 | 2.0 |
-  | 256 | 5.6 | 6.4 | 8.3 |
+  | 1 | 0.0010 | 0.0012 (eager fallback) | 8.8 |
+  | 64 | 0.35-0.37 | 0.25-0.28 | 2.0 |
+  | 256 | 3.56 | 1.02-1.15 | 8.3 |
 
-  On the CPU compilation does not pay: the graph breaks at every `pair_list` and the host syncs of the guarded
-  `select` (removed by P13, which also changes these numbers: see the table above) leave the compiled
-  pieces small, and the autograd wrapper and guards add per-call overhead. Max |dE|
-  against ASE is unchanged (7.3e-3 and 8.2e-3 kJ/mol at B = 64 and 256, as eager). With the raised recompile limit
-  (review of P10) the CPU times are the same within noise (0.85 and 6.8 s/step). The GPU is the open question.
+  With `select` sync-free (P13) the expressions trace whole, so on the CPU `compile=True` pays from B = 64
+  (about 1.3x there, 3x at B = 256) and not at B = 1. The graph breaks that are left stem from `pair_list` inside
+  `custom_gb`'s loop over computed values (issue #3). Max |dE| against ASE is unchanged (7.3e-3 and 8.2e-3 kJ/mol
+  at B = 64 and 256, as eager).
+- **Cost and gain on CUDA (decision 42).** RTX 4060 (8 GB), mixed ala2/villin AMBER14+OBC2 (`CutoffNonPeriodic`,
+  1.0 nm), measured before P13/P14 by the user (the `select` sync and the sorting gathers are gone since, so
+  today's numbers are lower; re-run `benchmark_native.py --device cuda [--compile] [--dtype mixed]`). s/step and
+  peak MiB:
 
-To try it outside the benchmark, build the native potential directly:
-`NativePotential(build_spec(config, top), top, compile=True)` with an mdtraj `top`; `build_potential` does not take a
-`compile` argument while this is an experiment (decision 39).
+  | path | B = 64 s/step | B = 256 s/step | B = 64 MiB | B = 256 MiB |
+  |------|---------------|----------------|------------|-------------|
+  | ASE | 0.029 | 0.112 | | |
+  | native float64 | 0.088 | 0.360 | 1463 | 5854 |
+  | native mixed | 0.063 | 0.265 | 895 | 3569 |
+  | native float32 | 0.052 | 0.230 | 805 | 3215 |
+  | mixed + compile | 0.046 | 0.183 | 682 | 2715 |
+  | float32 + compile | 0.037 | 0.150 | 642 | 2563 |
+
+  The compiled first step takes 11-36 s (B = 1, 64). Max |dE| against ASE: mixed about 9e-3 kJ/mol (as float64;
+  ASE itself rounds to float32), float32 about 0.2.
+- **The default stays off.** Compilation helps on CUDA (mixed 0.063 -> 0.046 s/step at B = 64) and on the CPU from
+  B = 64, but costs seconds to a minute on the first call and gives first derivatives only, so `build_potential`
+  and `NativePotential` evaluate eagerly unless asked.
+
+`build_potential(top, config, data_root, backend="native", compile=True)` passes the flag to the
+`NativePotential` (the `inner` of a `MappedPotential` under `hydrogens="virtual"`); `compile=True` on the ASE
+route (also where `"auto"` falls back to it) and on cgschnet raises `ValueError` naming `compile=True`, as
+`precision="mixed"` does. Second derivatives (force matching, Hessians) need the default `compile=False`.
+Outside `build_potential`: `NativePotential(build_spec(config, top), top, compile=True)`.
 
 #### Mixed precision (P11, decision 37)
 
@@ -614,9 +636,10 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   ```
 
   `build_potential` still sends `groups != -1` to the ASE route; the native route selects force
-  groups through `energy_terms(groups=...)`. `compile=True` evaluates through `torch.compile` (experiment, see `torch.compile` above):
-  forces work, a second derivative raises `RuntimeError` naming `compile=False`, and `build_potential` does not
-  pass it on. `precision="mixed"` is Mixed precision above, and `build_potential` passes `precision` through.
+  groups through `energy_terms(groups=...)`. `compile=True` evaluates through `torch.compile` (see `torch.compile` above):
+  forces work, a second derivative raises `RuntimeError` naming `compile=False`, and `build_potential` passes it
+  on (`compile=False` by default). `precision="mixed"` is Mixed precision above, and `build_potential` passes
+  `precision` through.
   `build_potential`'s native route reads its `platform` as the torch device
   (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU; `None`, the default,
   pins nothing, so the potential follows the positions' device).

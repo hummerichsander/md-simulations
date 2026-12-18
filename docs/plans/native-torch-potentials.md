@@ -1397,7 +1397,7 @@ Lines at `ff52e5c`; P12 moves `energy.py` (the `source` gather, l. 116 here). De
 3. The profiler test reuses P9's helper that collects `prof.key_averages()` names.
 4. docs/potentials.md: one sentence in the Kernels bullet (gathers use `index_select`, why) and the benchmark rows.
 
-### P15. `compile=` on `build_potential` (sonnet + review) — real data
+### P15. `compile=` on `build_potential` (sonnet + review) — real data — **done**
 
 Lines at `ff52e5c`; P12 changes only `_native_gap`'s message in `build.py`. Decisions 39 (c) and 42 (c).
 
