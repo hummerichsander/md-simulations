@@ -726,7 +726,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Done:** the same tests pass, importing `_FakeAtomicData`, `_FakeSchNet`, `_FakeBondPrior`, the output heads,
   `_topology` and `_system` from the helper. A pure move.
 
-### C6. Native CGSchNet kernel (sonnet + review) — code
+### C6. Native CGSchNet kernel (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/cgschnet/native.py`, new
   `tests/torch_potentials/native/test_cgschnet_native.py`.

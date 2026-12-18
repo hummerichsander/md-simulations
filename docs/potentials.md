@@ -412,3 +412,26 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   (median 0.006 nm) on villin with its hydrogens stripped and re-added; the residual is Modeller's
   minimisation of the new hydrogens in the full force field (non-bonded terms included), which this
   purely geometric rule leaves out, so the rule is not a reproduction of Modeller.
+- **CGSchNet kernel.** `cgschnet/native.py` (torch only; mlcg arrives through the checkpoint) lets a
+  CGSchNet model evaluate in the same batch as OpenMM-derived terms; `CGSchNetPotential` stays as
+  it is and the kernel is checked against it. The module is its own kernel: it registers itself as
+  `"cgschnet"` on import (`FORCE_CLASSES` is empty and `from_force` raises `UnsupportedForceError`,
+  as no OpenMM force compiles to it). Every energy term of the model, `SchNet` and each prior, is one
+  `TermSpec`: the bare mlcg module and a template (the scaffold `AtomicData`, copied per call) ride in
+  `meta`, a prior's interactions are `indices["atoms"]` `(order, M)` (offset by `collate`) and the
+  bead types `particle["atom_types"]`. The key hashes `id(module)`, the term name, the energy factor
+  and the neighbour-list entry's non-tensor fields (`tag`, `order`, `rcut`), so two checkpoints, or
+  two terms, never share a group. A system with no interactions for a prior simply has no term of that name: the kernel feeds mlcg only the group's
+  samples, renumbered `0..S-1`, and `index_add`s the result into `(B,)`, so mlcg's `scatter` without
+  `dim_size` cannot return fewer than `B` energies (Finding 8). The model's parameters are frozen
+  and set to `eval()` when the spec is built, so backward reaches the positions only; at evaluation
+  the module is moved to the positions' device and dtype in place. Positions go in as nm, are scaled
+  to Angstrom (autograd carries the force factor) and energies leave multiplied by `energy_to_kjmol`
+  (kcal/mol by default; `cgschnet_spec` takes it from the checkpoint). `cgschnet_spec_from_template(models,
+  template, source=None, *, n_input=None, energy_to_kjmol=...)` compiles bare terms and one
+  molecule's template (priors without interactions are pruned as `prune_empty_terms` does); with a
+  `source` the input atoms are more than the beads. `cgschnet_spec(ckpt, aa_topology)` takes the N CA
+  CB C O beads and their types from `protein_beads`, the prior interactions from
+  `protein_neighbor_lists` and sets `source` to the bead's all-atom index, so all-atom positions in nm
+  are the input; a prior the checkpoint's model has but the molecule lacks is pruned, one the
+  molecule has but the model lacks is ignored (as in `CGSchNetPotential`).
