@@ -272,17 +272,18 @@ def _dispatch(node: Node, ctx: _Context) -> Value:
 def _guarded(node: Node, mask: Tensor, ctx: _Context) -> Tensor:
     """Evaluate a ``select`` branch with the deselected entries moved to the fallback value 1.0.
 
-    Every variable the branch reads that has more than one element is replaced, where ``mask``
-    is false, by 1.0, so no value of ``mask`` is read on the host. The input-side ``where``
-    passes a zero cotangent to a replaced entry at every order, so the fallback need not be a
-    regular point of the branch (``1/(x-1)`` at 1.0): the gradient stays finite, and only the
-    discarded forward value may be non-finite (``torch.autograd.detect_anomaly`` can flag it).
-    Variables the branch does not read are left alone, so a mapping may carry extra entries of
-    any shape."""
+    Every tensor variable the branch reads (one element included, so a single pair or term is
+    guarded too) is replaced, where ``mask`` is false, by 1.0, so no value of ``mask`` is read on
+    the host. The input-side ``where`` passes a zero cotangent to a replaced entry at every order,
+    so the fallback need not be a regular point of the branch (``1/(x-1)`` at 1.0): the gradient
+    stays finite, and only the discarded forward value may be non-finite. There the backward
+    multiplies a zero by an infinite derivative before the ``where`` drops it, which
+    ``torch.autograd.detect_anomaly`` reports as an error. Variables the branch does not read are
+    left alone, so a mapping may carry extra entries of any shape."""
     env: dict[str, Value] = dict(ctx.env)
     for name in free_names(node):
         value = ctx.env.get(name)
-        if isinstance(value, Tensor) and value.numel() > 1:
+        if isinstance(value, Tensor):
             shape = torch.broadcast_shapes(value.shape, mask.shape)
             env[name] = torch.where(mask.expand(shape), value.expand(shape), value.new_ones(()))
     return _tensor(_evaluate(node, ctx.derived(env)), ctx.like)

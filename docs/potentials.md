@@ -132,18 +132,26 @@ unique or `isin` op. Single-run CPU times on this machine vary by some 15 %. Wha
 gather work on the materialised pairs (issue #3); the expression compiler's `select` no longer syncs
 (P13, below). The CUDA numbers are measured on the cluster.
 
-P13 made `select` sync-free. CPU benchmark, `--device cpu --repeats 2`, Apple M3, 2026-12-18, native s/step
-(single runs; these vary by 15 % or more here, so read the B = 64 and 256 rows as a direction, not a ratio):
+P13 made `select` sync-free. CPU benchmark, `--device cpu --repeats 2`, Apple M3, 2026-12-18, native s/step.
+The P13 run first recorded eager 0.83 -> 0.41 and 6.7 -> 4.1, compiled 0.73 -> 0.25 and 5.6 -> 1.0 at B = 64 and
+256, but its "before" ran under a different machine load; the review re-ran both commits back to back, twice
+(the range of the two runs; one eager "after" run at B = 256 gave 5.2, an outlier):
 
   | B | eager before | eager after | compiled before | compiled after |
   |---|--------------|-------------|-----------------|----------------|
-  | 1 | 0.0017 | 0.0010 | 0.0021 | 0.0012 |
-  | 64 | 0.83 | 0.41 | 0.73 | 0.25 |
-  | 256 | 6.7 | 4.1 | 5.6 | 1.0 |
+  | 1 | 0.0010 | 0.0010 | 0.0015 | 0.0012 |
+  | 64 | 0.47 | 0.35–0.37 | 0.52–0.53 | 0.25–0.28 |
+  | 256 | 3.55–3.59 | 3.56 | 2.4–3.6 | 1.02–1.15 |
+
+So the compiled gain is real (2–3x at B = 256: the expressions now trace whole), the eager one small (about 25 %
+at B = 64, none at 256). At B = 1 the `bonded` and `nonbonded` kernels fail inductor's CPU codegen (a scatter
+`AssertionError`) and run eagerly, before P13 as after.
 
 `custom_gb.energy` on the ala2 OBC2 fixture reports 13 graph breaks under `torch._dynamo.explain` before and 10
-after; the rest are `pair_list`'s (`torch.compiler.disable`) and the pair-list bookkeeping around it. Max |dE|
-against ASE is unchanged. The CUDA run is the user's.
+after. Every one that is left comes from the `pair_list` call in `custom_gb.energy`'s `pairs` helper
+(`torch.compiler.disable`, decision 42 (d)): it sits inside the loop over the computed values, so dynamo runs that
+loop frame eagerly and compiles the pieces around it separately (the remaining count is those resumed frames).
+Max |dE| against ASE is unchanged. The CUDA run is the user's.
 
 #### `torch.compile` (P10, experiment, off by default)
 
@@ -549,11 +557,12 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   is zero. `Continuous*` functions raise `UnsupportedForceError`. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
   is `a` for any `c != 0`; `step`, `delta`, `floor` and `ceil` have a zero gradient. `select`
   always evaluates both branches, each with the entries it does not choose replaced by 1.0 in every
-  variable of more than one element, and picks by `torch.where`: no host sync, no graph break. The
+  tensor variable it reads (a one-element one too), and picks by `torch.where`: no host sync, no graph break. The
   input-side `where` gives an unchosen entry a zero cotangent at every order, so a singular unchosen
   branch (`select(x, 1/x, 0)` at 0, or `1/(x-1)` whose fallback 1.0 is itself singular) gives no NaN
-  gradient; the discarded forward value may be non-finite, which `torch.autograd.detect_anomaly` can
-  flag. A condition that is a Python number picks its branch in Python. OpenMM's Reference platform returns 0 for `step(-0.0)` and
+  gradient; the discarded forward value may be non-finite, and where 1.0 is a singular point of the
+  branch the backward forms a `0 * inf` before the `where` drops it, which `torch.autograd.detect_anomaly`
+  raises on. A condition that is a Python number picks its branch in Python. OpenMM's Reference platform returns 0 for `step(-0.0)` and
   `delta(-0.0)`; the compiler follows IEEE (`-0.0 == 0`). Parity is measured through a two-particle
   `CustomBondForce` (a `CustomCompoundBondForce` where tables are needed) with the variables as
   global parameters, `rtol=1e-12`.

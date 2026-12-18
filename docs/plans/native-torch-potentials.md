@@ -564,6 +564,21 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     graphs over a fixed pair count would remove; that is issue #3, and the `pair_list` graph break stays
     (`torch.compiler.disable`) for the same reason. The defaults (float64, eager) are unchanged; switching the
     default precision to mixed is the user's call after P13–P15.
+43. **`select` guards one-element variables too; P13's CPU numbers re-measured** (review of P13). P13 replaced only
+    variables of more than one element (its Risks line), but the Python branch choice for a one-element condition
+    went with the host sync, so a single pair or term (`select(x, 1/x, 0)` at a one-element or 0-d `x = 0`) had a
+    NaN gradient that `ff52e5c` did not; every tensor variable a branch reads is now replaced (a one-element one
+    broadcasts against any mask, so the shape concern does not arise). Checked NaN-free at first and second order:
+    nested `select`, `select` inside a definition, a condition read through a definition, a branch sharing a
+    definition with its condition; AWSEM's expressions use `step` only, no `select`. `detect_anomaly` does not
+    flag the forward: it raises in the backward (`0 * inf`) where 1.0 is a singular point of an unchosen branch
+    (`1/(x-1)`), not for OBC2/GBn2 `I`, which is regular at 1.0. Back-to-back CPU re-runs: compiled 2.4–3.6 ->
+    1.0–1.15 s/step at B = 256 and 0.52 -> 0.25–0.28 at 64 (real); eager 0.47 -> 0.36 at 64 and unchanged at 256
+    (P13's "before" 6.7/5.6 was a loaded machine). So on the CPU `compile=True` now pays at B >= 64, which P15's
+    docs say. The 10 `custom_gb` graph breaks left all stem from `pair_list` inside the loop over computed
+    values (dynamo runs that loop frame eagerly); hoisting both pair lists above the loop is the obvious next
+    step, but it is issue #3's territory and not a ticket here. At B = 1 inductor fails CPU codegen for `bonded`
+    and `nonbonded` (scatter `AssertionError`) and falls back to eager, before P13 as after.
 
 ## F. Foundation
 
@@ -1409,7 +1424,8 @@ Lines at `ff52e5c`; P12 changes only `_native_gap`'s message in `build.py`. Deci
 3. `_build_native_potential(..., compile: bool = False)` passes it to `NativePotential`; `_map_hydrogens` wraps
    that instance as today.
 4. docs/potentials.md: the CUDA table of decision 42 (s/step and peak MiB at B = 64/256 for float64, mixed,
-   float32 and both compiled rows, ASE row, max |dE|), the first-step cost, and "the default stays off".
+   float32 and both compiled rows, ASE row, max |dE|), the first-step cost, and "the default stays off"; replace the
+   compile section's "On the CPU compilation does not pay" with decision 43's re-measured CPU numbers.
 
 ## Z. Close
 

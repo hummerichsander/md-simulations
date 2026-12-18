@@ -521,6 +521,32 @@ def test_select_gradient_finite() -> None:
         )
 
 
+@pytest.mark.parametrize("shape", [(), (1,)], ids=["0-d", "one element"])
+def test_select_gradient_finite_for_a_single_entry(shape: tuple[int, ...]) -> None:
+    """A one-entry ``select`` (a single pair or term) guards its unchosen branch too: zero, finite gradients."""
+    for text, point in (("select(x, 1/x, 0)", 0.0), ("select(step(x-2), 1/(x-1), 0)", 1.0)):
+        x = torch.full(shape, point, dtype=torch.float64, requires_grad=True)
+        y = compile_expression(text)({"x": x})
+        (g,) = torch.autograd.grad(y.sum(), x, create_graph=True)
+        (h,) = torch.autograd.grad(g.sum(), x)
+        assert y.item() == 0.0 and g.item() == 0.0 and h.item() == 0.0, text
+
+
+def test_select_gradient_finite_nested_and_in_definitions() -> None:
+    """A ``select`` nested in a branch, inside a definition or with a condition read through one
+    keeps finite first and second derivatives where an unchosen branch is singular."""
+    x = torch.tensor([0.0, 2.0, 0.5, 3.0], dtype=torch.float64, requires_grad=True)
+    for text in (
+        "select(step(x-1), select(step(x-2), 1/(x-1), log(x-1)), 1/(x-2))",
+        "s + x; s = select(step(x-2), 1/(x-1), 0)",
+        "select(step(d), sqrt(d), d^2); d = x-1",
+    ):
+        y = compile_expression(text)({"x": x})
+        (g,) = torch.autograd.grad(y.sum(), x, create_graph=True)
+        (h,) = torch.autograd.grad(g.sum(), x)
+        assert torch.isfinite(y).all() and torch.isfinite(g).all() and torch.isfinite(h).all(), text
+
+
 def test_select_gradient_all_or_none_selected() -> None:
     """A condition true everywhere or nowhere takes that branch's value and gradient (the other, ``1/0``, is discarded)."""
     x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
