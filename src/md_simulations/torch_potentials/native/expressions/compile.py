@@ -4,7 +4,9 @@
 maps each free name to a tensor (or float); all of them broadcast against each other and the
 result has the broadcast shape. Everything is differentiable to any order, and the semantics
 match OpenMM's Lepton: ``step(x)`` is 1 for ``x >= 0``, ``delta(x)`` is 1 only at exactly 0 and
-``select(c, a, b)`` is ``a`` when ``c != 0`` (the gradients of ``step`` and ``delta`` are zero)."""
+``select(c, a, b)`` is ``a`` when ``c != 0`` (the gradients of ``step`` and ``delta`` are zero).
+``select`` never reads its condition on the host: both branches are evaluated, each with the entries it
+does not choose at 1.0, and ``torch.where`` picks, so the compiled function has no sync and no graph break."""
 
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -268,36 +270,33 @@ def _dispatch(node: Node, ctx: _Context) -> Value:
 
 
 def _guarded(node: Node, mask: Tensor, ctx: _Context) -> Tensor:
-    """Evaluate a ``select`` branch with the deselected entries moved to a point where it is regular.
+    """Evaluate a ``select`` branch with the deselected entries moved to the fallback value 1.0.
 
-    ``where`` alone gives a NaN gradient when the deselected branch is singular there
-    (``select(x, 1/x, 0)`` at ``x = 0``): the zero cotangent times an infinite derivative.
-    Every variable the branch reads that has more than one element is therefore replaced, where
-    ``mask`` is false, by its value at the first selected entry, so the branch only sees points
-    that some selected entry already evaluates. Variables the branch does not read are left
-    alone, so a mapping may carry extra entries of any shape."""
+    Every variable the branch reads that has more than one element is replaced, where ``mask``
+    is false, by 1.0, so no value of ``mask`` is read on the host. The input-side ``where``
+    passes a zero cotangent to a replaced entry at every order, so the fallback need not be a
+    regular point of the branch (``1/(x-1)`` at 1.0): the gradient stays finite, and only the
+    discarded forward value may be non-finite (``torch.autograd.detect_anomaly`` can flag it).
+    Variables the branch does not read are left alone, so a mapping may carry extra entries of
+    any shape."""
     env: dict[str, Value] = dict(ctx.env)
     for name in free_names(node):
         value = ctx.env.get(name)
         if isinstance(value, Tensor) and value.numel() > 1:
             shape = torch.broadcast_shapes(value.shape, mask.shape)
-            full, keep = value.expand(shape), mask.expand(shape).reshape(-1)
-            safe = full.reshape(-1)[torch.argmax(keep.to(torch.int8))]
-            env[name] = torch.where(keep.reshape(shape), full, safe)
+            env[name] = torch.where(mask.expand(shape), value.expand(shape), value.new_ones(()))
     return _tensor(_evaluate(node, ctx.derived(env)), ctx.like)
 
 
 def _select(node: Call, ctx: _Context) -> Value:
-    """``select(c, a, b)``: ``a`` where ``c != 0``, else ``b``; only the selected branch is differentiated."""
-    cond = _tensor(_evaluate(node.args[0], ctx), ctx.like)
+    """``select(c, a, b)``: ``a`` where ``c != 0``, else ``b``; no host sync, only the chosen entries differentiate.
+
+    Both branches are always evaluated on their own entries (the others at the fallback of
+    ``_guarded``) and joined by ``torch.where``. A condition that is a Python number picks a branch in Python."""
+    cond = _evaluate(node.args[0], ctx)
+    if not isinstance(cond, Tensor):
+        return _evaluate(node.args[1] if cond != 0 else node.args[2], ctx)
     mask = cond != 0
-    if mask.numel() == 1:
-        return _evaluate(node.args[1] if bool(mask) else node.args[2], ctx)
-    take_a, take_b = bool(mask.any()), not bool(mask.all())
-    if not take_b:
-        return _guarded(node.args[1], mask, ctx)
-    if not take_a:
-        return _guarded(node.args[2], ~mask, ctx)
     return torch.where(mask, _guarded(node.args[1], mask, ctx), _guarded(node.args[2], ~mask, ctx))
 
 

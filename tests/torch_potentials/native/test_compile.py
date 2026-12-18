@@ -12,6 +12,7 @@ import torch
 
 from md_simulations.torch_potentials import NativePotential
 from md_simulations.torch_potentials.native import collate, energy, system_spec
+from md_simulations.torch_potentials.native.expressions import compile_expression
 
 from .parity import ENERGY_TOL, FORCE_TOL
 
@@ -170,6 +171,18 @@ def test_villin_kernels_stay_under_the_recompile_limit(fixture_systems) -> None:
     _energy_and_forces(flat, collate(specs, dtype=torch.float64), compile=True)
     limited = [key for key in counters["unimplemented"] if "recompile limit" in key.lower()]
     assert not limited, limited
+
+
+def test_vector_select_compiles_without_a_graph_break() -> None:
+    """A vector ``select`` has no host sync, so dynamo traces the whole expression as one graph."""
+    f = compile_expression("select(step(x-1), 1/(x-1), 0) + select(y, y*x, 2)")
+    variables = {
+        "x": torch.tensor([0.0, 1.5, 2.0, 1.0], dtype=torch.float64),
+        "y": torch.tensor([0.0, 1.0, 2.0, 0.0], dtype=torch.float64),
+    }
+    torch._dynamo.reset()
+    explanation = torch._dynamo.explain(f)(variables)
+    assert explanation.graph_break_count == 0, explanation.break_reasons
 
 
 def test_only_compiler_failures_fall_back(fixture_systems, monkeypatch) -> None:

@@ -129,8 +129,21 @@ per call, and its interleaved ala2/villin batch forms runs out of sample order. 
 the kept pairs by sample on every call (`aten::sort` 12 % of the B = 64 profile); the review replaced that sort
 with a counting placement (4x faster at 5.4 M candidates), and a profiled second pass now records no sort,
 unique or `isin` op. Single-run CPU times on this machine vary by some 15 %. What is left is elementwise and
-gather work on the materialised pairs (issue #3) and the per-call `argmax` of the expression compiler's
-guarded `select`. The CUDA numbers are measured on the cluster.
+gather work on the materialised pairs (issue #3); the expression compiler's `select` no longer syncs
+(P13, below). The CUDA numbers are measured on the cluster.
+
+P13 made `select` sync-free. CPU benchmark, `--device cpu --repeats 2`, Apple M3, 2026-12-18, native s/step
+(single runs; these vary by 15 % or more here, so read the B = 64 and 256 rows as a direction, not a ratio):
+
+  | B | eager before | eager after | compiled before | compiled after |
+  |---|--------------|-------------|-----------------|----------------|
+  | 1 | 0.0017 | 0.0010 | 0.0021 | 0.0012 |
+  | 64 | 0.83 | 0.41 | 0.73 | 0.25 |
+  | 256 | 6.7 | 4.1 | 5.6 | 1.0 |
+
+`custom_gb.energy` on the ala2 OBC2 fixture reports 13 graph breaks under `torch._dynamo.explain` before and 10
+after; the rest are `pair_list`'s (`torch.compiler.disable`) and the pair-list bookkeeping around it. Max |dE|
+against ASE is unchanged. The CUDA run is the user's.
 
 #### `torch.compile` (P10, experiment, off by default)
 
@@ -173,7 +186,8 @@ stays off; whether it becomes the default is decided after the CUDA run.
   | 256 | 5.6 | 6.4 | 8.3 |
 
   On the CPU compilation does not pay: the graph breaks at every `pair_list` and the host syncs of the guarded
-  `select` leave the compiled pieces small, and the autograd wrapper and guards add per-call overhead. Max |dE|
+  `select` (removed by P13, which also changes these numbers: see the table above) leave the compiled
+  pieces small, and the autograd wrapper and guards add per-call overhead. Max |dE|
   against ASE is unchanged (7.3e-3 and 8.2e-3 kJ/mol at B = 64 and 256, as eager). With the raised recompile limit
   (review of P10) the CPU times are the same within noise (0.85 and 6.8 s/step). The GPU is the open question.
 
@@ -534,9 +548,12 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   clamped to its end (what OpenMM's Reference platform does; it does not raise) and the derivative
   is zero. `Continuous*` functions raise `UnsupportedForceError`. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
   is `a` for any `c != 0`; `step`, `delta`, `floor` and `ceil` have a zero gradient. `select`
-  evaluates each branch with the entries it does not choose moved to the first chosen entry's
-  variable values, so a singular unchosen branch (`select(x, 1/x, 0)` at 0) gives no NaN gradient;
-  it costs a host sync per `select`. OpenMM's Reference platform returns 0 for `step(-0.0)` and
+  always evaluates both branches, each with the entries it does not choose replaced by 1.0 in every
+  variable of more than one element, and picks by `torch.where`: no host sync, no graph break. The
+  input-side `where` gives an unchosen entry a zero cotangent at every order, so a singular unchosen
+  branch (`select(x, 1/x, 0)` at 0, or `1/(x-1)` whose fallback 1.0 is itself singular) gives no NaN
+  gradient; the discarded forward value may be non-finite, which `torch.autograd.detect_anomaly` can
+  flag. A condition that is a Python number picks its branch in Python. OpenMM's Reference platform returns 0 for `step(-0.0)` and
   `delta(-0.0)`; the compiler follows IEEE (`-0.0 == 0`). Parity is measured through a two-particle
   `CustomBondForce` (a `CustomCompoundBondForce` where tables are needed) with the variables as
   global parameters, `rtol=1e-12`.

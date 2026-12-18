@@ -1282,7 +1282,7 @@ Lines at `8f0f22f`. Runs after P11's review. No kernel, default or existing resu
    groups (NativePotential.energy_terms(groups=...) selects them)"; the routing stays.
 7. `__init__.py` exports `TermLabel` and `energy_terms`; docs/potentials.md as Done says, with a short example.
 
-### P13. Sync-free `select` (sonnet + review) — real data
+### P13. Sync-free `select` (sonnet + review) — real data — **done**
 
 Lines at `ff52e5c`; P12 does not touch `expressions/`, but it moves docs/potentials.md lines. Decision 42 (a).
 

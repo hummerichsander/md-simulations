@@ -1,5 +1,7 @@
 """Lepton parser and torch compiler: every operator, built-in and definition against OpenMM's own evaluation."""
 
+import contextlib
+
 import numpy as np
 import pytest
 import torch
@@ -247,6 +249,20 @@ def test_binary_functions(name: str) -> None:
     assert_matches_openmm(f"{name}(x, y)", {"x": [1.5, -1.0, 0.0], "y": [1.5, -1.0, 0.0]})
 
 
+@contextlib.contextmanager
+def no_host_sync():
+    """Make ``Tensor.__bool__``, ``Tensor.item`` and ``torch.argmax`` raise: a host sync or a value read."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a host sync (bool, item or argmax of a tensor) ran")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(torch.Tensor, "__bool__", refuse)
+        patch.setattr(torch.Tensor, "item", refuse)
+        patch.setattr(torch, "argmax", refuse)
+        yield
+
+
 def test_select() -> None:
     """``select(c, a, b)`` is ``a`` for every non-zero ``c`` (tiny and negative included), ``b`` for 0."""
     c = [0.0, 1e-300, -1.0, 1.0, 5.0, -1e-300, 0.0, 2.0]
@@ -254,6 +270,38 @@ def test_select() -> None:
     assert_matches_openmm("select(c, x, y)", points)
     assert_matches_openmm("select(c, x, y)*2+select(step(x-4), y, c)", points)
     assert_matches_openmm("select(1, x, y)+select(0, x, y)", points)
+
+
+def test_select_vector_condition_is_sync_free() -> None:
+    """A vector ``select`` (the OBC2 ``I`` expression, ``select(x, 1/x, 0)``) reads no tensor value on the host."""
+    r = torch.tensor([0.02, 0.1, 0.1, 0.3, 0.8, 0.05], dtype=torch.float64, requires_grad=True)
+    other = {
+        "sr2": torch.tensor([0.1, 0.1, 0.05, 0.1, 0.1, 0.05], dtype=torch.float64),
+        "or1": torch.tensor([0.15, 0.12, 0.2, 0.1, 0.1, 0.5], dtype=torch.float64),
+    }
+    x = torch.tensor([0.0, 0.5, 0.0, 2.0, -1.0], dtype=torch.float64, requires_grad=True)
+    obc2, recip = compile_expression(OBC2_I), compile_expression("select(x, 1/x, 0)")
+    eager_obc2 = obc2({"r": r, **other})
+    with no_host_sync():
+        got_obc2, got_recip = obc2({"r": r, **other}), recip({"x": x})
+        grads = torch.autograd.grad(got_obc2.sum() + got_recip.sum(), (r, x), create_graph=True)
+    torch.testing.assert_close(got_obc2, eager_obc2)
+    assert got_recip.tolist() == [0.0, 2.0, 0.0, 0.5, -1.0]
+    assert all(torch.isfinite(g).all() for g in grads)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")
+def test_select_runs_under_cuda_sync_debug_mode() -> None:
+    """On the GPU a vector ``select`` raises no synchronising-operation error."""
+    x = torch.tensor([0.0, 0.5, 0.0, 2.0, -1.0], device="cuda", requires_grad=True)
+    f = compile_expression("select(x, 1/x, 0)")
+    torch.cuda.set_sync_debug_mode("error")
+    try:
+        y = f({"x": x})
+        (g,) = torch.autograd.grad(y.sum(), x, create_graph=True)
+    finally:
+        torch.cuda.set_sync_debug_mode("default")
+    assert torch.isfinite(g).all()
 
 
 def test_step_and_delta_at_the_boundary() -> None:
@@ -461,6 +509,8 @@ def test_select_gradient_finite() -> None:
         ("select(x, 1/x, 0)", [0.0, -4.0, 0.0, -0.25, -1.0]),
         ("select(step(x-1), sqrt(x-1), 0)", [0.0, 0.0, 0.0, 0.5, 0.0]),
         ("select(step(x-1), log(x-1), 0)", [0.0, 0.0, 0.0, 1.0, 0.0]),
+        # The fallback 1.0 is itself singular here: the unchosen entry still gets a zero cotangent.
+        ("select(step(x-2), 1/(x-1), 0)", [0.0, 0.0, 0.0, -1.0, 0.0]),
     ):
         y = compile_expression(text)({"x": x})
         (g,) = torch.autograd.grad(y.sum(), x, create_graph=True)
@@ -472,7 +522,7 @@ def test_select_gradient_finite() -> None:
 
 
 def test_select_gradient_all_or_none_selected() -> None:
-    """A condition true everywhere or nowhere evaluates one branch only and keeps its gradient."""
+    """A condition true everywhere or nowhere takes that branch's value and gradient (the other, ``1/0``, is discarded)."""
     x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
     (g,) = torch.autograd.grad(compile_expression("select(x, x^2, 1/0)")({"x": x}).sum(), x)
     torch.testing.assert_close(g, 2 * x.detach())
@@ -492,6 +542,30 @@ def test_obc2_descreening_gradient_finite() -> None:
     (g,) = torch.autograd.grad(y.sum(), r, create_graph=True)
     (h,) = torch.autograd.grad(g.sum(), r)
     assert torch.isfinite(y).all() and torch.isfinite(g).all() and torch.isfinite(h).all()
+
+
+def test_select_gradient_finite_for_the_gb_descreening_expression() -> None:
+    """``I`` of OBC2 and GBn2 has finite first and second derivatives on both sides of ``r + sr2 = or1`` and at ``r = sr2``."""
+    # (r + sr2 = or1 at r = 0.05: on it, just below and just above; r = sr2 = 0.1 twice, and one far point.)
+    r = [0.05, 0.049, 0.051, 0.1, 0.1, 0.4]
+    other = {
+        "sr2": torch.full((6,), 0.1, dtype=torch.float64),
+        "or1": torch.tensor([0.15, 0.15, 0.15, 0.2, 0.1, 0.1], dtype=torch.float64),
+        "or2": torch.full((6,), 0.12, dtype=torch.float64),
+        "radindex1": torch.arange(6, dtype=torch.float64),
+        "radindex2": torch.arange(6, dtype=torch.float64).flip(0),
+    }
+    # Smooth stand-ins for GBn2's two ``Discrete2DFunction`` tables.
+    tables = {
+        "getm0": lambda i, j: 0.02 * (i + 1) * (j + 2),
+        "getd0": lambda i, j: 0.3 + 0.01 * i + 0.02 * j,
+    }
+    for text, functions in ((OBC2_I, {}), (GBN2_I, tables)):
+        x = torch.tensor(r, dtype=torch.float64, requires_grad=True)
+        y = compile_expression(text, functions)({"r": x, **other})
+        (g,) = torch.autograd.grad(y.sum(), x, create_graph=True)
+        (h,) = torch.autograd.grad(g.sum(), x)
+        assert torch.isfinite(y).all() and torch.isfinite(g).all() and torch.isfinite(h).all(), text
 
 
 def test_gradients_match_finite_differences() -> None:
