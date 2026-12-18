@@ -156,7 +156,9 @@ straight onto a busy GPU can run out of memory; the engine loads it on the run d
 Build the potential once and hold onto it: construction unpickles roughly 390 MB. After
 that, frames batch into one on-device forward with no numpy round trip, chunked at
 `max_batch_frames=64`, though the 15 Å radius graph is rebuilt every forward so cost does
-grow with frame count. Against mlcg's own simulation output it agrees to ~2e-3 kJ/mol on
+grow with frame count. A model trained with `excluded_order > 1` leaves some bead pairs out of its
+radius graph (mlcg 0.3.0's `excluded_pairs`); a frame batch gives each frame its own offset copy,
+so every frame excludes its own pairs, not only the first. Against mlcg's own simulation output it agrees to ~2e-3 kJ/mol on
 energies and ~1e-4 relative on forces at float32
 (`tests/torch_potentials/test_cgschnet_regression.py`).
 

@@ -21,6 +21,7 @@ import pytest
 import torch
 from cgschnet_fakes import (
     _FakeBondPrior,
+    _FakeExcludingSchNet,
     _FakeGradientsOut,
     _FakeSchNet,
     _FakeSumOut,
@@ -417,6 +418,57 @@ def test_forces_match_manual_autograd(potential: CGSchNetPotential, coords: Tens
 def test_forces_accept_a_single_frame(potential: CGSchNetPotential, coords: Tensor) -> None:
     """A ``(N, 3)`` input gives ``(N, 3)`` forces, like ``__call__`` gives a scalar."""
     assert potential.forces(coords[0]).shape == coords[0].shape
+
+
+def _excluding_potential(**kwargs) -> CGSchNetPotential:
+    """A 6-bead potential whose radius-graph term leaves out the bonded pairs, as mlcg 0.3.0 does."""
+    models, template = _system(6)
+    models["SchNet"] = _FakeExcludingSchNet()
+    template.excluded_pairs = {
+        "excluded_order": 2,
+        "index_mapping": template.neighbor_list["bonds"]["index_mapping"].clone(),
+    }
+    return CGSchNetPotential(
+        models,
+        template,
+        _topology(["ALA", "ALA"], MODEL_ORDER[:3]),
+        dtype=torch.float64,
+        energy_to_kjmol=1.0,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("chunk", [64, 2])
+def test_excluded_pairs_follow_each_frame(coords: Tensor, chunk: int) -> None:
+    """A frame batch applies every frame's excluded pairs: energies and forces equal the frames alone."""
+    potential = _excluding_potential(max_batch_frames=chunk)
+    frames = coords[:3]
+    assert not torch.allclose(frames[0], frames[1])
+    alone = torch.stack([potential(frame) for frame in frames])
+    torch.testing.assert_close(potential(frames), alone)
+    torch.testing.assert_close(
+        potential.forces(frames), torch.stack([potential.forces(frame) for frame in frames])
+    )
+
+
+def test_excluded_pairs_do_not_alias_the_template() -> None:
+    """The batch holds offset copies of the excluded pairs; the one-frame template keeps its own."""
+    potential = _excluding_potential()
+    potential(torch.zeros(3, 6, 3, dtype=torch.float64) + torch.arange(6.0).view(1, 6, 1))
+    pairs = potential._template.excluded_pairs["index_mapping"]
+    batch = potential._static_batch(3).excluded_pairs
+    assert pairs.shape == (2, 5)
+    assert batch["index_mapping"].shape == (2, 15)
+    assert batch["excluded_order"] == 2
+    assert batch["index_mapping"][:, 5:10].tolist() == (pairs + 6).tolist()
+
+
+def test_template_without_excluded_pairs_builds_no_such_field(
+    potential: CGSchNetPotential, coords: Tensor
+) -> None:
+    """No ``excluded_pairs`` on the template, none on the batch."""
+    potential(coords)
+    assert not hasattr(potential._static_batch(4), "excluded_pairs")
 
 
 def test_module_does_not_import_mlcg() -> None:

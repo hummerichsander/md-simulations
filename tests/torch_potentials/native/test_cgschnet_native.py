@@ -6,7 +6,14 @@ replaced by a stub in the one test that compiles from an all-atom topology."""
 import mdtraj as md
 import pytest
 import torch
-from cgschnet_fakes import _FakeAtomicData, _FakeBondPrior, _FakeSchNet, _FakeSumOut, _topology
+from cgschnet_fakes import (
+    _FakeAtomicData,
+    _FakeBondPrior,
+    _FakeExcludingSchNet,
+    _FakeSchNet,
+    _FakeSumOut,
+    _topology,
+)
 from torch import Tensor, nn
 
 from md_simulations.cgschnet import native as cgnative
@@ -267,25 +274,6 @@ def test_cgschnet_spec_maps_all_atoms_to_beads(monkeypatch: pytest.MonkeyPatch) 
     got = energy(atoms, collate([spec]))
     reference = _potential(models, n_beads, False)
     torch.testing.assert_close(got, reference(atoms[spec.source]).reshape(1))
-
-
-class _FakeExcludingSchNet(nn.Module):
-    """A radius-graph term that, like mlcg 0.3.0's SchNet, leaves out ``data.excluded_pairs``."""
-
-    name = "SchNet"
-
-    def forward(self, data):
-        """Sum ``exp(-r)`` over every same-sample pair not in ``data.excluded_pairs``."""
-        n = data.pos.shape[0]
-        i, j = torch.triu_indices(n, n, 1)
-        keep = data.batch[i] == data.batch[j]
-        excluded = data.excluded_pairs["index_mapping"]
-        low, high = excluded.min(0).values, excluded.max(0).values
-        keep &= ~torch.isin(i * n + j, low * n + high)
-        r = (data.pos[i[keep]] - data.pos[j[keep]]).norm(dim=-1)
-        energy = data.pos.new_zeros(int(data.n_atoms.numel()))
-        data.out[self.name] = {"energy": energy.index_add(0, data.batch[i[keep]], torch.exp(-r))}
-        return data
 
 
 def test_excluded_pairs_follow_each_sample(systems) -> None:

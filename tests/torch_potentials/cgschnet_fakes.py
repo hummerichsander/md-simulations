@@ -82,6 +82,25 @@ class _FakeBondPrior(nn.Module):
         return data
 
 
+class _FakeExcludingSchNet(nn.Module):
+    """A radius-graph term that, like mlcg 0.3.0's SchNet, leaves out ``data.excluded_pairs``."""
+
+    name = "SchNet"
+
+    def forward(self, data):
+        """Sum ``exp(-r)`` over every same-sample pair not in ``data.excluded_pairs``."""
+        n = data.pos.shape[0]
+        i, j = torch.triu_indices(n, n, 1)
+        keep = data.batch[i] == data.batch[j]
+        excluded = data.excluded_pairs["index_mapping"]
+        low, high = excluded.min(0).values, excluded.max(0).values
+        keep &= ~torch.isin(i * n + j, low * n + high)
+        r = (data.pos[i[keep]] - data.pos[j[keep]]).norm(dim=-1)
+        energy = data.pos.new_zeros(int(data.n_atoms.numel()))
+        data.out[self.name] = {"energy": energy.index_add(0, data.batch[i[keep]], torch.exp(-r))}
+        return data
+
+
 class _FakeGradientsOut(nn.Module):
     """Stand-in for ``mlcg.nn.gradients.GradientsOut``: a force head that detaches.
 

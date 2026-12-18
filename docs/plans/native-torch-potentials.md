@@ -829,7 +829,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` on import; the model rides in
 `meta` and the key includes `id(model)`.
 
-### C7. `CGSchNetPotential` frame batches apply each frame's excluded pairs (sonnet + review) — reproduced
+### C7. `CGSchNetPotential` frame batches apply each frame's excluded pairs (sonnet + review) — reproduced — **done**
 
 Lines at `9a89480`. Decision 36 overrides decision 13 for this fix only; the class's interface stays.
 

@@ -529,6 +529,15 @@ class CGSchNetPotential:
             }
         data.neighbor_list = neighbor_list
 
+        # mlcg 0.3.0's SchNet drops these bead pairs from its radius graph; as for the neighbour
+        # lists, each frame needs its own offset copy or only frame 0 is excluded.
+        if (excluded := getattr(self._template, "excluded_pairs", None)) is not None:
+            pairs = excluded["index_mapping"]
+            data.excluded_pairs = {
+                **excluded,
+                "index_mapping": (pairs.unsqueeze(1) + offsets).reshape(2, -1),
+            }
+
         # Integrator-only, and its length would disagree with the batched fields.
         if getattr(data, "masses", None) is not None:
             del data.masses
@@ -547,6 +556,11 @@ class CGSchNetPotential:
             }
             for name, term in template.neighbor_list.items()
         }
+        if (excluded := getattr(template, "excluded_pairs", None)) is not None:
+            template.excluded_pairs = {
+                key: value.to(self._device) if isinstance(value, Tensor) else value
+                for key, value in excluded.items()
+            }
         return template
 
 
