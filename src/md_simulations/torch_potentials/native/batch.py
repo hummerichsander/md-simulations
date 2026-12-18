@@ -57,7 +57,11 @@ class CollatedTerm:
     ``indices`` and ``pairs`` are offset to global particle indices; ``params`` are concatenated;
     ``particle`` tensors are ``(ΣN, ...)`` over the whole batch, zero for particles of samples
     without this group. ``term_batch`` is the ``(M,)`` sample of each term, ``samples`` the sorted
-    samples that have the group and ``particle_batch`` the ``(ΣN,)`` sample of each particle."""
+    samples that have the group and ``particle_batch`` the ``(ΣN,)`` sample of each particle.
+
+    ``cache`` memoises position-independent data of this group (pair lists, exclusion masks); its kernel
+    fills it on first use and every later evaluation of this ``CollatedSystem`` reads it. It belongs to
+    the one ``collate`` call that made the term, is not part of the collation key and not compared."""
 
     kernel: str
     key: str
@@ -69,6 +73,7 @@ class CollatedTerm:
     term_batch: Tensor
     samples: Tensor
     particle_batch: Tensor
+    cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass

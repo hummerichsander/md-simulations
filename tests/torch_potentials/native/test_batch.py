@@ -385,3 +385,143 @@ def test_two_scanned_kernels_claiming_one_class_raise(monkeypatch: pytest.Monkey
     )
     with pytest.raises(RuntimeError, match="'bonds' and 'other' both claim 'HarmonicBondForce'"):
         registry.kernel_for("HarmonicBondForce")
+
+
+def _op_names(fn) -> set[str]:
+    """Names of the CPU ops ``fn`` records under ``torch.profiler``."""
+    from torch.profiler import ProfilerActivity, profile
+
+    with profile(activities=[ProfilerActivity.CPU]) as prof:
+        fn()
+    return {event.key for event in prof.key_averages()}
+
+
+def _expensive(names: set[str]) -> list[str]:
+    """The recorded ops that build or filter a pair list: sorts, uniques and ``isin``."""
+    return sorted(n for n in names if any(word in n for word in ("sort", "unique", "isin")))
+
+
+def _assert_second_pass_is_cached(collated, pos: torch.Tensor, again: torch.Tensor | None = None):
+    """Evaluate twice; the first pass builds pair lists, the second records no sort, unique or isin.
+
+    ``again`` gives the second pass other positions. Returns both energies."""
+    first_names: set[str] = set()
+    first = None
+
+    def run_first() -> None:
+        nonlocal first
+        first = energy(pos, collated)
+
+    first_names = _op_names(run_first)
+    assert _expensive(first_names), "the helper must see the list being built"
+    second = None
+
+    def run_second() -> None:
+        nonlocal second
+        second = energy(pos if again is None else again, collated)
+
+    names = _op_names(run_second)
+    assert _expensive(names) == []
+    if again is None:
+        torch.testing.assert_close(second, first, rtol=0, atol=0)
+    return first, second
+
+
+def _synthetic_system(cutoff: float | None):
+    """Ten particles under a nonbonded force with exceptions, a custom nonbonded force with an
+    interaction group and exclusions, and a custom hbond force with exclusions."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    nb = (
+        openmm.NonbondedForce.NoCutoff
+        if cutoff is None
+        else openmm.NonbondedForce.CutoffNonPeriodic
+    )
+    system = openmm.System()
+    for _ in range(10):
+        system.addParticle(1.0)
+    force = openmm.NonbondedForce()
+    for k in range(10):
+        force.addParticle(0.2 * (-1) ** k, 0.15 + 0.01 * k, 0.5)
+    force.addException(0, 1, -0.1, 0.2, 0.3)
+    force.addException(4, 7, 0.0, 0.0, 0.0)
+    force.setNonbondedMethod(nb)
+    if cutoff is not None:
+        force.setCutoffDistance(cutoff)
+    system.addForce(force)
+
+    custom = openmm.CustomNonbondedForce("a1*a2*exp(-r)")
+    custom.addPerParticleParameter("a")
+    for k in range(10):
+        custom.addParticle([1.0 + 0.1 * k])
+    custom.addInteractionGroup([0, 1, 2, 3, 4, 5], [3, 4, 5, 6, 7, 8, 9])
+    custom.addExclusion(0, 3)
+    custom.addExclusion(5, 6)
+    hbond = openmm.CustomHbondForce("eps*(distance(d1,a1)-r0)^2")
+    hbond.addGlobalParameter("eps", 2.0)
+    hbond.addGlobalParameter("r0", 0.3)
+    for atoms in ((0, 1, 2), (3, 4, 5), (6, 7, 8)):
+        hbond.addDonor(*atoms, [])
+    for atoms in ((9, 8, 7), (5, 6, 1), (2, 3, 4)):
+        hbond.addAcceptor(*atoms, [])
+    hbond.addExclusion(0, 1)
+    hbond.addExclusion(2, 2)
+    for f in (custom, hbond):
+        if cutoff is None:
+            f.setNonbondedMethod(f.NoCutoff)
+        else:
+            f.setNonbondedMethod(f.CutoffNonPeriodic)
+            f.setCutoffDistance(cutoff)
+        system.addForce(f)
+    return system
+
+
+@pytest.mark.parametrize("name", ["villin-amber14-gbn2", "ala2-amber14-obc2"])
+def test_second_pass_builds_no_pair_list_for_a_fixture(fixture_systems, name: str) -> None:
+    """A second evaluation of one ``CollatedSystem`` records no sort, unique or isin op: nonbonded and
+    custom_gb read their cached pair lists (``villin-amber14-gbn2`` has no cutoff, the obc2 one a cutoff)."""
+    fixture = fixture_systems[name]
+    spec = system_spec(fixture.system)
+    n = spec.n_particles
+    conformer = torch.as_tensor(fixture.conformers[0], dtype=torch.float64)
+    pos = conformer.repeat(2, 1) + 0.01 * torch.randn(2 * n, 3, dtype=torch.float64)
+    _assert_second_pass_is_cached(collate([spec, spec]), pos)
+
+
+@pytest.mark.parametrize("cutoff", [None, 0.5])
+def test_second_pass_builds_no_pair_list_for_custom_forces(cutoff) -> None:
+    """The same for nonbonded, a grouped custom_nonbonded and custom_hbond, without and with a cutoff."""
+    spec = system_spec(_synthetic_system(cutoff))
+    pos = _cloud([10] * 4, scale=0.3)
+    _assert_second_pass_is_cached(collate([spec] * 4), pos)
+
+
+def test_cutoff_lists_follow_the_positions_between_calls() -> None:
+    """A pair moved across the cutoff between two calls of one ``CollatedSystem`` changes the energy exactly
+    as a fresh ``collate`` at the new positions says: only the exclusions are cached, not the selection."""
+    spec = system_spec(_synthetic_system(0.5))
+    pos = _cloud([10] * 4, scale=0.3)
+    pos[5] = pos[0] + torch.tensor([0.9, 0.0, 0.0], dtype=torch.float64)  # outside 0.5
+    moved = pos.clone()
+    moved[5] = pos[0] + torch.tensor([0.3, 0.0, 0.0], dtype=torch.float64)  # inside
+    collated = collate([spec] * 4)
+    first, second = _assert_second_pass_is_cached(collated, pos, again=moved)
+    torch.testing.assert_close(second, energy(moved, collate([spec] * 4)), rtol=1e-12, atol=1e-12)
+    torch.testing.assert_close(first, energy(pos, collate([spec] * 4)), rtol=1e-12, atol=1e-12)
+    assert (first[0] - second[0]).abs() > 1e-6  # the moved pair mattered
+
+
+@pytest.mark.parametrize("cutoff", [None, 0.5])
+@pytest.mark.parametrize("sizes", [[5, 8, 5, 8], [5, 5, 8, 8]])
+def test_cached_pair_list_equals_the_uncached_one_on_every_call(sizes, cutoff) -> None:
+    """A cache never changes the pairs, for runs that interleave samples of two sizes or do not, over
+    several blocks, and a second call (other positions under a cutoff) still equals a fresh one."""
+    batch = Batch.from_counts(sizes)
+    exclude = torch.tensor([[1, 20, 6], [0, 24, 9]])
+    samples = torch.tensor([3, 0, 1, 2]).sort().values
+    cache: dict = {}
+    for seed in (0, 1, 2):
+        pos = _cloud(sizes, seed=seed)
+        kwargs = {"exclude": exclude, "samples": samples, "cutoff": cutoff, "pos": pos, "block": 7}
+        i, j = pair_list(batch, **kwargs)
+        ci, cj = pair_list(batch, **kwargs, cache=cache)
+        assert ci.tolist() == i.tolist() and cj.tolist() == j.tolist()

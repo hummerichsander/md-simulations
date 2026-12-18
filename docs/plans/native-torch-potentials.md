@@ -959,7 +959,7 @@ real checkpoint is cluster-only and goes to "Not verified".
 The associative-memory term builds since the A4 review (decision 33: `_forces` supplies the names openawsem's
 `templateTerms` does not import).
 
-### P9. Cache pair lists per batch (sonnet + review) — real data
+### P9. Cache pair lists per batch (sonnet + review) — real data — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/native/batch.py` (`CollatedTerm` 54–72: new `cache` field),
   `src/md_simulations/torch_potentials/native/pairs.py` (`pair_list` 30–93, `_keep` 96–107, `chunk_bounds` 13–28),

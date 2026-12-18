@@ -127,7 +127,12 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     q, s, e = (term.particle[name] for name in ("charge", "sigma", "epsilon"))
     cutoff = term.meta.get("cutoff")
     i, j = pair_list(
-        batch, exclude=term.pairs["exceptions"], samples=term.samples, cutoff=cutoff, pos=pos
+        batch,
+        exclude=term.pairs["exceptions"],
+        samples=term.samples,
+        cutoff=cutoff,
+        pos=pos,
+        cache=term.cache,
     )
     r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
     args = (r, q[i] * q[j], 0.5 * (s[i] + s[j]), torch.sqrt(e[i] * e[j]))

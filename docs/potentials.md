@@ -108,6 +108,19 @@ ASE; `--profile` runs three native steps of one batch (`--profile-batch {1,64,25
 `torch.profiler` after the table and prints the 25 ops with the most self device time (self CPU time on
 cpu), and `--trace PATH` also writes a Chrome trace. Without `--profile` the table is unchanged.
 
+The pair lists are cached per collated batch (P9, decision 37; see Pairs below). CPU times on an Apple M3,
+`benchmark_native.py --device cpu --repeats 2`, float64, 2026-12-18 (native s/step; the ASE column is
+unchanged at 0.0003 / 0.090 / 0.36):
+
+| B | before | after |
+|---|--------|-------|
+| 1 | 0.0019 | 0.0018 |
+| 64 | 1.03 | 0.76 |
+| 256 | 7.78 | 7.25 |
+
+The gain is the sort/unique/`isin` share of the pair build; what is left is elementwise and gather work on
+the materialised pairs (issue #3). The CUDA numbers are measured on the cluster.
+
 ### The CGSchNet potential
 
 CGSchNet takes the other route: its model is neither TorchScriptable nor an ASE backend,
@@ -209,7 +222,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   systems into one `CollatedTerm` per group, offsetting `indices` and `pairs` by each sample's
   `ptr` there and only there. A group's `particle` tensors span the whole batch, zero for
   samples without that group; `samples` lists the samples that have it, `term_batch` gives
-  the sample of each term and `particle_batch` that of each particle. A key that appears twice
+  the sample of each term and `particle_batch` that of each particle; `cache` holds the group's memoised
+  position-independent data (pair lists, masks, see Pairs). A key that appears twice
   in one system makes a second group `<key>#1`. `SystemSpec.source` maps input atoms to
   particles (`None` is the identity). `flatten` and `unflatten` convert to and from padded
   `(B, N_max, 3)`.
@@ -230,7 +244,18 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   not split): the peak is the kept pairs plus one block, not all pairs of the batch (64 samples of 576
   particles: 157 MB with a 1 nm cutoff against 668 MB for the full list, measured). The selection runs on
   detached positions, so it is not part of the autograd graph; a kernel computes the distances of the returned
-  pairs from `pos` itself and keeps its first and second derivatives. `nonbonded`, `custom_nonbonded` and
+  pairs from `pos` itself and keeps its first and second derivatives. With `cache=` (a
+  `CollatedTerm.cache`, a dict that lives and dies with the `collate` call that made the term and is not part
+  of the collation key) and `name=` the call is memoised: without a cutoff the list is built once and every
+  later evaluation of the same `CollatedSystem` returns it as is (`NativePotential` keeps one `CollatedSystem`
+  per frame count, device and dtype, so it is built once per potential and shape); with a cutoff the run
+  layout and each run's excluded positions are cached and a call builds the candidates, clears the excluded
+  ones by index and applies only `r < cutoff` in the same blocks (a batch whose runs interleave samples of different sizes still
+  sorts the kept pairs by sample on every call; without a cutoff that sort is part of the cached list). The arguments other than `pos` must be the same on every call with one
+  `name`, and the returned tensors must not be modified. `custom_gb` keeps its group's particles and its
+  exclusion-free list (`pairs:noexcl`), `custom_nonbonded` its per-group list, and `custom_hbond` its
+  donor-acceptor rows without a cutoff; under a cutoff `custom_hbond` keeps the runs of donors and, when all
+  candidates fit one block, the exclusion-kept rows (more would grow with the batch). `nonbonded`, `custom_nonbonded` and
   `custom_gb` pass their cutoff to it; `custom_nonbonded` swaps or repeats the filtered pairs per group
   afterwards, so its particle order is unchanged. `pairs.chunk_bounds(counts, block)` splits items by their
   pair counts for the same purpose.

@@ -158,44 +158,84 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
     ]
 
 
+def _layout(term: CollatedTerm, batch: Batch, block: int) -> dict[str, Any]:
+    """Donor rows, acceptor rows, per-donor acceptor counts and the runs of whole donors (one host sync)."""
+    is_donor = term.params["is_donor"]
+    rows = torch.arange(is_donor.numel(), device=is_donor.device)
+    donor_rows, acceptor_rows = rows[is_donor], rows[~is_donor]
+    donor_sample = term.term_batch[donor_rows]
+    per_sample = torch.bincount(term.term_batch[acceptor_rows], minlength=batch.size)
+    count = per_sample[donor_sample]
+    return {
+        "donor_rows": donor_rows,
+        "acceptor_rows": acceptor_rows,
+        "donor_sample": donor_sample,
+        "first": torch.cumsum(per_sample, 0) - per_sample,  # acceptor rows are in sample order
+        "bounds": chunk_bounds(count, block),
+        "count": count,
+    }
+
+
+def _run_rows(
+    term: CollatedTerm, lay: dict[str, Any], start: int, stop: int
+) -> tuple[Tensor, Tensor]:
+    """The donor and acceptor rows of the donors ``start:stop`` paired with their sample's acceptors, minus exclusions."""
+    n = lay["count"][start:stop]
+    device = n.device
+    donor = torch.repeat_interleave(torch.arange(stop - start, device=device), n)
+    within = torch.arange(donor.numel(), device=device) - torch.repeat_interleave(
+        torch.cumsum(n, 0) - n, n
+    )  # the acceptor's index in its sample
+    donor_row = lay["donor_rows"][start:stop][donor]
+    acceptor_row = lay["acceptor_rows"][
+        lay["first"][lay["donor_sample"][start:stop][donor]] + within
+    ]
+    keep = ~term.params["excluded"][donor_row, within]
+    return donor_row[keep], acceptor_row[keep]
+
+
 def _donor_acceptor_pairs(
     term: CollatedTerm, batch: Batch, pos: Tensor, cutoff: float | None, block: int = BLOCK
 ) -> tuple[Tensor, Tensor]:
     """Every donor row with every acceptor row of its sample, minus the exclusions and beyond ``cutoff``.
 
     Built ``block`` candidate pairs at a time (by whole donors), so the peak memory is the kept pairs
-    plus one block; the cutoff is ``|d1 - a1| < cutoff``, selected without autograd.
+    plus one block; the cutoff is ``|d1 - a1| < cutoff``, selected without autograd. Without a cutoff the
+    pairs are kept on ``term.cache``. With one the runs are kept and, when all candidates fit one block, so
+    are that run's exclusion-kept rows (more would grow with the batch), leaving a call the distance selection.
 
     :return: ``(donor, acceptor)``, the rows (term indices) of each pair."""
-    is_donor = term.params["is_donor"]
-    rows = torch.arange(is_donor.numel(), device=is_donor.device)
-    donor_rows, acceptor_rows = rows[is_donor], rows[~is_donor]
-    donor_sample = term.term_batch[donor_rows]
-    per_sample = torch.bincount(term.term_batch[acceptor_rows], minlength=batch.size)
-    first = torch.cumsum(per_sample, 0) - per_sample  # acceptor rows are in sample order
-    count = per_sample[donor_sample]
+    cache = term.cache
+    if cutoff is None and "pairs" in cache:
+        return cache["pairs"]
+    lay = cache.get("layout") or _layout(term, batch, block)
+    runs = cache.get("runs")
+    if runs is None:
+        runs = (_run_rows(term, lay, start, stop) for start, stop in lay["bounds"])
+        if cutoff is not None:
+            cache["layout"] = lay
+            if len(lay["bounds"]) == 1:
+                runs = cache["runs"] = list(runs)
     first_atom = term.indices["atoms"][0]
     flat = pos.detach()
 
     kept: list[tuple[Tensor, Tensor]] = []
-    for start, stop in chunk_bounds(count, block):
-        n = count[start:stop]
-        donor = torch.repeat_interleave(torch.arange(stop - start, device=rows.device), n)
-        within = torch.arange(donor.numel(), device=rows.device) - torch.repeat_interleave(
-            torch.cumsum(n, 0) - n, n
-        )  # the acceptor's index in its sample
-        donor_row = donor_rows[start:stop][donor]
-        acceptor_row = acceptor_rows[first[donor_sample[start:stop][donor]] + within]
-        keep = ~term.params["excluded"][donor_row, within]
+    for donor_row, acceptor_row in runs:
         if cutoff is not None:
             r = torch.linalg.vector_norm(
                 flat[first_atom[donor_row]] - flat[first_atom[acceptor_row]], dim=-1
             )
-            keep &= r < cutoff
-        kept.append((donor_row[keep], acceptor_row[keep]))
+            inside = r < cutoff
+            donor_row, acceptor_row = donor_row[inside], acceptor_row[inside]
+        kept.append((donor_row, acceptor_row))
     if not kept:
-        return rows[:0], rows[:0]
-    return torch.cat([d for d, _ in kept]), torch.cat([a for _, a in kept])
+        empty = lay["donor_rows"][:0]
+        result = empty, empty.clone()
+    else:
+        result = torch.cat([d for d, _ in kept]), torch.cat([a for _, a in kept])
+    if cutoff is None:
+        cache["pairs"] = result
+    return result
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:

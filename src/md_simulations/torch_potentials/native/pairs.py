@@ -1,5 +1,7 @@
 """Particle pairs within each sample of a batch, the one place a pair kernel gets its pairs from."""
 
+from typing import Any
+
 import torch
 from torch import Tensor
 
@@ -27,6 +29,51 @@ def chunk_bounds(counts: Tensor, block: int) -> list[tuple[int, int]]:
     return bounds
 
 
+class _Run:
+    """One run of whole samples of equal size: the samples, their ``triu_indices`` and the cached exclusions."""
+
+    __slots__ = ("excluded_at", "samples", "tri")
+
+    def __init__(self, samples: Tensor, tri: Tensor) -> None:
+        self.samples = samples
+        self.tri = tri
+        self.excluded_at: Tensor | None = None
+        """Positions in the run's candidate array that are excluded; ``None`` until first computed."""
+
+
+class _Plan:
+    """The run layout of one ``pair_list`` call, position-independent, so a cache can keep it."""
+
+    def __init__(self, runs: list[_Run], ordered: bool) -> None:
+        self.runs = runs
+        self.ordered = ordered
+        """Whether the runs' owners are already non-decreasing, so the sort by sample is a no-op (checked
+        only for a cached plan; ``False`` means unknown)."""
+
+
+def _plan(batch: Batch, samples: Tensor, block: int, check_order: bool) -> _Plan:
+    """Split the pairs of ``samples`` into runs of at most ``block`` candidates, one ``triu_indices`` per size."""
+    device = batch.ptr.device
+    sizes = batch.n_atoms[samples]
+    runs: list[_Run] = []
+    for n in torch.unique(sizes).tolist():
+        if n < 2:
+            continue
+        chosen = samples[sizes == n]
+        tri = torch.triu_indices(n, n, offset=1, device=device)
+        step = max(1, block // tri.shape[1])
+        runs += [
+            _Run(chosen[start : start + step], tri) for start in range(0, chosen.numel(), step)
+        ]
+    ordered = False
+    if check_order and len(runs) > 1:
+        ends = torch.stack([torch.stack([r.samples[0], r.samples[-1]]) for r in runs]).tolist()
+        ordered = all(prev[1] < nxt[0] for prev, nxt in zip(ends, ends[1:], strict=False))
+    elif check_order:
+        ordered = True
+    return _Plan(runs, ordered)
+
+
 def pair_list(
     batch: Batch,
     exclude: Tensor | None = None,
@@ -34,6 +81,8 @@ def pair_list(
     cutoff: float | None = None,
     pos: Tensor | None = None,
     block: int = BLOCK,
+    cache: dict[str, Any] | None = None,
+    name: str = "pairs",
 ) -> tuple[Tensor, Tensor]:
     """Every unordered pair ``i < j`` of flat particle indices within one sample, minus ``exclude``.
 
@@ -45,60 +94,86 @@ def pair_list(
     The selection is made without autograd; a kernel computes the distances of the returned pairs
     from ``pos`` itself, so the energy keeps its graph.
 
+    With a ``cache`` (a ``CollatedTerm.cache``) the call is memoised under ``name``, so the arguments other
+    than ``pos`` must be the same on every call with that name, and the returned tensors must not be
+    modified. Without a cutoff the pairs depend on nothing else, so later calls return them as they are.
+    With a cutoff the run layout and each run's excluded positions are kept, and a later call builds the
+    candidates, clears the excluded ones by index and applies only ``r < cutoff``.
+
     :param exclude: ``(2, E)`` flat pairs to drop, in either order.
     :param samples: Samples to pair up (a group's ``CollatedTerm.samples``); ``None`` is all.
     :param cutoff: Distance in the unit of ``pos``; needs ``pos``.
     :param pos: ``(total, 3)`` flat positions the cutoff is measured on.
     :param block: Candidate pairs built at a time.
+    :param cache: Where to memoise, or ``None`` to recompute on every call.
+    :param name: Key of this call's entries in ``cache``.
     :return: ``(i, j)``, each ``(P,)`` long."""
     if cutoff is not None and pos is None:
         raise ValueError("pair_list with a cutoff needs the positions")
+    if cache is not None and cutoff is None and name in cache:
+        return cache[name]
     device = batch.ptr.device
-    if samples is None:
-        samples = torch.arange(batch.size, device=device)
-    samples = samples.to(device=device, dtype=torch.long)
-    sizes = batch.n_atoms[samples]
+    plan: _Plan | None = None if cache is None else cache.get(f"{name}:plan")
+    if plan is None:
+        if samples is None:
+            samples = torch.arange(batch.size, device=device)
+        plan = _plan(batch, samples.to(device=device, dtype=torch.long), block, cache is not None)
+        if cache is not None and cutoff is not None:
+            cache[f"{name}:plan"] = plan  # without a cutoff the finished list is kept instead
     flat = None if pos is None else pos.detach()
 
     excluded: Tensor | None = None
     stride = batch.total
-    if exclude is not None and exclude.numel():
+    fresh = cache is None or any(run.excluded_at is None for run in plan.runs)
+    if exclude is not None and exclude.numel() and fresh:
         exclude = exclude.to(device=device, dtype=torch.long).reshape(2, -1)
         lo, hi = torch.minimum(exclude[0], exclude[1]), torch.maximum(exclude[0], exclude[1])
         excluded = lo * stride + hi
 
     blocks: list[tuple[Tensor, Tensor]] = []  # (sample ids, (2, P) pairs) per run of samples
-    for n in torch.unique(sizes).tolist():
-        if n < 2:
-            continue
-        chosen = samples[sizes == n]
-        tri = torch.triu_indices(n, n, offset=1, device=device)
-        per_sample = tri.shape[1]
-        step = max(1, block // per_sample)
-        for start in range(0, chosen.numel(), step):
-            run = chosen[start : start + step]
-            pairs = (tri[:, None, :] + batch.ptr[run][None, :, None]).reshape(2, -1)
-            owner = run.repeat_interleave(per_sample)
-            keep = _keep(pairs, flat, cutoff, excluded, stride)
-            if keep is not None:
-                pairs, owner = pairs[:, keep], owner[keep]
-            blocks.append((owner, pairs))
+    for run in plan.runs:
+        per_sample = run.tri.shape[1]
+        pairs = (run.tri[:, None, :] + batch.ptr[run.samples][None, :, None]).reshape(2, -1)
+        owner = run.samples.repeat_interleave(per_sample)
+        keep = _keep(pairs, flat, cutoff, excluded, stride, run, remember=cache is not None)
+        if keep is not None:
+            pairs, owner = pairs[:, keep], owner[keep]
+        blocks.append((owner, pairs))
     if not blocks:
         empty = torch.empty(0, dtype=torch.long, device=device)
-        return empty, empty.clone()
-
-    owner = torch.cat([b for b, _ in blocks])
-    pairs = torch.cat([p for _, p in blocks], dim=1)
-    pairs = pairs[:, torch.argsort(owner, stable=True)]
-    return pairs[0], pairs[1]
+        result = empty, empty.clone()
+    else:
+        owner = torch.cat([b for b, _ in blocks])
+        pairs = torch.cat([p for _, p in blocks], dim=1)
+        if not (cache is not None and plan.ordered):
+            pairs = pairs[:, torch.argsort(owner, stable=True)]
+        result = pairs[0], pairs[1]
+    if cache is not None and cutoff is None:
+        cache[name] = result
+    return result
 
 
 def _keep(
-    pairs: Tensor, pos: Tensor | None, cutoff: float | None, excluded: Tensor | None, stride: int
+    pairs: Tensor,
+    pos: Tensor | None,
+    cutoff: float | None,
+    excluded: Tensor | None,
+    stride: int,
+    run: _Run,
+    remember: bool,
 ) -> Tensor | None:
-    """Mask of the ``(2, P)`` ``pairs`` that are not excluded and lie within ``cutoff``; ``None`` keeps all."""
+    """Mask of the ``(2, P)`` ``pairs`` of ``run`` that are not excluded and lie within ``cutoff``; ``None`` keeps all.
+
+    With ``remember`` the run's excluded positions are found once (``isin``) and kept on ``run``, so
+    a later call clears them by index; without it the exclusion is the ``isin`` mask itself."""
     keep: Tensor | None = None
-    if excluded is not None:
+    if remember and (run.excluded_at is not None or excluded is not None):
+        if run.excluded_at is None:
+            hit = torch.isin(pairs[0] * stride + pairs[1], excluded)
+            run.excluded_at = hit.nonzero().squeeze(1)
+        keep = torch.ones(pairs.shape[1], dtype=torch.bool, device=pairs.device)
+        keep[run.excluded_at] = False
+    elif excluded is not None:
         keep = ~torch.isin(pairs[0] * stride + pairs[1], excluded)
     if cutoff is not None:
         r = torch.linalg.vector_norm(pos[pairs[0]] - pos[pairs[1]], dim=-1)

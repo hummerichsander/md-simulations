@@ -179,7 +179,9 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     # Particles of the samples that hold this force; the rest carry zero parameters.
     atoms: Tensor | None = None
     if term.samples.numel() != batch.size:
-        atoms = torch.isin(batch_of, term.samples).nonzero().squeeze(1)
+        if "atoms" not in term.cache:
+            term.cache["atoms"] = torch.isin(batch_of, term.samples).nonzero().squeeze(1)
+        atoms = term.cache["atoms"]
     owner = batch_of if atoms is None else batch_of[atoms]
     size = n if atoms is None else atoms.numel()
 
@@ -194,6 +196,8 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
                 samples=term.samples,
                 cutoff=cutoff,
                 pos=pos,
+                cache=term.cache,
+                name="pairs" if exclusions else "pairs:noexcl",
             )
             r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
             lists[exclusions] = (i, j, r)
