@@ -181,7 +181,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     it is summed, so the computed values and the energy accumulate in ``pos.dtype`` (mixed precision;
     every cast is a no-op when both are float64)."""
     meta = term.meta
-    dtype = term.parameter_dtype(pos.dtype)
+    dtype = term.dtype
     cutoff = meta.get("cutoff")
     n = batch.total
     batch_of = term.particle_batch

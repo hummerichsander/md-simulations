@@ -246,7 +246,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     the parameters' dtype; the expression runs in that dtype and its energy is cast back to ``pos.dtype``
     before it is summed (mixed precision; every cast is a no-op when both are float64)."""
     meta = term.meta
-    dtype = term.parameter_dtype(pos.dtype)
+    dtype = term.dtype
     expression = compiled(meta, term.key)
     donor, acceptor = _donor_acceptor_pairs(term, batch, pos, meta.get("cutoff"))
     atoms = term.indices["atoms"]

@@ -2,8 +2,8 @@
 
 The tolerances are the maximum measured on the fixtures below, rounded up (``docs/potentials.md``).
 Parity at ``test_parity.py``'s tolerances is a statement about ``"double"`` only. The near-clash
-conformer (index 3 of every fixture) is left out: its energies reach 1e9 kJ/mol, where float32's
-relative 6e-8 is an absolute error no tolerance of this size covers; it checks ``"double"`` there."""
+conformer (index 3 of every fixture) is left out of those: its energies reach 1e11 kJ/mol, where
+float32's relative 6e-8 is an absolute error no tolerance of this size covers; it gets a relative one."""
 
 import logging
 from pathlib import Path
@@ -25,8 +25,10 @@ from md_simulations.torch_potentials.native.batch import PAIR_KERNELS  # noqa: E
 
 ENERGY_ATOL = 0.004  # kJ/mol: measured at most 3.2e-3 (villin GBn2); the target is below 0.02
 FORCE_ATOL = 0.03  # kJ/mol/nm: measured at most 2.4e-2 (villin), on forces up to 1e5
+CLASH_RTOL = 2e-6  # of the near-clash energy: measured at most 9.1e-7 (ala2, 1e11 kJ/mol)
 HESSIAN_RTOL = 1e-6  # of the Hessian-vector product's norm: measured 1.3e-8 (villin GBn2)
 PHYSICAL = slice(0, 3)  # conformers 0..2: the input and its two Gaussian perturbations
+CLASH = slice(3, 4)  # conformer 3: the near clash
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 FIXTURE_NAMES = (
     "ala2-amber14-vac",
@@ -86,6 +88,16 @@ def test_mixed_stays_within_tolerance_of_double(fixture_systems, name) -> None:
     x = torch.tensor(fixture.conformers[PHYSICAL])
     d_e, d_f = _errors(double, mixed, x)
     assert d_e < ENERGY_ATOL and d_f < FORCE_ATOL
+
+
+@pytest.mark.parametrize("name", FIXTURE_NAMES)
+def test_near_clash_energy_keeps_a_float32_relative_error(fixture_systems, name) -> None:
+    """On the near-clash conformer the mixed energy is within ``CLASH_RTOL`` of float64, relatively."""
+    fixture = fixture_systems[name]
+    double, mixed = _pair(system_spec(fixture.system), md.Topology.from_openmm(fixture.topology))
+    x = torch.tensor(fixture.conformers[CLASH])
+    e_d = double(x)
+    assert ((mixed(x) - e_d).abs() / e_d.abs()).max().item() < CLASH_RTOL
 
 
 def test_villin_obc2_and_awsem_stay_within_tolerance(villin_obc2, awsem) -> None:
@@ -165,6 +177,16 @@ def test_collate_casts_only_the_pair_kernels(fixture_systems) -> None:
         assert floating and all(t.dtype == want for t in floating if t.is_floating_point()), kernel
     assert {"nonbonded", "custom_gb"} <= seen and seen - PAIR_KERNELS
     assert collated.input.size == 1
+
+
+def test_a_pair_group_without_floating_parameters_evaluates_in_the_pair_dtype(awsem) -> None:
+    """AWSEM's interaction-group ``CustomNonbondedForce`` has only boolean particle sets; ``collate``
+    still gives it ``pair_dtype``, as every pair group, and the other groups keep ``dtype``."""
+    spec, _, _ = awsem
+    groups = collate([spec], pair_dtype=torch.float32).groups.values()
+    assert "custom_nonbonded" in {kernel for kernel, _ in groups}
+    for kernel, term in groups:
+        assert term.dtype == (torch.float32 if kernel in PAIR_KERNELS else torch.float64), kernel
 
 
 def test_default_is_double_and_mixed_needs_float64(fixture_systems) -> None:

@@ -14,9 +14,8 @@ always runs on the CPU. ``--dtype float32`` runs the whole native evaluation (po
 collated parameters) in single precision, the ASE path stays float64; ``--dtype mixed`` keeps
 float64 positions and evaluates the four pair kernels in float32 from float64 distances
 (``collate(..., pair_dtype=torch.float32)``, the ``NativePotential(precision="mixed")`` mode).
-``--profile`` runs a few
-native steps of one batch (``--profile-batch``) under ``torch.profiler`` after the table and prints
-the heaviest ops; ``--trace PATH`` also writes a Chrome trace. ``--compile`` evaluates the native
+``--profile`` runs a few native steps of one batch (``--profile-batch``) under ``torch.profiler``
+after the table and prints the heaviest ops; ``--trace PATH`` also writes a Chrome trace. ``--compile`` evaluates the native
 path through ``torch.compile`` (``energy(..., compile=True)``, an experiment) and adds the first
 step's time, which holds the compilation, as its own column. Collation is done once per batch,
 outside the timed step, as ``NativePotential`` does."""

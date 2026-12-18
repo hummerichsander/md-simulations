@@ -61,7 +61,11 @@ class CollatedTerm:
 
     ``cache`` memoises position-independent data of this group (pair lists, exclusion masks); its kernel
     fills it on first use and every later evaluation of this ``CollatedSystem`` reads it. It belongs to
-    the one ``collate`` call that made the term, is not part of the collation key and not compared."""
+    the one ``collate`` call that made the term, is not part of the collation key and not compared.
+
+    ``dtype`` is the floating dtype ``collate`` gave the group's ``particle`` and ``params`` tensors, set
+    even when it has none; a pair kernel casts its distances to it (mixed precision,
+    ``collate(pair_dtype=...)``)."""
 
     kernel: str
     key: str
@@ -73,17 +77,8 @@ class CollatedTerm:
     term_batch: Tensor
     samples: Tensor
     particle_batch: Tensor
+    dtype: torch.dtype = torch.float64
     cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
-
-    def parameter_dtype(self, default: torch.dtype) -> torch.dtype:
-        """Floating dtype of this group's ``particle`` and ``params`` tensors, ``default`` if it has none.
-
-        A pair kernel casts its distances to it (mixed precision, ``collate(pair_dtype=...)``)."""
-        for tensors in (self.particle, self.params):
-            for tensor in tensors.values():
-                if tensor.is_floating_point():
-                    return tensor.dtype
-        return default
 
 
 @dataclass
@@ -266,6 +261,7 @@ def _collate_group(
         ).to(device),
         samples=torch.tensor(sorted(set(samples)), dtype=torch.long, device=device),
         particle_batch=particles.index,
+        dtype=dtype,
     )
 
 

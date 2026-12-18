@@ -517,6 +517,16 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     helper. `compile=True` and `precision="mixed"` need no change, since the per-group energies are what
     `_kernel_energy` already returns. `build_potential` still routes `groups != -1` to ASE (`_native_gap`; only
     its message changes): routing it natively changes a default, which is the user's call after P12.
+41. **Mixed precision: the evaluation dtype is a `CollatedTerm` field, not read off the parameters** (review of
+    P11; binding on later kernels). `collate` sets `CollatedTerm.dtype` to the floating dtype it gave the group
+    (`pair_dtype` for `PAIR_KERNELS`, else `dtype`), and the pair kernels read `term.dtype`. P11's
+    `parameter_dtype(default)` looked for a floating `particle`/`params` tensor and fell back to `pos.dtype`, so
+    a pair group without one (AWSEM's interaction-group `CustomNonbondedForce`: only boolean `set1`/`set2`) ran in
+    float64 under `"mixed"`. A new pair kernel joins `PAIR_KERNELS` and reads `term.dtype`. Also settled:
+    `custom_gb._gather` keeps casting computed values to `term.dtype` (keeping them float64 changes the GB error
+    by under 10% either way, measured); the near-clash conformer is held to a relative tolerance (measured 9.1e-7,
+    asserted 2e-6); CPU timings of float64 and mixed run back to back and `compile=True` with mixed (agrees with
+    eager mixed to 1.5e-5 kJ/mol) are in docs/potentials.md.
 
 ## F. Foundation
 

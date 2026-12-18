@@ -175,7 +175,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     dtype and its energy is cast back to ``pos.dtype`` before it is summed (mixed precision; every cast
     is a no-op when both are float64)."""
     meta = term.meta
-    dtype = term.parameter_dtype(pos.dtype)
+    dtype = term.dtype
     expression = compiled(meta, term.key)
     cutoff = meta.get("cutoff")
     i, j = pair_list(

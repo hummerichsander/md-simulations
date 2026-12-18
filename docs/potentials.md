@@ -192,7 +192,7 @@ about `"double"` only. Mixed is an accuracy-for-memory trade, not a parity mode.
   `params` tensors of the groups in `batch.PAIR_KERNELS` to `pair_dtype` (`meta` tables follow the parameters'
   dtype at evaluation); other groups and the positions keep `dtype`. A pair kernel takes distances in
   `pos.dtype` (float64) from `pos[i] - pos[j]`, casts them to its parameters' dtype
-  (`CollatedTerm.parameter_dtype`), runs the pair expression in it and casts each pair energy back to `pos.dtype`
+  (`CollatedTerm.dtype`, set by `collate` even for a group without floating parameters), runs the pair expression in it and casts each pair energy back to `pos.dtype`
   before the `index_add`, so a large coordinate offset costs no float32 digits and the `(B,)` totals, `custom_gb`'s
   computed values and, through autograd's gathers, the forces accumulate in float64. `custom_hbond` takes the
   coordinates of each pair relative to its donor's first particle in float64 before casting (its expression reads
@@ -202,15 +202,21 @@ about `"double"` only. Mixed is an accuracy-for-memory trade, not a parity mode.
   `ValueError` where the route is not native (`backend="ase"`, an `"auto"` fallback to ASE, `cgschnet`, which
   has no such option). The precision is fixed per `NativePotential`, so it is not in the batch cache key.
 - **Measured error** (`test_precision.py`, Apple M3 CPU, mixed against double on the input and its two 0.02 nm
-  Gaussian perturbations of each fixture; the near-clash conformer is left out, its energies reach 1e9 kJ/mol where
-  float32's relative 6e-8 is no usable absolute error): energies at most 3.2e-3 kJ/mol (villin GBn2; below the 0.02
-  target and an order below float32's 0.2), forces at most 2.4e-2 kJ/mol/nm on forces up to 1e5 (villin). Per
-  system the largest `|dE|` is 3e-5 (ala2 vacuum), 1e-4 (ala2 OBC2, cutoff with switch), 1.1e-3 (villin vacuum, amber19),
-  7.9e-4 (villin charmm36), 2.8e-3 (villin OBC2), 3.2e-3 (villin GBn2) and 4e-6 kJ/mol (AWSEM beads), and a
-  256-sample ala2 batch gives 1e-4. The asserted tolerances are those maxima rounded up: 0.004 kJ/mol on energies
-  and 0.03 kJ/mol/nm on forces.
-- **Cost.** The benchmark's `--dtype mixed` reports the timing (the header says `dtype=mixed`); the CUDA numbers
-  come from the cluster run.
+  Gaussian perturbations of each fixture): energies at most 3.2e-3 kJ/mol (villin GBn2; below the 0.02 target and an
+  order below float32's 0.2), forces at most 2.4e-2 kJ/mol/nm on forces up to 1e5 (villin). Per fixture the largest
+  `|dE|` is 7e-5 (ala2 vacuum), 7e-5 (ala2 OBC2), 1.1e-4 (ala2 cutoff with switch), 1.1e-3 (villin vacuum, amber14
+  and amber19 alike), 7.9e-4 (villin charmm36), 2.8e-3 (villin OBC2), 3.2e-3 (villin GBn2) and 2e-5 kJ/mol (AWSEM
+  beads), and a 256-sample ala2 batch gives 1e-4. The asserted tolerances are those maxima rounded up: 0.004 kJ/mol
+  on energies and 0.03 kJ/mol/nm on forces. The near-clash conformer (energies up to 1e11 kJ/mol, where float32's
+  relative 6e-8 is no usable absolute error) is held to a relative tolerance instead: measured at most 9.1e-7,
+  asserted 2e-6. `custom_gb` gathers its float64 computed values (Born radii) in float32 for the next expression;
+  keeping them float64 changes the GB errors by under 10% either way (3.07e-3 against 3.18e-3 kJ/mol on villin
+  GBn2), so the cast costs no accuracy that matters.
+- **Cost.** The benchmark's `--dtype mixed` reports the timing (the header says `dtype=mixed`). On the Apple M3 CPU,
+  float64 and mixed run back to back (`--repeats 3`, two rounds) take 0.0018/0.0018 s/step at B = 1, 0.81-0.95/
+  0.45-0.59 at B = 64 and 6.0-7.0/2.3-3.0 at B = 256, so mixed is 1.6-3x faster from B = 64 on. `compile=True`
+  with `precision="mixed"` works and agrees with eager mixed to 1.5e-5 kJ/mol (ala2 OBC2). The CUDA numbers come
+  from the cluster run.
 
 ### The CGSchNet potential
 

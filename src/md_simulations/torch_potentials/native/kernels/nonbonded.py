@@ -128,7 +128,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     Distances are taken in ``pos.dtype`` and cast to the parameters' dtype, the pair energy runs in that
     dtype and is cast back to ``pos.dtype`` before it is summed (mixed precision; every cast is a no-op
     when both are float64)."""
-    dtype = term.parameter_dtype(pos.dtype)
+    dtype = term.dtype
     q, s, e = (term.particle[name] for name in ("charge", "sigma", "epsilon"))
     cutoff = term.meta.get("cutoff")
     i, j = pair_list(
