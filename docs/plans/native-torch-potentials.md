@@ -114,9 +114,10 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
    P12 ─ P13 ─ P14 ─ P15                                    serial (decision 42): all edit docs/potentials.md,
                                                             P14 and P12 energy.py, P15 and P12 build.py
    P15 ─ P16                                                after P15 (CUDA test failures; decision 45)
+   P16 ─ P17                                                after P16 (inference_mode caches; decision 46)
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12 P13 P14 P15 P16.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12 P13 P14 P15 P16 P17.
 
 ## Decisions taken; say if you want otherwise
 
@@ -596,6 +597,21 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     saturates to `INT_MAX`, the top end; x86_64 gives `INT_MIN`, the bottom end). The native lookup clamps to the
     top end on every platform, which stays; the parity test drops that point and the docs say the OpenMM side is
     undefined. Rejected: mimicking either platform's result (it is not defined behaviour to copy).
+
+46. **Term caches persist under `torch.inference_mode`; entries are built outside inference mode** (your decision,
+    from the review of P16, which found that `energy` hands every kernel a fresh, empty `term.cache` per call under
+    `torch.inference_mode`, so an energy-only evaluation loop on GPU rebuilt the pair plans with their
+    `.tolist()`/`.cpu()` syncs, CustomGB's `isin().nonzero()` index list and CMAP's per-dtype coefficient copy on
+    every call; under `torch.no_grad` the caches persisted). The cache stays one dict per `CollatedTerm`, usable in
+    both modes: an entry with no autograd meaning (long index tensors, pair plans and finished pair lists, boolean
+    and long masks, constant tables that require no grad) is built under `with torch.inference_mode(False),
+    torch.no_grad():` through one helper, so it is a normal tensor that a later pass with autograd can read, and
+    one first built under inference mode is not an inference tensor. The throwaway cache of decision 38 goes. P9's
+    bug stays fixed (a first pass under inference mode does not leave the cache unusable for a later gradient
+    pass), and nothing tied to positions or to autograd (distances, the cutoff selection, a tensor that requires
+    grad) is cached. Rejected: a second cache keyed by mode (two dicts, doubles the memory held per group and
+    every entry is built twice for a loop that alternates modes); caching under inference mode only for
+    `no_grad` (inference tensors cannot be saved for backward, the P9 failure).
 
 ## F. Foundation
 
@@ -1506,6 +1522,59 @@ every platform.
    test drops `1e30` from `out_of_range` and says in its docstring that OpenMM's result there is undefined (arm64
    saturates high, x86_64 low).
 5. docs/potentials.md as Done says; record the CPU benchmark before/after in the commit message.
+
+### P17. Keep term caches under `torch.inference_mode` (sonnet + review) — real data
+
+Lines at `58c0fac`. Decisions 38, 46. Evidence: P16's review. `energy.py` l. 148–157 replaces `term.cache` with `{}`
+for every group on every call under `torch.inference_mode`, so `pair_list`'s plan and finished list
+(`pairs.py` 118–156, `_plan`'s `.tolist()` syncs, `_keep`'s `isin().nonzero()`), `custom_gb`'s `atoms`
+(`isin().nonzero()`, l. 192), `custom_hbond`'s layout, runs and pairs (l. 209–238), `custom_nonbonded`'s `grouped`
+list (l. 192–197) and `cmap`'s `coeff/<dtype>/<device>` copy (l. 105–108) are rebuilt per call. Under `no_grad`
+they persist. The user runs the potential in an energy-only evaluation loop of a training run and wants it fixed.
+
+- **Touches:** `src/md_simulations/torch_potentials/native/energy.py` (`_group_energies` 148–157, `energy`'s
+  docstring l. 180), `src/md_simulations/torch_potentials/native/pairs.py` (`_plan`, `_keep`, `pair_list`), `src/md_simulations/torch_potentials/native/batch.py` (the
+  helper; `CollatedTerm.cache` docstring l. 62), `src/md_simulations/torch_potentials/native/kernels/custom_gb.py`, `custom_hbond.py`,
+  `custom_nonbonded.py`, `cmap.py` (the cache fills listed above), `src/md_simulations/torch_potentials/native/potential.py` (`_collated`, if a
+  first call under inference mode leaves the collated system unusable for autograd),
+  `tests/torch_potentials/native/test_batch.py` (P9's inference test l. 603), `test_potential.py`,
+  `test_compile.py` (l. 93), `docs/potentials.md` (l. 423), CLAUDE.md only if it states the old behaviour.
+- **Read:** decisions 38, 46; P9's inference-mode test and the `pair_list` counting helper of P9's and P16's
+  tests (patching `.tolist`, `torch.nonzero`, `Tensor.cpu`); `tests/torch_potentials/native/test_compile.py`.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`; `.venv/bin/python
+  examples/torch_potentials/benchmark_native.py --device cpu --repeats 2` before and after;
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before committing.
+- **Done:** under `torch.inference_mode` a second `energy` call on one `CollatedSystem` does no pair-plan rebuild
+  and no `.tolist()`, `.cpu()` or `nonzero` for cached data (counted by patching, as P9's and P16's tests do, over
+  ala2/villin groups with a cutoff and without, a `custom_gb` group with fewer samples than the batch, a
+  `custom_hbond` and a CMAP group), and the test fails on the old code; an entry first built under inference mode
+  works in a later gradient call (energies and forces equal to a never-inference run) and one first built with
+  autograd works in a later inference call; inference mode, then a grad call, then inference mode again gives
+  correct energies and forces, also through `NativePotential` (whose first call is under inference mode);
+  nothing position-dependent or requiring grad is cached (a test asserts every cache entry is a non-inference
+  tensor with `requires_grad` false, or a plan/tuple of such); P9's test still passes; `test_compile.py` passes
+  with no new graph break (compare `torch._dynamo.explain` or the existing break count before and after);
+  docs/potentials.md says the caches persist under `no_grad` and `inference_mode`; a short CPU benchmark (energy
+  only under inference mode, B = 64, before and after) is in the commit message.
+- **Risks:** an entry built under inference mode with autograd later reading it (`Inference tensors cannot be saved
+  for backward`) -> the mixed-mode tests above; a cache build that records autograd because
+  `inference_mode(False)` re-enables grad -> the helper also enters `no_grad`; the helper inside a
+  `torch.compile`d kernel (cmap, custom_gb run in the compiled region) adding a graph break per call -> check the
+  cache first in plain Python and enter the helper only on a miss, and keep the break count; a tensor cached from
+  `pos` (e.g. the cutoff's distances) -> only `batch`- and `term`-derived data is built in the helper; two modes
+  sharing one entry across devices or dtypes -> keys are unchanged.
+- **Stop if:** the fix needs a change to the `CollatedTerm` or `Batch` field structure, or a cached entry cannot
+  be built without reading `pos`.
+
+1. A helper beside `CollatedTerm` (in `batch.py`): `cached(cache, key, build)` returning `cache[key]`, or building
+   it under `torch.inference_mode(False)` and `torch.no_grad()`, storing and returning it. Its docstring says
+   why (decision 46).
+2. Route each cache fill listed above through it, building only the position-independent part inside (for
+   `pair_list` with a cutoff, the plan and each run's `excluded_at`; the cutoff selection stays per call and
+   outside).
+3. Delete the `inference` branch of `_group_energies` and the throwaway-cache sentence of `energy`'s docstring.
+4. Tests as Done says, in `test_batch.py` / `test_potential.py`; the counting patch is a helper next to P9's.
+5. docs/potentials.md l. 423 and the CGSchNet/compile mentions of inference mode (l. 187) as needed.
 
 ## Z. Close
 
