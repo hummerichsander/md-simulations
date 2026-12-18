@@ -17,9 +17,8 @@ def energy(pos: Tensor, collated: CollatedSystem) -> Tensor:
             f"positions have shape {tuple(pos.shape)}, want ({collated.input.total}, 3)"
         )
     x = pos if collated.source is None else pos[collated.source.clamp(min=0)]
-    x = place_virtual_sites(
-        x, collated.virtual_sites
-    )  # rows of virtual sites (source -1) are filled
+    # Rows of virtual sites (source -1, gathered from row 0 above) are overwritten by their placement.
+    x = place_virtual_sites(x, collated.virtual_sites)
 
     batch = collated.particles
     total = pos.new_zeros(batch.size)

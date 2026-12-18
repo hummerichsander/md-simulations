@@ -346,6 +346,32 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     `pyg_lib.ops.radius` stubbed: a heterogeneous batch of `StandardSchNet`, `HarmonicBonds` and `HarmonicAngles`
     equals `CGSchNetPotential` per system to 1e-12, both sample orders, and the template is left untouched; the
     suite keeps the fakes, since mlcg does not import on macOS.
+33. **openawsem compatibility shims and the beta-table working directory** (A4 review), binding on A5 and every
+    later AWSEM change: openawsem 1.1.1 is fixed up in `engines/awsem.py` only, never in `uv.lock`, `pyproject.toml`
+    dependencies or the installed package (your decision for Biopython; the rest is the same kind of fix: a name
+    openawsem uses but its installed dependencies no longer provide). `_patch_openawsem_imports()` (Biopython's
+    `three_to_one`/`one_to_three`, an empty `imp` on Python 3.12; idempotent, leaves existing names alone) runs
+    before every `import openawsem`, and A5 may call it in its tests as `test_awsem.py`'s `villin` fixture does.
+    `PDBParser` and `itertools.product`, which `templateTerms` uses without importing, are supplied by `_forces`
+    just before the associative-memory term, so that term now builds (the `pyproject.toml` comment that said it
+    raises `NameError` is updated). The parameters directory is a pure function of the config: `parameters_dir`
+    made absolute against the caller's cwd, else openawsem's own `parameters/` (its `config.ini` names none); the
+    old write to the global `openawsem.data_path.parameters` is gone (nothing in openawsem reads it, and it leaked
+    one config's directory into the next config built in the same process). openawsem's `read_beta_parameters`
+    opens `anti_HB`, ... cwd-relative and takes no path, so the three `beta_term_*` calls, and nothing else, run
+    under `_working_directory(param_path)` (absolute path, cwd restored in `finally`), in `build_system` and
+    `scoring_system` alike: the review found A4's chdir around the whole force list broke a relative
+    `parameters_dir` (contact tables opened twice-relative) and a relative data root for `memory_pdbs`
+    (`abspath` taken inside the parameters directory). `build_system` thus no longer needs a cwd holding the
+    tables; before, it raised `FileNotFoundError` with `use_beta` (the default) from any other directory, so a run
+    whose cwd held its own tables now reads `parameters_dir`'s instead, which is what that field means. The
+    working directory is process-wide: building AWSEM systems from two threads at once is unsupported
+    (md-simulations builds no system off the main thread; pytest-xdist workers are processes). Rejected:
+    replacing `read_beta_parameters` or the module's `open` (a copy of openawsem code or a patched builtin, both
+    also global), and a lock (it would not protect other threads' cwd-relative paths). Only average virtual sites
+    (`TwoParticleAverageSite`, `ThreeParticleAverageSite`, real parents) are compiled, which is all AWSEM uses;
+    `CollatedSystem.virtual_sites` is one batch-wide dict with `ptr`-offset indices (no consumer read the old
+    per-spec list).
 
 ## F. Foundation
 
@@ -783,14 +809,15 @@ aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` o
 - **Touches:** `tests/torch_potentials/native/test_awsem.py`; kernel fixes limited to `src/md_simulations/torch_potentials/native/kernels/custom_*.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.
 - **Done:** every force of an AWSEM villin spec with rama, contact, beta, helical and electrostatics on passes
-  parity (decision 19: `assert_parity` on the bead `System`, plus the `build_spec` spec against `system_spec`);
+  parity (decision 19: `assert_parity` on the bead `System`, plus the `build_spec` spec against `system_spec`),
+  and so does the associative-memory force of a spec with an absolute `memory_pdbs` entry (decision 33);
   batch invariance across two AWSEM systems.
 - **Note:** decision 25: the contact force's `addExclusion(e, e)` self pairs compile (checked in the E10 review);
   a `z_dependent` contact term would raise on `z` and is out of scope.
 - **Stop if:** a gap needs a new force class or a `Continuous*` table (decision 8).
 
-The associative-memory term is left off: openawsem 1.1.1 raises `NameError` in `read_memory` (see
-`pyproject.toml` comment).
+The associative-memory term builds since the A4 review (decision 33: `_forces` supplies the names openawsem's
+`templateTerms` does not import).
 
 ## Z. Close
 

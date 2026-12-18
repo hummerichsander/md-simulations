@@ -1,4 +1,5 @@
 import contextlib
+import itertools
 import os
 import sys
 import tempfile
@@ -27,7 +28,10 @@ _CHAIN_IDS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 @contextlib.contextmanager
 def _working_directory(path: str) -> Iterator[None]:
-    """Run the block with *path* as the working directory (``contextlib.chdir`` needs Python 3.11)."""
+    """Run the block with *path* as the working directory (``contextlib.chdir`` needs Python 3.11).
+
+    The working directory is process-wide, so keep the block to openawsem calls that read cwd-relative
+    files and pass absolute paths into it."""
     previous = os.getcwd()
     os.chdir(path)
     try:
@@ -119,15 +123,14 @@ class AwsemEngine(OpenMMEngine):
         return memories
 
     def _parameters_path(self) -> str:
-        """Point openawsem at ``parameters_dir`` (as given, never resolved) and return its parameters path."""
+        """The absolute parameters directory: ``parameters_dir`` (as given, never resolved against the
+        data root) or openawsem's own ``parameters/``, whose ``config.ini`` names none."""
+        if self.config.parameters_dir is not None:
+            self.logger.info(f"Parameters dir: {self.config.parameters_dir}")
+            return os.path.abspath(self.config.parameters_dir)
         import openawsem as _openawsem
 
-        if self.config.parameters_dir is not None:
-            _openawsem.data_path.parameters = Path(self.config.parameters_dir)
-            self.logger.info(f"Parameters dir: {self.config.parameters_dir}")
-        # openawsem 1.1.1's config.ini has no ``parameters`` entry: fall back to the package's own.
-        default = Path(_openawsem.__file__).parent / "parameters"
-        return str(getattr(_openawsem.data_path, "parameters", default))
+        return str(Path(_openawsem.__file__).parent / "parameters")
 
     def _forces(self, oa, param_path: str) -> list:
         """The AWSEM force terms the config enables, for the openawsem system ``oa``."""
@@ -163,11 +166,13 @@ class AwsemEngine(OpenMMEngine):
         if cfg.use_beta:
             self.logger.info(f"Adding beta-sheet H-bond terms 1/2/3 (k={cfg.k_beta} kJ/mol)...")
             k_beta_qty = cfg.k_beta * kilojoules_per_mole
-            force_list += [
-                terms.hydrogenBondTerms.beta_term_1(oa, k=k_beta_qty),
-                terms.hydrogenBondTerms.beta_term_2(oa, k=k_beta_qty),
-                terms.hydrogenBondTerms.beta_term_3(oa, k=k_beta_qty),
-            ]
+            # openawsem opens the beta tables ("anti_HB", ...) relative to the working directory.
+            with _working_directory(param_path):
+                force_list += [
+                    terms.hydrogenBondTerms.beta_term_1(oa, k=k_beta_qty),
+                    terms.hydrogenBondTerms.beta_term_2(oa, k=k_beta_qty),
+                    terms.hydrogenBondTerms.beta_term_3(oa, k=k_beta_qty),
+                ]
 
         if cfg.use_helical:
             self.logger.info("Adding helical H-bond term...")
@@ -188,6 +193,11 @@ class AwsemEngine(OpenMMEngine):
                 f"well_width={cfg.am_well_width} nm)..."
             )
             memories = self._build_memories(nres=oa.nres)
+            # openawsem 1.1.1's templateTerms uses PDBParser and product without importing them.
+            from Bio.PDB import PDBParser
+
+            vars(terms.templateTerms).setdefault("PDBParser", PDBParser)
+            vars(terms.templateTerms).setdefault("product", itertools.product)
             force_list.append(
                 terms.templateTerms.associative_memory_term(
                     oa,
@@ -274,9 +284,7 @@ class AwsemEngine(OpenMMEngine):
                 k_awsem=self.config.k_awsem,
                 seqFromPdb=sequence,
             )
-        # The beta H-bond terms open their tables ("anti_HB", ...) relative to the working directory.
-        with _working_directory(param_path):
-            self._register_forces(oa, param_path)
+        self._register_forces(oa, param_path)
         _place_virtual_sites(oa.system, cg_xyz)
         return BuiltSystem(oa.pdb.topology, oa.system, cg_xyz * unit.nanometer), source
 

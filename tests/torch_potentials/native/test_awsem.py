@@ -236,8 +236,6 @@ def test_build_system_and_scoring_build_the_same_system(
     """``build_system`` on a bead PDB gives the force list and energy of the scoring system."""
     import logging
 
-    import openawsem
-
     from md_simulations.engines import build_engine
 
     topology, conformers = villin
@@ -249,9 +247,10 @@ def test_build_system_and_scoring_build_the_same_system(
     ):
         with open(tmp_path / name, "w") as handle:
             app.PDBFile.writeFile(top, xyz * unit.nanometer, handle)
-    parameters = Path(openawsem.__file__).parent / "parameters"
-    monkeypatch.chdir(parameters)  # the beta terms read their tables from the working directory
-    config = _config(input_pdb=str(tmp_path / "v-openmmawsem.pdb"), parameters_dir=str(parameters))
+    monkeypatch.chdir(
+        tmp_path
+    )  # no beta tables here: the engine reads them from the parameters dir
+    config = _config(input_pdb=str(tmp_path / "v-openmmawsem.pdb"))
     system = build_engine(config, tmp_path, logging.getLogger("test")).build_system().system
     classes = [type(f).__name__ for f in system.getForces()]
     assert classes == [type(f).__name__ for f in built.system.getForces()]
@@ -328,3 +327,57 @@ def test_import_shim_restores_the_removed_names() -> None:
             call(code)
     pytest.importorskip("openawsem", reason="requires the 'awsem' extra")
     import openawsem.functionTerms  # noqa: F401
+
+
+def test_relative_paths_survive_the_beta_table_chdir(villin, scored, tmp_path, monkeypatch) -> None:
+    """A relative ``parameters_dir`` and a relative data root resolve against the caller's cwd."""
+    import shutil
+
+    import openawsem
+
+    topology, conformers = villin
+    shutil.copytree(Path(openawsem.__file__).parent / "parameters", tmp_path / "params")
+    (tmp_path / "root").mkdir()
+    with open(tmp_path / "root" / "mem.pdb", "w") as handle:
+        app.PDBFile.writeFile(topology, conformers[0] * unit.nanometer, handle)
+    monkeypatch.chdir(tmp_path)
+    spec = build_spec(_config(parameters_dir="params"), topology, conformers[0])
+    e, _ = native_energy_forces(spec, np.array(conformers[0]))
+    assert e == pytest.approx(
+        native_energy_forces(scored[3], np.array(conformers[0]))[0], rel=1e-12
+    )
+    config = _config(use_associative_memory=True, memory_pdbs=["mem.pdb"])
+    with_memory = build_spec(config, topology, conformers[0], data_root="root")
+    e_memory, _ = native_energy_forces(with_memory, np.array(conformers[0]))
+    assert e_memory < e  # the memory is the conformer itself, so its term is attractive
+    assert Path.cwd() == tmp_path
+
+
+def test_associative_memory_matches_openmm(villin, tmp_path) -> None:
+    """The memory term (openawsem's missing imports supplied) scores natively as on Reference."""
+    topology, conformers = villin
+    memory = tmp_path / "mem.pdb"
+    with open(memory, "w") as handle:
+        app.PDBFile.writeFile(topology, conformers[0] * unit.nanometer, handle)
+    config = _config(use_associative_memory=True, memory_pdbs=[str(memory)])
+    built, source, topology = _scoring_system(config, topology, conformers[1], None, True)
+    spec = _compile_spec(built, source, topology)
+    bead_pos = np.array(conformers[1])[np.where(source >= 0, source, 0)]
+    e_omm, _ = _openmm_energy_forces(built.system, bead_pos)
+    e, _ = native_energy_forces(spec, np.array(conformers[1]))
+    torch.testing.assert_close(
+        torch.tensor(e), torch.tensor(e_omm), **ENERGY_TOL, check_dtype=False
+    )
+
+
+def test_parameters_dir_does_not_leak_into_the_next_config(villin, tmp_path) -> None:
+    """A config without ``parameters_dir`` reads the package's tables, whatever an earlier one set."""
+    import logging
+
+    from md_simulations.engines import build_engine
+
+    def path(config):
+        return build_engine(config, tmp_path, logging.getLogger("test"))._parameters_path()
+
+    assert path(_config(parameters_dir=str(tmp_path))) == str(tmp_path)
+    assert path(_config()).endswith("openawsem/parameters")

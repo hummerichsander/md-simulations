@@ -23,9 +23,8 @@ simulate = [
     "mdtraj>=1.10.3",
     "tqdm>=4.67.1",
 ]
-# openawsem 1.1.1 lacks the PDBParser/product imports in read_memory: with
-# `use_associative_memory: true` it raises NameError. Patch it in your own project (see
-# [tool.uv.sources]).
+# openawsem 1.1.1 lacks the PDBParser/product imports in templateTerms and no longer imports with
+# the locked Biopython or on Python 3.12; engines/awsem.py supplies the missing names before use.
 awsem = ["openawsem"]
 martini = ["vermouth>=0.15.0", "insane>=1.2.0"]
 # Needs an external `gmx` binary on PATH.

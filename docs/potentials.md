@@ -404,9 +404,14 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `chains` and `input_pdb` do not apply (all protein chains of the topology are scored);
   `parameters_dir` is used as given. openawsem 1.1.1 needs three compatibility fixes that
   `engines/awsem.py` applies before importing it (`_patch_openawsem_imports`: Biopython's removed
-  `three_to_one` and `one_to_three`, Python 3.12's removed `imp`), a default parameters path when its
-  `config.ini` has none, and the beta H-bond tables in the working directory (scoring runs the
-  force construction inside the parameters directory). A missing data
+  `three_to_one` and `one_to_three`, Python 3.12's removed `imp`); the engine also supplies
+  `PDBParser` and `itertools.product`, which openawsem's `templateTerms` uses without importing, before
+  adding the associative-memory term. The parameters directory is `parameters_dir` made absolute
+  against the caller's working directory, or openawsem's own `parameters/` (its `config.ini` names
+  none); openawsem opens the beta H-bond tables (`anti_HB`, ...) relative to the working directory, so
+  `build_system` and `scoring_system` alike build the three beta terms, and only those, inside it
+  (`_working_directory`, restored on error; the working directory is process-wide, so building two
+  AWSEM systems from threads at once is not supported). A missing data
   root is no error here: the engine gets `None` instead of a default, AMBER scoring reads nothing
   from it, and an engine that resolves a relative input against it (AWSEM's `memory_pdbs`) raises
   the "No data root" `ValueError`; an absolute path needs no root.
