@@ -677,7 +677,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 3. Remove the constraints caveat from `build_potential`'s docstring and docs/potentials.md; add the default and
    the opt-in (`constraints="none"` for scoring free X-H bonds, as the multiscale ala2 notebook's config does).
 
-### P6. Cutoff pair filtering (sonnet + review) — code
+### P6. Cutoff pair filtering (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/native/pairs.py`, kernels filtering pairs by a cutoff (`nonbonded`, `custom_nonbonded`,
   `custom_gb`, `custom_hbond`), `tests/torch_potentials/native/test_batch.py`.

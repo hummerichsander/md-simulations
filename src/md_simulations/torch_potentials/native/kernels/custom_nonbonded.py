@@ -172,16 +172,15 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     """Energy of each sample from this group's pairs, ``(B,)`` in kJ/mol."""
     meta = term.meta
     expression = compiled(meta, term.key)
-    i, j = pair_list(batch, exclude=term.pairs["exclusions"], samples=term.samples)
+    cutoff = meta.get("cutoff")
+    i, j = pair_list(
+        batch, exclude=term.pairs["exclusions"], samples=term.samples, cutoff=cutoff, pos=pos
+    )
     if meta["groups"]:
         i, j = _group_pairs(term, i, j)
-    cutoff = meta.get("cutoff")
-    if cutoff is not None and not meta["groups"]:
+    elif cutoff is not None:
         i, j = j, i  # Reference's neighbour list puts the higher index first
     r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
-    if cutoff is not None:
-        inside = r < cutoff
-        i, j, r = i[inside], j[inside], r[inside]
 
     variables: dict[str, Tensor | float] = dict(meta["globals"])
     variables["r"] = r

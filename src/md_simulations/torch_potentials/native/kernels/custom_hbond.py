@@ -32,6 +32,7 @@ from md_simulations.torch_potentials.native.expressions import (
     table_function,
     table_meta,
 )
+from md_simulations.torch_potentials.native.pairs import BLOCK, chunk_bounds
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
 FORCE_CLASSES: tuple[str, ...] = ("CustomHbondForce",)
@@ -157,8 +158,13 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
     ]
 
 
-def _donor_acceptor_pairs(term: CollatedTerm, batch: Batch) -> tuple[Tensor, Tensor]:
-    """Every donor row with every acceptor row of its sample, minus the exclusions.
+def _donor_acceptor_pairs(
+    term: CollatedTerm, batch: Batch, pos: Tensor, cutoff: float | None, block: int = BLOCK
+) -> tuple[Tensor, Tensor]:
+    """Every donor row with every acceptor row of its sample, minus the exclusions and beyond ``cutoff``.
+
+    Built ``block`` candidate pairs at a time (by whole donors), so the peak memory is the kept pairs
+    plus one block; the cutoff is ``|d1 - a1| < cutoff``, selected without autograd.
 
     :return: ``(donor, acceptor)``, the rows (term indices) of each pair."""
     is_donor = term.params["is_donor"]
@@ -168,27 +174,36 @@ def _donor_acceptor_pairs(term: CollatedTerm, batch: Batch) -> tuple[Tensor, Ten
     per_sample = torch.bincount(term.term_batch[acceptor_rows], minlength=batch.size)
     first = torch.cumsum(per_sample, 0) - per_sample  # acceptor rows are in sample order
     count = per_sample[donor_sample]
-    donor = torch.repeat_interleave(torch.arange(donor_rows.numel(), device=rows.device), count)
-    within = torch.arange(donor.numel(), device=rows.device) - torch.repeat_interleave(
-        torch.cumsum(count, 0) - count, count
-    )  # the acceptor's index in its sample
-    keep = ~term.params["excluded"][donor_rows[donor], within]
-    donor, within = donor[keep], within[keep]
-    acceptor = first[donor_sample[donor]] + within
-    return donor_rows[donor], acceptor_rows[acceptor]
+    first_atom = term.indices["atoms"][0]
+    flat = pos.detach()
+
+    kept: list[tuple[Tensor, Tensor]] = []
+    for start, stop in chunk_bounds(count, block):
+        n = count[start:stop]
+        donor = torch.repeat_interleave(torch.arange(stop - start, device=rows.device), n)
+        within = torch.arange(donor.numel(), device=rows.device) - torch.repeat_interleave(
+            torch.cumsum(n, 0) - n, n
+        )  # the acceptor's index in its sample
+        donor_row = donor_rows[start:stop][donor]
+        acceptor_row = acceptor_rows[first[donor_sample[start:stop][donor]] + within]
+        keep = ~term.params["excluded"][donor_row, within]
+        if cutoff is not None:
+            r = torch.linalg.vector_norm(
+                flat[first_atom[donor_row]] - flat[first_atom[acceptor_row]], dim=-1
+            )
+            keep &= r < cutoff
+        kept.append((donor_row[keep], acceptor_row[keep]))
+    if not kept:
+        return rows[:0], rows[:0]
+    return torch.cat([d for d, _ in kept]), torch.cat([a for _, a in kept])
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     """Energy of each sample from this group's donor-acceptor pairs, ``(B,)`` in kJ/mol."""
     meta = term.meta
     expression = compiled(meta, term.key)
-    donor, acceptor = _donor_acceptor_pairs(term, batch)
+    donor, acceptor = _donor_acceptor_pairs(term, batch, pos, meta.get("cutoff"))
     atoms = term.indices["atoms"]
-    cutoff = meta.get("cutoff")
-    if cutoff is not None:
-        r = torch.linalg.vector_norm(pos[atoms[0][donor]] - pos[atoms[0][acceptor]], dim=-1)
-        inside = r < cutoff
-        donor, acceptor = donor[inside], acceptor[inside]
 
     variables: dict[str, Tensor | float] = dict(meta["globals"])
     wanted = set(expression.variables)

@@ -166,6 +166,17 @@ def test_pairs_beyond_cutoff_contribute_nothing_with_zero_gradient():
     assert_parity(system, pos.detach().numpy(), "NonbondedForce")
 
 
+def test_pair_exactly_at_the_cutoff_is_dropped_and_one_just_inside_is_kept():
+    """OpenMM keeps ``r < r_c``: a pair at ``r = r_c`` gives zero energy, one 1e-9 nm inside does not."""
+    system = _cutoff(0.5, 78.3, None, particles=PARTICLES[:2])
+    spec = collate([system_spec(system)])
+    on = np.array([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]])
+    inside = np.array([[0.0, 0.0, 0.0], [0.5 - 1e-9, 0.0, 0.0]])
+    assert energy(torch.tensor(on), spec).item() == 0.0
+    assert energy(torch.tensor(inside), spec).item() != 0.0
+    assert_parity(system, inside, "NonbondedForce")
+
+
 def test_cutoff_parameters_enter_the_key():
     """Cutoff, ``eps_rf`` and switching distance are in ``meta``, so differing forces collate apart."""
     specs = [

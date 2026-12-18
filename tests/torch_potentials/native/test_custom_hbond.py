@@ -340,3 +340,22 @@ def test_particle_names_are_compiled_by_name():
     assert compile_expression("distance(p1,p2)", particles=2).variables == (
         "x1", "x2", "y1", "y2", "z1", "z2",
     )  # fmt: skip
+
+
+@pytest.mark.parametrize("block", [1, 5, 1 << 22])
+def test_blocked_donor_acceptor_pairs_equal_the_unblocked_ones(block):
+    """The bipartite build in blocks of donors gives the same pairs in the same order as one block, cutoff included."""
+    n = 10
+
+    donors = [(k, (k + 1) % n, (k + 2) % n) for k in range(4)]
+    acceptors = [((k + 3) % n, (k + 4) % n, (k + 5) % n) for k in range(3)]
+    force = _force("distance(d1,a1)", donors, acceptors, exclusions=[(0, 1), (1, 0)], cutoff=0.5)
+    collated = collate([system_spec(_system(n, force))] * 3)
+    pos = torch.tensor(_positions(3 * n, 5, 0.4))
+    ((_, term),) = [g for g in collated.groups.values() if g[0] == "custom_hbond"]
+    batch = collated.particles
+    whole = custom_hbond._donor_acceptor_pairs(term, batch, pos, 0.5)
+    parts = custom_hbond._donor_acceptor_pairs(term, batch, pos, 0.5, block=block)
+    everything = custom_hbond._donor_acceptor_pairs(term, batch, pos, None)
+    assert whole[0].numel() and whole[0].numel() < everything[0].numel()
+    assert all(torch.equal(a, b) for a, b in zip(whole, parts, strict=True))

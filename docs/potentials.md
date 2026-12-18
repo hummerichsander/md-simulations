@@ -196,9 +196,19 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   place, so the energy stays twice differentiable through the parents. A virtual particle's input row
   is not read (`source` is `-1`, or the identity's own row is overwritten) and gets no gradient. Any other
   site class (`OutOfPlaneSite`, `LocalCoordinatesSite`) or a site on a site raises `UnsupportedForceError`.
-- **Pairs.** `pair_list(batch, exclude=None, samples=None)` returns every pair `i < j` within
-  a sample (one `triu_indices` per distinct sample size), minus the `(2, E)` exclusions in
-  either order, optionally only for the given samples; cutoffs are applied by the caller.
+- **Pairs.** `pair_list(batch, exclude=None, samples=None, cutoff=None, pos=None, block=BLOCK)` returns
+  every pair `i < j` within a sample (one `triu_indices` per distinct sample size), minus the `(2, E)`
+  exclusions in either order, optionally only for the given samples. With `cutoff` and the flat `pos` only
+  the pairs with `|pos[i] - pos[j]| < cutoff` stay (OpenMM's `r < r_c`: a pair exactly at the cutoff is
+  dropped), in the same order as the unfiltered list. All pairs of a sample are the candidates (decision 11),
+  built and filtered `block` pairs at a time (`BLOCK = 2**20`, whole samples per block, so a single sample is
+  not split): the peak is the kept pairs plus one block, not all pairs of the batch (64 samples of 576
+  particles: 157 MB with a 1 nm cutoff against 668 MB for the full list, measured). The selection runs on
+  detached positions, so it is not part of the autograd graph; a kernel computes the distances of the returned
+  pairs from `pos` itself and keeps its first and second derivatives. `nonbonded`, `custom_nonbonded` and
+  `custom_gb` pass their cutoff to it; `custom_nonbonded` swaps or repeats the filtered pairs per group
+  afterwards, so its particle order is unchanged. `pairs.chunk_bounds(counts, block)` splits items by their
+  pair counts for the same purpose.
 - **Kernels.** Each module in `native/kernels/` is a kernel named after its module, found by
   `registry.kernel_for(class_name)` scanning the package: it defines `FORCE_CLASSES`,
   `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`.
@@ -312,7 +322,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `pair_list` pairs a sample's particles with themselves), minus the exclusions, which name a donor and
   an acceptor by their index in the force's lists; donors and acceptors may share particles. With
   `CutoffNonPeriodic` a pair counts when `|d1 - a1| < cutoff`, the cutoff acting on those two particles
-  only, however far the others are. `indices["atoms"]` is `(3, M)` with `is_donor` telling the rows apart;
+  only, however far the others are; the bipartite build and the cutoff run in blocks of whole donors
+  (`block` candidate pairs, `pairs.chunk_bounds`), exclusions by list index, the distance selected without autograd. `indices["atoms"]` is `(3, M)` with `is_donor` telling the rows apart;
   an absent particle (`-1`; OpenMM requires only `d1` and `a1`) is filled with the row's first before
   collation, so the offsets stay valid, and is never read. A donor's parameters sit in the donor rows and an
   acceptor's in the acceptor rows (zero elsewhere); `excluded` is `(M, n_acceptors)`, per donor row the

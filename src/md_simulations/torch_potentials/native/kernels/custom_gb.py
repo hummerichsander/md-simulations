@@ -192,11 +192,10 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
                 batch,
                 exclude=term.pairs["exclusions"] if exclusions else None,
                 samples=term.samples,
+                cutoff=cutoff,
+                pos=pos,
             )
             r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
-            if cutoff is not None:
-                inside = r < cutoff
-                i, j, r = i[inside], j[inside], r[inside]
             lists[exclusions] = (i, j, r)
         return lists[exclusions]
 

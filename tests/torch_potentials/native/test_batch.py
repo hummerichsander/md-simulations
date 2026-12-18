@@ -199,6 +199,85 @@ def test_pair_list_excludes_either_order_and_selects_samples() -> None:
     ]
 
 
+def _cloud(sizes: list[int], seed: int = 0, scale: float = 0.4) -> torch.Tensor:
+    """Seeded flat positions (nm) of samples of the given sizes."""
+    gen = torch.Generator().manual_seed(seed)
+    return torch.randn(sum(sizes), 3, generator=gen, dtype=torch.float64) * scale
+
+
+@pytest.mark.parametrize("block", [1, 7, 100, 1 << 22])
+def test_pair_list_cutoff_equals_filtering_all_pairs(block: int) -> None:
+    """With ``cutoff`` the pairs are those of the full list with ``r < cutoff``, same order, for any block."""
+    sizes = [5, 8, 1, 5, 0, 8]
+    batch, pos = Batch.from_counts(sizes), _cloud(sizes)
+    exclude = torch.tensor([[1, 20, 6], [0, 24, 9]])
+    for samples in (None, torch.tensor([3, 1, 5])):
+        i, j = pair_list(batch, exclude=exclude, samples=samples)
+        r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
+        inside = r < 0.5
+        assert inside.any() and not inside.all()
+        fi, fj = pair_list(
+            batch, exclude=exclude, samples=samples, cutoff=0.5, pos=pos, block=block
+        )
+        assert fi.tolist() == i[inside].tolist() and fj.tolist() == j[inside].tolist()
+        ni, nj = pair_list(batch, exclude=exclude, samples=samples, block=block)
+        assert ni.tolist() == i.tolist() and nj.tolist() == j.tolist()
+
+
+def test_pair_list_cutoff_is_strict_and_needs_positions() -> None:
+    """A pair at exactly the cutoff is dropped (``r < r_c``); a cutoff without positions raises."""
+    batch = Batch.from_counts([3])
+    pos = torch.tensor([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.25, 0.0]], dtype=torch.float64)
+    i, j = pair_list(batch, cutoff=0.5, pos=pos)
+    assert list(zip(i.tolist(), j.tolist(), strict=True)) == [(0, 2)]
+    i, j = pair_list(batch, cutoff=0.5 + 1e-12, pos=pos)
+    assert (0, 1) in list(zip(i.tolist(), j.tolist(), strict=True))
+    with pytest.raises(ValueError, match="positions"):
+        pair_list(batch, cutoff=0.5)
+
+
+def test_pair_list_cutoff_keeps_the_energy_graph() -> None:
+    """The selection is not differentiated, but an energy over the returned pairs has a second derivative."""
+    sizes = [6, 6]
+    batch = Batch.from_counts(sizes)
+    pos = _cloud(sizes, seed=3).requires_grad_()
+    i, j = pair_list(batch, cutoff=0.6, pos=pos)
+    assert i.numel() and not i.requires_grad
+
+    def energy_of(x: torch.Tensor) -> torch.Tensor:
+        return (torch.linalg.vector_norm(x[i] - x[j], dim=-1) ** -2).sum()
+
+    (g,) = torch.autograd.grad(energy_of(pos), pos, create_graph=True)
+    (h,) = torch.autograd.grad((g * torch.arange(g.numel()).reshape(g.shape)).sum(), pos)
+    assert g.requires_grad and torch.isfinite(h).all() and h.abs().sum() > 0
+
+
+def test_pair_list_peak_tensor_is_bounded_by_the_block() -> None:
+    """No tensor larger than about one block is made while building and filtering the pairs."""
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class Largest(TorchDispatchMode):
+        size = 0
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            out = func(*args, **(kwargs or {}))
+            for t in torch.utils._pytree.tree_leaves(out):
+                if isinstance(t, torch.Tensor):
+                    Largest.size = max(Largest.size, t.numel())
+            return out
+
+    sizes = [60] * 8  # 8 * 1770 = 14160 pairs, 28320 index entries in all
+    batch, pos = Batch.from_counts(sizes), _cloud(sizes, scale=2.0)
+    exclude = torch.tensor([[0, 1], [1, 2]])
+    block = 4000
+    with Largest():
+        i, j = pair_list(batch, exclude=exclude, cutoff=0.4, pos=pos, block=block)
+    assert 0 < i.numel() < block // 2
+    assert Largest.size <= 3 * block < 28320  # the largest is a block's gathered (P, 3) positions
+    full_i, _ = pair_list(batch, exclude=exclude)
+    assert full_i.numel() > 3 * block
+
+
 def test_flatten_unflatten_round_trip() -> None:
     """Padded and flat layouts convert into each other, with padding filled."""
     batch = Batch.from_counts([2, 3])

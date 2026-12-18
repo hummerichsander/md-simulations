@@ -125,12 +125,11 @@ def _cutoff_pair_energy(
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     """Energy of each sample from this group's pairs and exceptions, ``(B,)`` in kJ/mol."""
     q, s, e = (term.particle[name] for name in ("charge", "sigma", "epsilon"))
-    i, j = pair_list(batch, exclude=term.pairs["exceptions"], samples=term.samples)
-    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
     cutoff = term.meta.get("cutoff")
-    if cutoff is not None:
-        inside = r < cutoff
-        i, j, r = i[inside], j[inside], r[inside]
+    i, j = pair_list(
+        batch, exclude=term.pairs["exceptions"], samples=term.samples, cutoff=cutoff, pos=pos
+    )
+    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
     args = (r, q[i] * q[j], 0.5 * (s[i] + s[j]), torch.sqrt(e[i] * e[j]))
     pair_e = _pair_energy(*args) if cutoff is None else _cutoff_pair_energy(*args, term.meta)
     total = pos.new_zeros(batch.size).index_add(0, term.particle_batch[i], pair_e)
