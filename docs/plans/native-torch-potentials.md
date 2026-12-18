@@ -706,7 +706,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
   autograd path → double-backward test. Keep `custom_nonbonded`'s particle order and per-group repetition (decision 24); its
   asymmetric-suffix and overlapping-group cases must pass unchanged.
 
-### P7. Benchmark script (haiku) — code
+### P7. Benchmark script (haiku) — code — **done**
 
 - **Touches:** new `examples/torch_potentials/benchmark_native.py`.
 - **Check:** `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2`.

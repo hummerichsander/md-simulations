@@ -94,7 +94,9 @@ exception.
 Adding an engine is a small job — write an ASE `Calculator` under
 `torch_potentials/calculators/` and pass it to `Potential`; nothing else changes. If you
 want the calculator without torch in the picture at all, `build_calculator` gives you that.
-Working examples live in `examples/torch_potentials/`.
+Working examples live in `examples/torch_potentials/`. `benchmark_native.py` times the ASE and the
+native path on a mixed ala2/villin AMBER14+OBC2 batch at B = 1, 64 and 256 (forward plus backward, per
+step); it reports the times only, with no threshold, and `--device cuda` runs the native path on a GPU.
 
 ### The CGSchNet potential
 
