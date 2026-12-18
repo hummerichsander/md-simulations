@@ -16,13 +16,31 @@ class UnsupportedForceError(ValueError):
     """An OpenMM force, or a system property, that the native path has no kernel for."""
 
 
+@dataclass(frozen=True)
+class TermLabel:
+    """The OpenMM force a term came from: its position in ``System.getForces()``, class, name and force group.
+
+    ``str(label)`` is ``"<index>:<kind>"``, plus ``":<name>"`` when the force's name differs from its
+    class; it keys ``energy_terms``. The label is never part of a term's collation key."""
+
+    index: int
+    kind: str
+    name: str
+    group: int
+
+    def __str__(self) -> str:
+        text = f"{self.index}:{self.kind}"
+        return text if self.name == self.kind else f"{text}:{self.name}"
+
+
 @dataclass
 class TermSpec:
     """One force's terms in one system, in the shape its kernel's ``energy`` reads.
 
     ``indices`` are ``(k, M)`` local particle indices, ``params`` ``(M, ...)`` per term,
     ``particle`` ``(N, ...)`` per particle and ``pairs`` ``(2, E)`` local particle pairs;
-    ``meta`` holds the per-force constants that ``key`` hashes."""
+    ``meta`` holds the per-force constants that ``key`` hashes. ``label`` names the OpenMM force
+    the term came from (``system_spec`` sets it) and is not hashed."""
 
     kernel: str
     key: str
@@ -31,6 +49,7 @@ class TermSpec:
     particle: dict[str, Tensor] = field(default_factory=dict)
     pairs: dict[str, Tensor] = field(default_factory=dict)
     meta: dict[str, Any] = field(default_factory=dict)
+    label: TermLabel | None = None
 
     @property
     def n_terms(self) -> int:
@@ -104,6 +123,12 @@ def system_spec(system: Any) -> SystemSpec:
     virtual_sites = virtual_site_data(system)
 
     terms: list[TermSpec] = []
-    for force in forces:
-        terms.extend(kernel_for(type(force).__name__).from_force(force, system))
+    for i, force in enumerate(forces):
+        kind = type(force).__name__
+        compiled = kernel_for(kind).from_force(force, system)
+        if compiled:  # a force without a term (CMMotionRemover, an empty force) needs no label
+            label = TermLabel(i, kind, force.getName(), force.getForceGroup())
+            for term in compiled:
+                term.label = label
+                terms.append(term)
     return SystemSpec(n_particles=n, n_input=n, terms=terms, virtual_sites=virtual_sites)

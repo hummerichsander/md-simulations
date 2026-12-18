@@ -106,6 +106,22 @@ class MappedPotential:
         positions = positions.detach().requires_grad_(True)
         return -torch.autograd.grad(self(positions).sum(), positions)[0]
 
+    def energy_terms(self, positions: Tensor, groups: int | set[int] = -1) -> dict[str, Tensor]:
+        """Return the heavy-atom ``positions``' energy split by force, as ``inner.energy_terms`` does.
+
+        The hydrogens are placed first, so each entry is differentiable with respect to ``positions``.
+
+        :param positions: ``(N_heavy, 3)`` or ``(F, N_heavy, 3)`` in nanometre.
+        :param groups: Force groups to include, as ``NativePotential.energy_terms``.
+        :raises TypeError: If ``inner`` has no ``energy_terms`` (the ASE ``Potential``); build it with
+            ``backend="native"``."""
+        if not hasattr(self._inner, "energy_terms"):
+            raise TypeError(
+                f"{type(self._inner).__name__} has no energy_terms; per-term energies need "
+                "backend='native'"
+            )
+        return self._inner.energy_terms(self.place(positions), groups)
+
     def to(
         self, device: str | torch.device | None = None, dtype: torch.dtype | None = None
     ) -> "MappedPotential":

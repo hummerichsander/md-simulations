@@ -380,7 +380,10 @@ def _native_gap(config: SimulationConfig, groups: int | set[int]) -> str | None:
     Only engines whose ``scoring_system`` builds the configured system qualify; explicit solvent
     does not, since the native path would score it in vacuum."""
     if groups != -1:
-        return "the native potential has no OpenMM force groups"
+        return (
+            "build_potential's native route takes no force groups "
+            "(NativePotential.energy_terms(groups=...) selects them)"
+        )
     if config.engine != "amber":
         return f"engine {config.engine!r} has no native scoring system yet"
     if not config.implicit_solvent:  # type: ignore[attr-defined]

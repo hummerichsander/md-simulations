@@ -84,7 +84,9 @@ differs, as without `hydrogens`. **Rotors:** the orientation of a methyl, hydrox
 fixed by a geometric rule, `rotors="staggered"`, the only value (minimisation is GitHub issue #2);
 a water hydrogen has no heavy frame and raises `ValueError`. Scope: `engine: amber` (amber14, amber19
 and charmm36 force fields); every other engine, an unknown `hydrogens` and an unknown `rotors` raise
-`ValueError`. `hydrogens=None` (the default) changes nothing.
+`ValueError`. `hydrogens=None` (the default) changes nothing. `pot.energy_terms(x_heavy, groups=-1)`
+places the hydrogens and returns the inner `NativePotential`'s per-force split (below), differentiable in
+the heavy atoms; over the ASE route it raises `TypeError` naming `backend="native"`.
 
 The one real limitation sits on the ASE path: you get first derivatives and nothing more. The
 engine is opaque to autograd, so `backward` reconstructs the gradient from the forces the
@@ -314,6 +316,13 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   A force class without a kernel, a periodic system or a virtual site that is not an average of
   real particles raises `UnsupportedForceError` naming what is missing. `CMMotionRemover`, the Monte Carlo
   barostats and `AndersenThermostat` compile to no term (`kernels/zero.py`).
+  `system_spec` also sets `TermSpec.label`, a frozen `TermLabel(index, kind, name, group)`: the force's
+  position in `System.getForces()`, its OpenMM class name, `Force.getName()` and `getForceGroup()`.
+  `str(label)` is `"<index>:<kind>"`, plus `":<name>"` when the name differs from the class
+  (`"14:CustomHbondForce"`, `"2:NonbondedForce:elec"`); the index tells AWSEM's three `beta_term_*`
+  `CustomHbondForce`s apart. Every kernel returns at most one term per force, so one label names one
+  term of a system. The label is never part of `key`, so collation is unchanged, and a hand-built
+  `TermSpec` may leave it `None`.
 - **Collation.** `collate(specs, device=None, dtype=torch.float64, pair_dtype=None)` (`pair_dtype`: Mixed precision above) lays positions out flat,
   `(ΣN, 3)` with a `Batch(n_atoms, ptr, index)`, and concatenates terms of equal key across
   systems into one `CollatedTerm` per group, offsetting `indices` and `pairs` by each sample's
@@ -357,6 +366,20 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `custom_gb` pass their cutoff to it; `custom_nonbonded` swaps or repeats the filtered pairs per group
   afterwards, so its particle order is unchanged. `pairs.chunk_bounds(counts, block)` splits items by their
   pair counts for the same purpose.
+- **Per-term energies.** `energy_terms(pos, collated, *, compile=False, groups=-1)` (beside
+  `energy`, which also takes `groups`) returns `{str(label): (B,) kJ/mol}`, one entry per force that
+  compiled to a term (`CMMotionRemover` and empty forces have none; OpenMM gives them 0); the entries
+  sum to `energy`. Identical forces of different systems share a collation group whatever their
+  index, so a group reports per sample: `CollatedTerm.labels` maps each member's label to the
+  samples carrying it, and the group's energy goes to each label masked to those samples. Entry `b`
+  of a label's tensor is therefore sample `b`'s energy of the force with that label, and 0 for a
+  sample without it; a label met in two groups is summed (a sample has at most one term per label).
+  An unlabelled term is keyed by its group's name and counts as force group 0. `groups` reads as
+  in `build_calculator`: `-1` all, an int bitmask or a set of indices (0 to 31, else `ValueError`);
+  a term counts when its `label.group` is selected, a group with no selected label is not
+  evaluated, and `-1` takes today's unmasked sum. The forces of one term are the caller's, one
+  `torch.autograd.grad(terms[k].sum(), x, retain_graph=True)` each. `compile=True` and
+  `precision="mixed"` need nothing extra, since the per-group energies are what the kernels return.
 - **Kernels.** Each module in `native/kernels/` is a kernel named after its module, found by
   `registry.kernel_for(class_name)` scanning the package (no central list, so kernels added in
   parallel edit no shared file; two modules claiming one class raise): it defines `FORCE_CLASSES`,
@@ -538,7 +561,17 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `(F, device, dtype)` (the 8 most recent frame counts), so a repeated call collates nothing.
   Device and dtype follow the positions unless pinned, by the constructor or `to(device, dtype)`,
   which also clears the cache; the energy comes back in the input's device and dtype. `forces(x)`
-  is `-dU/dx` by autograd. `compile=True` evaluates through `torch.compile` (experiment, see `torch.compile` above):
+  is `-dU/dx` by autograd. `energy_terms(x, groups=-1)` is the per-force split of the same energy
+  (Per-term energies above): a `{str(TermLabel): energy}` dict whose entries are scalars for
+  `(N, 3)` and `(F,)` for `(F, N, 3)`, summing to `__call__`'s result, e.g.
+
+  ```python
+  terms = pot.energy_terms(x)            # {"0:HarmonicBondForce": ..., "5:CustomGBForce": ..., ...}
+  gb_force = -torch.autograd.grad(terms["5:CustomGBForce"].sum(), x, retain_graph=True)[0]
+  ```
+
+  `build_potential` still sends `groups != -1` to the ASE route; the native route selects force
+  groups through `energy_terms(groups=...)`. `compile=True` evaluates through `torch.compile` (experiment, see `torch.compile` above):
   forces work, a second derivative raises `RuntimeError` naming `compile=False`, and `build_potential` does not
   pass it on. `precision="mixed"` is Mixed precision above, and `build_potential` passes `precision` through.
   `build_potential`'s native route reads its `platform` as the torch device
@@ -615,7 +648,9 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   it is and the kernel is checked against it. The module is its own kernel: it registers itself as
   `"cgschnet"` on import (`FORCE_CLASSES` is empty and `from_force` raises `UnsupportedForceError`,
   as no OpenMM force compiles to it). Every energy term of the model, `SchNet` and each prior, is one
-  `TermSpec`: the bare mlcg module and a template (the scaffold `AtomicData`, copied per call) ride in
+  `TermSpec` labelled `TermLabel(k, "cgschnet", <term name>, 0)` (`energy_terms` key
+  `"<k>:cgschnet:<name>"`, `k` the term's position in the model before empty priors are pruned, so a
+  pruned prior leaves a gap and the others keep their labels): the bare mlcg module and a template (the scaffold `AtomicData`, copied per call) ride in
   `meta`, a prior's interactions are `indices["atoms"]` `(order, M)` (offset by `collate`) and the
   bead types `particle["atom_types"]`. A term that builds its own radius graph (`SchNet`) carries
   the template's `excluded_pairs` (mlcg 0.3.0, `excluded_order > 1`) as `pairs["excluded"]`, so

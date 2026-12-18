@@ -10,7 +10,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.spec import SystemSpec, TermSpec
+from md_simulations.torch_potentials.native.spec import SystemSpec, TermLabel, TermSpec
 from md_simulations.torch_potentials.native.virtual_sites import collate_virtual_sites
 
 
@@ -63,6 +63,10 @@ class CollatedTerm:
     fills it on first use and every later evaluation of this ``CollatedSystem`` reads it. It belongs to
     the one ``collate`` call that made the term, is not part of the collation key and not compared.
 
+    ``labels`` maps each member's ``TermLabel`` to the sorted ``(S,)`` samples that carry it (an
+    unlabelled term gets ``TermLabel(-1, kernel, <group name>, 0)``); members of one group share its
+    constants but may come from different force positions, which ``energy_terms`` reports apart.
+
     ``dtype`` is the floating dtype ``collate`` gave the group's ``particle`` and ``params`` tensors, set
     even when it has none; a pair kernel casts its distances to it (mixed precision,
     ``collate(pair_dtype=...)``)."""
@@ -78,6 +82,7 @@ class CollatedTerm:
     samples: Tensor
     particle_batch: Tensor
     dtype: torch.dtype = torch.float64
+    labels: dict[TermLabel, Tensor] = field(default_factory=dict, compare=False)
     cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -183,6 +188,7 @@ def collate(
         name: (
             entries[0][1].kernel,
             _collate_group(
+                name,
                 entries,
                 p_ptr,
                 particles,
@@ -204,13 +210,14 @@ def collate(
 
 
 def _collate_group(
+    group: str,
     entries: list[tuple[int, TermSpec]],
     p_ptr: list[int],
     particles: Batch,
     device: torch.device | str | None,
     dtype: torch.dtype,
 ) -> CollatedTerm:
-    """Concatenate one group's terms, offsetting their indices and pairs by each sample's ``ptr``."""
+    """Concatenate group ``group``'s terms, offsetting their indices and pairs by each sample's ``ptr``."""
     first = entries[0][1]
     for _, term in entries:
         if term.kernel != first.kernel:
@@ -241,12 +248,16 @@ def _collate_group(
         for name in first.params
     }
     particle = {}
-    for name in first.particle:
-        ref = first.particle[name]
+    for pname in first.particle:
+        ref = first.particle[pname]
         full = torch.zeros((particles.total, *ref.shape[1:]), dtype=ref.dtype)
         for b, term in entries:
-            full[p_ptr[b] : p_ptr[b + 1]] = term.particle[name]
-        particle[name] = _cast(full, device, dtype)
+            full[p_ptr[b] : p_ptr[b + 1]] = term.particle[pname]
+        particle[pname] = _cast(full, device, dtype)
+    by_label: dict[TermLabel, list[int]] = {}
+    for b, term in entries:
+        label = term.label or TermLabel(-1, term.kernel, group, 0)
+        by_label.setdefault(label, []).append(b)
 
     return CollatedTerm(
         kernel=first.kernel,
@@ -262,6 +273,10 @@ def _collate_group(
         samples=torch.tensor(sorted(set(samples)), dtype=torch.long, device=device),
         particle_batch=particles.index,
         dtype=dtype,
+        labels={
+            label: torch.tensor(sorted(set(bs)), dtype=torch.long, device=device)
+            for label, bs in by_label.items()
+        },
     )
 
 

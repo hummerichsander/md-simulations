@@ -29,6 +29,7 @@ from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
 from md_simulations.torch_potentials.native.registry import register_kernel
 from md_simulations.torch_potentials.native.spec import (
     SystemSpec,
+    TermLabel,
     TermSpec,
     UnsupportedForceError,
     term_key,
@@ -57,6 +58,7 @@ def _make_term(
     atom_types: Tensor,
     scale: float,
     mapping: Tensor | None,
+    label: TermLabel,
 ) -> TermSpec:
     """One energy term of the model, with its interactions when it is a prior.
 
@@ -65,7 +67,8 @@ def _make_term(
     ``pairs["excluded"]``, so ``collate`` offsets each sample's own pairs.
 
     :param mapping: ``(order, M)`` local bead indices of a prior's interactions, ``None`` for
-        ``SchNet``."""
+        ``SchNet``.
+    :param label: Names the term in ``energy_terms``."""
     extras, pairs, excluded_order = {}, {}, None
     if mapping is not None:
         entry = template.neighbor_list[name]
@@ -86,6 +89,7 @@ def _make_term(
         indices={} if mapping is None else {"atoms": mapping.to(torch.long).cpu()},
         particle={"atom_types": atom_types.to(torch.long).cpu()},
         pairs=pairs,
+        label=label,
         meta={
             "model": module,
             "name": name,
@@ -110,6 +114,9 @@ def cgschnet_spec_from_template(
     Prior terms without interactions in this molecule are left out (mlcg's ``scatter`` would
     return no energy for them), and the model's parameters are frozen.
 
+    Each term is labelled ``TermLabel(k, "cgschnet", name, 0)``, ``k`` its position in ``models``
+    before pruning, so a prior keeps its label in a molecule where another is pruned.
+
     :param models: Term name to bare energy module (``CGSchNetCheckpoint.terms()``).
     :param template: Anything with ``atom_types``, ``n_atoms`` and ``neighbor_list`` (an mlcg
         ``AtomicData``): the molecule's beads and prior interactions, copied per evaluation.
@@ -118,6 +125,7 @@ def cgschnet_spec_from_template(
     :param n_input: Atoms of the input positions; defaults to the bead count, or with a ``source``
         to one more than its largest entry.
     :param energy_to_kjmol: The model's energy unit expressed in kJ/mol.
+
     :raises ValueError: If no prior term has an interaction, or ``source`` and ``n_input`` disagree
         with the beads."""
     n_beads = int(template.atom_types.shape[0])
@@ -142,6 +150,9 @@ def cgschnet_spec_from_template(
 
     scaffold = copy.copy(template)
     scaffold.neighbor_list = neighbor_list
+    position = {
+        name: k for k, name in enumerate(models)
+    }  # before pruning: a gap marks a pruned term
     terms = [
         _make_term(
             name,
@@ -150,6 +161,7 @@ def cgschnet_spec_from_template(
             template.atom_types,
             energy_to_kjmol,
             neighbor_list[name]["index_mapping"] if name in neighbor_list else None,
+            TermLabel(position[name], "cgschnet", name, 0),
         )
         for name, module in kept.items()
     ]

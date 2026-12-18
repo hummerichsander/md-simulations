@@ -25,7 +25,7 @@ from md_simulations.cgschnet.potential import (
 )
 from md_simulations.config.base import CGSchNetConfig
 from md_simulations.torch_potentials.native.batch import collate
-from md_simulations.torch_potentials.native.energy import energy
+from md_simulations.torch_potentials.native.energy import energy, energy_terms
 from md_simulations.torch_potentials.native.registry import kernel
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError
 
@@ -297,3 +297,26 @@ def test_excluded_pairs_follow_each_sample(systems) -> None:
 
     got = energy(torch.cat([x0, x1]), collate([spec(6), spec(4)]))
     torch.testing.assert_close(got, torch.stack([expected(x0), expected(x1)]))
+
+
+def test_terms_are_labelled_by_their_position_before_pruning(systems) -> None:
+    """A term is ``"<k>:cgschnet:<name>"``, ``k`` its place in the model, so a pruned prior leaves a gap."""
+    models, (x0, x1) = systems
+    full, bare = _spec(models, 6, True), _spec(models, 4, False)
+    assert [str(t.label) for t in full.terms] == [
+        "0:cgschnet:SchNet",
+        "1:cgschnet:bonds",
+        "2:cgschnet:skip",
+    ]
+    assert [str(t.label) for t in bare.terms] == ["0:cgschnet:SchNet", "1:cgschnet:bonds"]
+    gap = _spec(
+        {"SchNet": models["SchNet"], "skip": models["skip"], "bonds": models["bonds"]}, 4, False
+    )
+    assert [str(t.label) for t in gap.terms] == ["0:cgschnet:SchNet", "2:cgschnet:bonds"]
+
+    collated = collate([full, bare])
+    x = torch.cat([x0, x1])
+    terms = energy_terms(x, collated)
+    assert list(terms) == ["0:cgschnet:SchNet", "1:cgschnet:bonds", "2:cgschnet:skip"]
+    torch.testing.assert_close(sum(terms.values()), energy(x, collated), rtol=1e-12, atol=1e-12)
+    assert terms["2:cgschnet:skip"][1] == 0 and terms["2:cgschnet:skip"][0] != 0

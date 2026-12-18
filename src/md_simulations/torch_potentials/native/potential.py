@@ -11,7 +11,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.torch_potentials.native.batch import CollatedSystem, collate
-from md_simulations.torch_potentials.native.energy import energy
+from md_simulations.torch_potentials.native.energy import energy, energy_terms
 from md_simulations.torch_potentials.native.spec import SystemSpec
 
 # Frame counts whose collated batch is kept; the oldest is dropped beyond this.
@@ -113,32 +113,34 @@ class NativePotential:
         :return: Scalar energy in kJ/mol for ``(N, 3)`` input, else ``(F,)``; differentiable twice.
         :raises NotImplementedError: If a unit cell is supplied.
         :raises ValueError: On a malformed ``positions`` shape."""
-        if unitcell_lengths is not None or unitcell_angles is not None:
-            raise NotImplementedError(
-                "the native potential is non-periodic, so a unit cell cannot be honoured; "
-                "pass unitcell_lengths=None."
-            )
-        if positions.dim() not in (2, 3):
-            raise ValueError(f"positions must be (N, 3) or (F, N, 3), got {tuple(positions.shape)}")
-        if positions.shape[-2:] != (self.n_atoms, 3):
-            raise ValueError(
-                f"positions must end in ({self.n_atoms}, 3) to match the bound topology, "
-                f"got {tuple(positions.shape)}"
-            )
-
-        in_device, in_dtype = positions.device, positions.dtype
-        single_frame = positions.dim() == 2
-        x = positions.unsqueeze(0) if single_frame else positions
-        device = in_device if self._device is None else self._device
-        dtype = in_dtype if self._dtype is None else self._dtype
-        self._check_dtype(dtype)
-        x = x.to(device=device, dtype=dtype)
-
-        collated = self._collated(x.shape[0], device, dtype)
-        e = energy(x.reshape(-1, 3), collated, compile=self._compile).to(
-            device=in_device, dtype=in_dtype
-        )
+        self._check_cell(unitcell_lengths, unitcell_angles)
+        x, collated, single_frame, in_device, in_dtype = self._prepare(positions)
+        e = energy(x, collated, compile=self._compile).to(device=in_device, dtype=in_dtype)
         return e.squeeze(0) if single_frame else e
+
+    def energy_terms(self, positions: Tensor, groups: int | set[int] = -1) -> dict[str, Tensor]:
+        """Return the energy split by the OpenMM force it came from, ``{str(TermLabel): energy}``.
+
+        The entries sum to :meth:`__call__` and are shaped like its result, scalar for ``(N, 3)``
+        input and ``(F,)`` for ``(F, N, 3)``, differentiable like it. Only forces that compile to a
+        term have an entry (``CMMotionRemover`` and empty forces do not; OpenMM gives them 0). The
+        forces of one term are the caller's: ``torch.autograd.grad(terms[k].sum(), x,
+        retain_graph=True)`` per entry.
+
+        :param positions: As :meth:`__call__`.
+        :param groups: Force groups to include as ``build_calculator`` reads them: ``-1`` for all, an
+            int bitmask or a set of indices; a force counts by its ``TermLabel.group``.
+        :raises ValueError: On a malformed ``positions`` shape or a group outside 0 to 31."""
+        x, collated, single_frame, in_device, in_dtype = self._prepare(positions)
+        terms = energy_terms(x, collated, compile=self._compile, groups=groups)
+        return {
+            key: (
+                e.to(device=in_device, dtype=in_dtype).squeeze(0)
+                if single_frame
+                else e.to(device=in_device, dtype=in_dtype)
+            )
+            for key, e in terms.items()
+        }
 
     def forces(self, positions: Tensor) -> Tensor:
         """Return ``-dU/dx`` at ``positions`` by a plain autograd pass through :meth:`__call__`.
@@ -147,6 +149,37 @@ class NativePotential:
         :return: Forces in kJ/mol/nm, shaped like ``positions``."""
         positions = positions.detach().requires_grad_(True)
         return -torch.autograd.grad(self(positions).sum(), positions)[0]
+
+    @staticmethod
+    def _check_cell(unitcell_lengths: Tensor | None, unitcell_angles: Tensor | None) -> None:
+        """Raise ``NotImplementedError`` when a unit cell is supplied."""
+        if unitcell_lengths is not None or unitcell_angles is not None:
+            raise NotImplementedError(
+                "the native potential is non-periodic, so a unit cell cannot be honoured; "
+                "pass unitcell_lengths=None."
+            )
+
+    def _prepare(
+        self, positions: Tensor
+    ) -> tuple[Tensor, CollatedSystem, bool, torch.device, torch.dtype]:
+        """Check ``positions`` and return them flat on the evaluation device and dtype, the collated
+        batch, whether the input was a single frame, and the input's device and dtype."""
+        if positions.dim() not in (2, 3):
+            raise ValueError(f"positions must be (N, 3) or (F, N, 3), got {tuple(positions.shape)}")
+        if positions.shape[-2:] != (self.n_atoms, 3):
+            raise ValueError(
+                f"positions must end in ({self.n_atoms}, 3) to match the bound topology, "
+                f"got {tuple(positions.shape)}"
+            )
+        in_device, in_dtype = positions.device, positions.dtype
+        single_frame = positions.dim() == 2
+        x = positions.unsqueeze(0) if single_frame else positions
+        device = in_device if self._device is None else self._device
+        dtype = in_dtype if self._dtype is None else self._dtype
+        self._check_dtype(dtype)
+        x = x.to(device=device, dtype=dtype)
+        collated = self._collated(x.shape[0], device, dtype)
+        return x.reshape(-1, 3), collated, single_frame, in_device, in_dtype
 
     def _check_dtype(self, dtype: torch.dtype) -> None:
         """Raise ``ValueError`` when ``precision="mixed"`` is asked to evaluate in anything but float64."""

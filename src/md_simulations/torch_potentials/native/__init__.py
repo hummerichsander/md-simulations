@@ -12,12 +12,13 @@ from md_simulations.torch_potentials.native.batch import (
     flatten,
     unflatten,
 )
-from md_simulations.torch_potentials.native.energy import energy
+from md_simulations.torch_potentials.native.energy import energy, energy_terms
 from md_simulations.torch_potentials.native.pairs import pair_list
 from md_simulations.torch_potentials.native.potential import NativePotential
 from md_simulations.torch_potentials.native.registry import kernel_for, register_kernel
 from md_simulations.torch_potentials.native.spec import (
     SystemSpec,
+    TermLabel,
     TermSpec,
     UnsupportedForceError,
     system_spec,
@@ -30,10 +31,12 @@ __all__ = [
     "CollatedTerm",
     "NativePotential",
     "SystemSpec",
+    "TermLabel",
     "TermSpec",
     "UnsupportedForceError",
     "collate",
     "energy",
+    "energy_terms",
     "flatten",
     "kernel_for",
     "pair_list",

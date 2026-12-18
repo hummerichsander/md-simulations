@@ -1210,7 +1210,7 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
 5. Benchmark `--dtype {float64,float32,mixed}`: `mixed` = float64 positions with `pair_dtype=torch.float32`.
 6. docs/potentials.md: the option, the measured tolerance, and that parity (decision 5) holds for double only.
 
-### P12. Per-term energy decomposition (sonnet + review) — code
+### P12. Per-term energy decomposition (sonnet + review) — code — **done**
 
 Lines at `8f0f22f`. Runs after P11's review. No kernel, default or existing result changes (decision 40).
 
