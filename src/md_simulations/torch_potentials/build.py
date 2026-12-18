@@ -265,8 +265,9 @@ def build_potential(
     :param platform: An OpenMM platform name for the ASE route. The native route reads ``cpu``,
         ``cuda`` (or ``cuda:N``) and ``mps`` as its torch device, any other name as the CPU, and
         ``None`` as following the positions' device.
-    :param groups: OpenMM force groups; the native potential and cgschnet have none, so anything
-        other than the default ``-1`` selects the ASE route (an error for those two).
+    :param groups: OpenMM force groups; the native route and cgschnet take none, so anything other
+        than the default ``-1`` selects the ASE route (an error for those two). On the native route,
+        ``NativePotential.energy_terms(groups=...)`` selects them.
     :param backend: ``"auto"``, ``"native"`` or ``"ase"``.
     :param constraints: Overrides the config's ``constraints`` for this call (both routes).
     :param hydrogens: ``None`` (the default) scores the topology as given. ``"virtual"`` returns a

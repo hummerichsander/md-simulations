@@ -146,9 +146,12 @@ def _group_energies(
     batch = collated.particles
     inference = torch.is_inference_mode_enabled()
     for name, (kernel_name, term) in collated.groups.items():
-        labels = [label for label in term.labels if selected is None or selected(label.group)]
-        if not labels:
-            continue
+        if selected is None:  # the default path reads no labels and skips no group
+            labels = list(term.labels)
+        else:
+            labels = [label for label in term.labels if selected(label.group)]
+            if not labels:
+                continue
         if inference:
             term = replace(term, cache={})
         e = _kernel_energy(kernel_name, x, term, batch, compile)

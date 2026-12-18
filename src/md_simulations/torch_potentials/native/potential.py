@@ -162,8 +162,10 @@ class NativePotential:
     def _prepare(
         self, positions: Tensor
     ) -> tuple[Tensor, CollatedSystem, bool, torch.device, torch.dtype]:
-        """Check ``positions`` and return them flat on the evaluation device and dtype, the collated
-        batch, whether the input was a single frame, and the input's device and dtype."""
+        """Check ``positions`` and return them flat on the evaluation device and dtype.
+
+        :return: The flat positions, the collated batch, whether the input was a single frame, and
+            the input's device and dtype."""
         if positions.dim() not in (2, 3):
             raise ValueError(f"positions must be (N, 3) or (F, N, 3), got {tuple(positions.shape)}")
         if positions.shape[-2:] != (self.n_atoms, 3):

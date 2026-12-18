@@ -414,3 +414,14 @@ def test_energy_terms_with_compile(fixture_systems) -> None:
     assert set(eager) == set(fast)
     for key in eager:
         assert_close(fast[key], eager[key], **ENERGY_TOL)
+
+
+def test_energy_without_groups_reads_no_labels(fixture_systems) -> None:
+    """``energy`` at ``groups=-1`` sums every group, even one whose ``labels`` are empty."""
+    fixture = fixture_systems["ala2-amber14-obc2"]
+    collated = collate([system_spec(fixture.system)])
+    pos = _f64(fixture.conformers[0])
+    expected = energy(pos, collated)
+    for name, (kernel_name, term) in list(collated.groups.items()):
+        collated.groups[name] = (kernel_name, dataclasses.replace(term, labels={}))
+    assert_close(energy(pos, collated), expected, rtol=0, atol=0)
