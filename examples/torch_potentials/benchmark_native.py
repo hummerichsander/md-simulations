@@ -9,8 +9,12 @@ Run with::
 
     python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2
 
-``--device cuda`` runs the native path on the GPU; the ASE path always runs on the CPU.
-Collation is done once per batch, outside the timed step, as ``NativePotential`` does."""
+``--device cuda`` runs the native path on the GPU and adds a peak-memory column; the ASE path
+always runs on the CPU. ``--dtype float32`` runs the whole native evaluation (positions and
+collated parameters) in single precision, the ASE path stays float64. ``--profile`` runs a few
+native steps of one batch (``--profile-batch``) under ``torch.profiler`` after the table and prints
+the heaviest ops; ``--trace PATH`` also writes a Chrome trace. Collation is done once per batch,
+outside the timed step, as ``NativePotential`` does."""
 
 import argparse
 import tempfile
@@ -34,6 +38,8 @@ FORCEFIELD = ["amber14-all.xml", "implicit/obc2.xml"]
 ION_RESIDUES = frozenset({"CL", "NA", "K", "MG", "CA", "ZN", "LI", "RB", "CS", "F", "BR", "I"})
 SYSTEMS = ("ala2", "villin")
 BATCH_SIZES = (1, 64, 256)
+PROFILE_STEPS = 3
+PROFILE_ROWS = 25
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -110,12 +116,61 @@ def _sync(device: torch.device) -> None:
         torch.cuda.synchronize(device)
 
 
+def _profile(
+    flat: torch.Tensor, collated: CollatedSystem, device: torch.device, trace: str | None
+) -> None:
+    """Profile ``PROFILE_STEPS`` native steps and print the heaviest ops by self device time.
+
+    :param trace: Path for a Chrome trace of the profiled steps, or ``None``.
+    """
+    from torch.profiler import ProfilerActivity, profile
+
+    activities = [ProfilerActivity.CPU]
+    sort_by = "self_cpu_time_total"
+    if device.type == "cuda":
+        activities.append(ProfilerActivity.CUDA)
+        sort_by = "self_device_time_total"
+    _native_step(flat, collated)  # warm-up, so one-off setup stays out of the profile
+    _sync(device)
+    with profile(activities=activities) as prof:
+        for _ in range(PROFILE_STEPS):
+            _native_step(flat, collated)
+        _sync(device)
+    print(f"\nprofile: {PROFILE_STEPS} native steps, top {PROFILE_ROWS} ops by {sort_by}")
+    print(prof.key_averages().table(sort_by=sort_by, row_limit=PROFILE_ROWS))
+    if trace:
+        prof.export_chrome_trace(trace)
+        print(f"chrome trace written to {trace}")
+
+
 def main() -> None:
     """Build both paths for the two systems, time them at each batch size, and print the table."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--repeats", type=int, default=3, help="timed steps per batch size")
+    parser.add_argument(
+        "--dtype",
+        choices=("float64", "float32"),
+        default="float64",
+        help="floating dtype of the native path's positions and parameters",
+    )
+    parser.add_argument(
+        "--profile", action="store_true", help="profile native steps of one batch after the table"
+    )
+    parser.add_argument(
+        "--profile-batch",
+        type=int,
+        choices=BATCH_SIZES,
+        default=64,
+        help="batch size to profile (with --profile)",
+    )
+    parser.add_argument(
+        "--trace", metavar="PATH", help="write a Chrome trace here (with --profile)"
+    )
     args = parser.parse_args()
+    if args.trace and not args.profile:
+        parser.error("--trace needs --profile")
+    dtype = getattr(torch, args.dtype)
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise SystemExit("--device cuda requested but torch sees no CUDA device")
@@ -146,27 +201,40 @@ def main() -> None:
         coords = [base[n] + rng.normal(0.0, 0.002, size=base[n].shape) for n in names]
 
         print(
-            f"device={device} torch={torch.__version__} repeats={args.repeats} (best time per step)"
+            f"device={device} dtype={args.dtype} torch={torch.__version__} "
+            f"repeats={args.repeats} (best time per step)"
         )
+        peak = device.type == "cuda"
         print(
             f"{'B':>5} {'ASE s/step':>12} {'native s/step':>14} {'speedup':>9} {'max |dE| kJ/mol':>17}"
+            + (f" {'peak MiB':>9}" if peak else "")
         )
         for size in BATCH_SIZES:
             batch_names = names[:size]
             batch_coords = coords[:size]
-            collated = collate([specs[n] for n in batch_names], device=device)
-            flat = torch.as_tensor(np.concatenate(batch_coords), dtype=torch.float64, device=device)
+            collated = collate([specs[n] for n in batch_names], device=device, dtype=dtype)
+            flat = torch.as_tensor(np.concatenate(batch_coords), dtype=dtype, device=device)
 
             t_ase, e_ase = _timed(
                 partial(_ase_step, ase, batch_names, batch_coords),
                 args.repeats,
                 torch.device("cpu"),
             )
+            if peak:
+                torch.cuda.reset_peak_memory_stats(device)
             t_native, e_native = _timed(partial(_native_step, flat, collated), args.repeats, device)
-            max_diff = float(np.max(np.abs(e_native - e_ase)))
-            print(
-                f"{size:>5} {t_ase:>12.4f} {t_native:>14.4f} {t_ase / t_native:>8.1f}x {max_diff:>17.2e}"
-            )
+            max_diff = float(np.max(np.abs(e_native.astype(np.float64) - e_ase)))
+            row = f"{size:>5} {t_ase:>12.4f} {t_native:>14.4f} {t_ase / t_native:>8.1f}x {max_diff:>17.2e}"
+            if peak:
+                row += f" {torch.cuda.max_memory_allocated(device) / 2**20:>9.0f}"
+            print(row)
+            del collated, flat
+
+        if args.profile:
+            size = args.profile_batch
+            collated = collate([specs[n] for n in names[:size]], device=device, dtype=dtype)
+            flat = torch.as_tensor(np.concatenate(coords[:size]), dtype=dtype, device=device)
+            _profile(flat, collated, device, args.trace)
 
 
 if __name__ == "__main__":

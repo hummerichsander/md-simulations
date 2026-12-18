@@ -729,7 +729,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Done:** prints a table of forward+backward times per step for the ASE path and the native path at B = 1, 64,
   256 on a mixed ala2/villin AMBER14+OBC2 batch; `--device cuda` works on the cluster.
 
-### P8. Benchmark `--dtype` and `--profile` (sonnet) — reproduced
+### P8. Benchmark `--dtype` and `--profile` (sonnet) — reproduced — **done**
 
 - **Touches:** `examples/torch_potentials/benchmark_native.py` (`main`, `_native_step`, `_timed`),
   `docs/potentials.md` (benchmark paragraph, l. 101–104).

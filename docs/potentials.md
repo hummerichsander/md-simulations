@@ -100,8 +100,13 @@ needed to keep the reference route alive for it; `Potential` and `bridge` stay u
 way. If you want the calculator without torch in the picture at all, `build_calculator` gives you
 that. Working examples live in `examples/torch_potentials/`. `benchmark_native.py` times the ASE and
 the native path on a mixed ala2/villin AMBER14+OBC2 batch at B = 1, 64 and 256 (forward plus backward,
-per step); it reports the times only, with no threshold, and `--device cuda` runs the native path on
-a GPU.
+per step); it reports the times only, with no threshold. Its options: `--device {cpu,cuda}` runs the
+native path on a GPU (the ASE path stays on the CPU) and adds a peak-memory column; `--repeats N` sets
+the timed steps per batch size; `--dtype {float64,float32}` (default float64) runs the native positions
+and collated parameters in that dtype, the table header states it and `max |dE|` still compares against
+ASE; `--profile` runs three native steps of one batch (`--profile-batch {1,64,256}`, default 64) under
+`torch.profiler` after the table and prints the 25 ops with the most self device time (self CPU time on
+cpu), and `--trace PATH` also writes a Chrome trace. Without `--profile` the table is unchanged.
 
 ### The CGSchNet potential
 
