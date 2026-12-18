@@ -579,6 +579,13 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     values (dynamo runs that loop frame eagerly); hoisting both pair lists above the loop is the obvious next
     step, but it is issue #3's territory and not a ticket here. At B = 1 inductor fails CPU codegen for `bonded`
     and `nonbonded` (scatter `AssertionError`) and falls back to eager, before P13 as after.
+44. **P14's two `pairs.py` points** (your decision, raised by P14, confirmed in its review). (a) `_keep`'s exclusion
+    mask is `keep.index_fill_(0, run.excluded_at, False)`, not `keep[run.excluded_at] = False`: a one-line change
+    outside P14's Touches, accepted because it was the one `index_put` the profiler test still saw under a cutoff
+    (integer bookkeeping on a bool mask; no gradient, same result). (b) `_by_sample`'s `out[:, place] = pairs`
+    stays: an `index_put` without accumulate on long pair indices, which needs no sort and carries no gradient,
+    so it is outside decision 42 (b). The review checked `take`'s double backward (`IndexAddBackward0`, whose
+    source gradient is an `index_select`; `gradgradcheck` passes for 1-D and `(k, M)` indices and `dihedral`).
 
 ## F. Foundation
 
