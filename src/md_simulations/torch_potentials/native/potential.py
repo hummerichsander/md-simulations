@@ -21,8 +21,8 @@ class NativePotential:
     """Differentiable potential energy of one system compiled to native torch terms.
 
     Positions go in as ``(N, 3)`` or ``(F, N, 3)`` nm and energies come out in kJ/mol,
-    differentiable twice. By default it follows the device and dtype of the positions; :meth:`to`
-    pins them."""
+    differentiable twice (once with ``compile=True``). By default it follows the device and dtype of
+    the positions; :meth:`to` pins them."""
 
     def __init__(
         self,
@@ -30,11 +30,14 @@ class NativePotential:
         topology: "mdtraj.Topology",  # noqa: F821
         device: str | torch.device | None = None,
         dtype: torch.dtype | None = None,
+        compile: bool = False,
     ) -> None:
         """Bind a compiled ``spec`` to the mdtraj ``Topology`` of its input atoms.
 
         :param device: Device to evaluate on, or ``None`` to follow the positions.
         :param dtype: Floating dtype to evaluate in, or ``None`` to follow the positions.
+        :param compile: Evaluate through ``torch.compile`` (an experiment; see ``energy``). Forces by a
+            backward pass work, a second derivative raises ``RuntimeError``.
         :raises ValueError: If the topology's atom count is not ``spec.n_input``."""
         if topology.n_atoms != spec.n_input:
             raise ValueError(
@@ -44,6 +47,7 @@ class NativePotential:
         self._topology = topology
         self._device = None if device is None else torch.device(device)
         self._dtype = dtype
+        self._compile = compile
         self._cache: OrderedDict[tuple[int, torch.device, torch.dtype], CollatedSystem] = (
             OrderedDict()
         )
@@ -113,7 +117,9 @@ class NativePotential:
         x = x.to(device=device, dtype=dtype)
 
         collated = self._collated(x.shape[0], device, dtype)
-        e = energy(x.reshape(-1, 3), collated).to(device=in_device, dtype=in_dtype)
+        e = energy(x.reshape(-1, 3), collated, compile=self._compile).to(
+            device=in_device, dtype=in_dtype
+        )
         return e.squeeze(0) if single_frame else e
 
     def forces(self, positions: Tensor) -> Tensor:

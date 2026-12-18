@@ -74,6 +74,7 @@ def _plan(batch: Batch, samples: Tensor, block: int, check_order: bool) -> _Plan
     return _Plan(runs, ordered)
 
 
+@torch.compiler.disable
 def pair_list(
     batch: Batch,
     exclude: Tensor | None = None,
@@ -107,6 +108,9 @@ def pair_list(
     :param block: Candidate pairs built at a time.
     :param cache: Where to memoise, or ``None`` to recompute on every call.
     :param name: Key of this call's entries in ``cache``.
+    ``torch.compiler.disable`` keeps this data-dependent build (host syncs, ``nonzero``) out of a compiled
+    kernel: ``torch.compile`` runs it eagerly and compiles the energy around it.
+
     :return: ``(i, j)``, each ``(P,)`` long."""
     if cutoff is not None and pos is None:
         raise ValueError("pair_list with a cutoff needs the positions")

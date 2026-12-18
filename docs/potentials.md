@@ -107,6 +107,9 @@ and collated parameters in that dtype, the table header states it and `max |dE|`
 ASE; `--profile` runs three native steps of one batch (`--profile-batch {1,64,256}`, default 64) under
 `torch.profiler` after the table and prints the 25 ops with the most self device time (self CPU time on
 cpu), and `--trace PATH` also writes a Chrome trace. Without `--profile` the table is unchanged.
+`--compile` evaluates the native path through `torch.compile` (`energy(..., compile=True)`, below), states it in
+the header (`native=torch.compile`) and adds a `1st step s` column with the time of the first step, which holds the
+compilation.
 
 The pair lists are cached per collated batch (P9, decision 37; see Pairs below). CPU times on an Apple M3,
 `benchmark_native.py --device cpu --repeats 2`, float64, 2026-12-18 (native s/step; the ASE column is
@@ -126,6 +129,47 @@ with a counting placement (4x faster at 5.4 M candidates), and a profiled second
 unique or `isin` op. Single-run CPU times on this machine vary by some 15 %. What is left is elementwise and
 gather work on the materialised pairs (issue #3) and the per-call `argmax` of the expression compiler's
 guarded `select`. The CUDA numbers are measured on the cluster.
+
+#### `torch.compile` (P10, experiment, off by default)
+
+`energy(pos, collated, *, compile=False)` and `NativePotential(..., compile=False)` replace each group's
+`kernel(name).energy` by `torch.compile(energy_function, dynamic=True)`, one wrapper per kernel name in a
+module-level dict (built on first use; dynamo guards on device, dtype and shapes and keeps a graph per variant).
+The pair build stays eager: `pair_list` carries `torch.compiler.disable`, so a compiled kernel runs it as a graph
+break (host syncs, `nonzero`) and compiles the energy around it. With `compile=False` nothing changes. The default
+stays off; whether it becomes the default is decided after the CUDA run.
+
+- **First derivatives only.** Probed on torch 2.13.0 (macOS arm64, CPU): a compiled kernel matches eager in value
+  and in a first `torch.autograd.grad` (1e-13 kJ/mol/nm), but a second derivative (`create_graph=True` and a grad of
+  it) raises `torch.compile with aot_autograd does not currently support double backward`. A compiled evaluation is
+  therefore wrapped in an autograd function whose backward raises `RuntimeError("... use compile=False for a second
+  derivative ...")` when `create_graph=True` (Hessians, force matching); a plain backward pass (forces) works, and a
+  pass that needs no gradient (or runs under `torch.inference_mode`) is simply compiled. Parameters are not
+  differentiated through the compiled graph either (only the positions are). `test_compile.py` pins both.
+- **Batch of one falls back.** On torch 2.13 CPU, inductor cannot build an `index_add` into a one-element float64
+  tensor (`AssertionError` in `cpp.py` `store`; a pure-torch reproduction, not this code), i.e. any kernel at
+  B = 1. A compilation that raises is reported once per (kernel, device type, batch size) by a `RuntimeWarning`
+  and evaluated eagerly from then on, so a single frame (`NativePotential` with `(N, 3)`) and the benchmark's B = 1
+  row work, at eager speed. B >= 2 compiles.
+- **Recompiles.** `dynamic=True` keeps a new batch size from recompiling every kernel: with ala2 batches of 2, 3, 4,
+  3 the first size adds 16 graphs, the second 3 (the size-2 specialisations of the first), and the third and a size
+  seen before add none (`test_batch_size_recompiles_little`). The cutoff path's pair count changes per call without recompiling (the pair
+  build is outside the graphs). Torch's recompile limit (8) is reached by the expression compiler's shared helper
+  (`_evaluate` recompiles once per distinct expression arity) on a villin batch, with a dynamo warning; those frames
+  then run eagerly.
+- **Cost and gain on the CPU.** Apple M3, `benchmark_native.py --device cpu --repeats 2 --compile`, float64,
+  2026-12-18, mixed ala2/villin AMBER14+OBC2 (native s/step; the first step is the compilation, with a warm inductor
+  cache; with an empty cache a new group mix took about 30 s per step in the probe):
+
+  | B | eager | compiled | 1st step (s) |
+  |---|-------|----------|--------------|
+  | 1 | 0.0017 | 0.0026 (eager fallback) | 8.8 |
+  | 64 | 0.55 | 0.85 | 2.0 |
+  | 256 | 5.6 | 6.4 | 8.3 |
+
+  On the CPU compilation does not pay: the graph breaks at every `pair_list` and the host syncs of the guarded
+  `select` leave the compiled pieces small, and the autograd wrapper and guards add per-call overhead. Max |dE|
+  against ASE is unchanged (7.3e-3 and 8.2e-3 kJ/mol at B = 64 and 256, as eager). The GPU is the open question.
 
 ### The CGSchNet potential
 
@@ -438,7 +482,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   one case per (system, force class), parity plus double backward; a class whose kernel rejects that
   force's configuration is skipped with the `UnsupportedForceError` message (`pytest -rs` lists it), and
   no fixture case is skipped today.
-- **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None)` in
+- **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None, compile=False)` in
   `native/potential.py` binds a `SystemSpec` to the mdtraj `Topology` of its input atoms
   (`topology.n_atoms == spec.n_input`, else `ValueError`) and satisfies `PotentialLike`:
   `(N, 3)` in gives a scalar, `(F, N, 3)` an `(F,)` energy in kJ/mol, differentiable twice, and
@@ -447,7 +491,9 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `(F, device, dtype)` (the 8 most recent frame counts), so a repeated call collates nothing.
   Device and dtype follow the positions unless pinned, by the constructor or `to(device, dtype)`,
   which also clears the cache; the energy comes back in the input's device and dtype. `forces(x)`
-  is `-dU/dx` by autograd. `build_potential`'s native route reads its `platform` as the torch device
+  is `-dU/dx` by autograd. `compile=True` evaluates through `torch.compile` (experiment, see `torch.compile` above):
+  forces work, a second derivative raises `RuntimeError` naming `compile=False`, and `build_potential` does not
+  pass it on. `build_potential`'s native route reads its `platform` as the torch device
   (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU; `None`, the default,
   pins nothing, so the potential follows the positions' device).
 - **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, constraints=None, quiet=True)`

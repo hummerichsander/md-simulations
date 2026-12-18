@@ -1019,7 +1019,7 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
 5. Record the before/after table in docs/potentials.md's benchmark paragraph (CPU, `--repeats 2`), with the date
    and machine; no threshold.
 
-### P10. `torch.compile` experiment (sonnet + review) — real data
+### P10. `torch.compile` experiment (sonnet + review) — real data — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/native/energy.py` (`energy` 10–32),
   `src/md_simulations/torch_potentials/native/potential.py` (`__init__` 27–49, `__call__` 80–117),

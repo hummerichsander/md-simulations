@@ -13,7 +13,9 @@ Run with::
 always runs on the CPU. ``--dtype float32`` runs the whole native evaluation (positions and
 collated parameters) in single precision, the ASE path stays float64. ``--profile`` runs a few
 native steps of one batch (``--profile-batch``) under ``torch.profiler`` after the table and prints
-the heaviest ops; ``--trace PATH`` also writes a Chrome trace. Collation is done once per batch,
+the heaviest ops; ``--trace PATH`` also writes a Chrome trace. ``--compile`` evaluates the native
+path through ``torch.compile`` (``energy(..., compile=True)``, an experiment) and adds the first
+step's time, which holds the compilation, as its own column. Collation is done once per batch,
 outside the timed step, as ``NativePotential`` does."""
 
 import argparse
@@ -70,29 +72,33 @@ def _prepared(name: str, workdir: Path) -> tuple[app.Topology, np.ndarray, Path]
 
 def _timed(
     step: Callable[[], torch.Tensor], repeats: int, device: torch.device
-) -> tuple[float, np.ndarray]:
-    """Best wall time of ``repeats`` steps after one warm-up, and the warm-up's energies.
+) -> tuple[float, np.ndarray, float]:
+    """Best wall time of ``repeats`` steps after one warm-up, and the warm-up's energies and time.
 
-    :return: ``(seconds per step, energies in kJ/mol)``.
+    :return: ``(seconds per step, energies in kJ/mol, seconds of the warm-up step)``.
     """
+    start = time.perf_counter()
     first = step()
     _sync(device)
+    warm_up = time.perf_counter() - start
     best = float("inf")
     for _ in range(repeats):
         start = time.perf_counter()
         step()
         _sync(device)
         best = min(best, time.perf_counter() - start)
-    return best, first.detach().cpu().numpy()
+    return best, first.detach().cpu().numpy(), warm_up
 
 
-def _native_step(flat: torch.Tensor, collated: CollatedSystem) -> torch.Tensor:
+def _native_step(
+    flat: torch.Tensor, collated: CollatedSystem, compile: bool = False
+) -> torch.Tensor:
     """One forward and backward pass of the batch on the native path.
 
     :return: The ``(B,)`` energies in kJ/mol.
     """
     x = flat.clone().requires_grad_(True)
-    e = energy(x, collated)
+    e = energy(x, collated, compile=compile)
     e.sum().backward()
     return e.detach()
 
@@ -117,7 +123,11 @@ def _sync(device: torch.device) -> None:
 
 
 def _profile(
-    flat: torch.Tensor, collated: CollatedSystem, device: torch.device, trace: str | None
+    flat: torch.Tensor,
+    collated: CollatedSystem,
+    device: torch.device,
+    trace: str | None,
+    compile: bool = False,
 ) -> None:
     """Profile ``PROFILE_STEPS`` native steps and print the heaviest ops by self device time.
 
@@ -130,11 +140,11 @@ def _profile(
     if device.type == "cuda":
         activities.append(ProfilerActivity.CUDA)
         sort_by = "self_device_time_total"
-    _native_step(flat, collated)  # warm-up, so one-off setup stays out of the profile
+    _native_step(flat, collated, compile)  # warm-up, so one-off setup stays out of the profile
     _sync(device)
     with profile(activities=activities) as prof:
         for _ in range(PROFILE_STEPS):
-            _native_step(flat, collated)
+            _native_step(flat, collated, compile)
         _sync(device)
     print(f"\nprofile: {PROFILE_STEPS} native steps, top {PROFILE_ROWS} ops by {sort_by}")
     print(prof.key_averages().table(sort_by=sort_by, row_limit=PROFILE_ROWS))
@@ -153,6 +163,11 @@ def main() -> None:
         choices=("float64", "float32"),
         default="float64",
         help="floating dtype of the native path's positions and parameters",
+    )
+    parser.add_argument(
+        "--compile",
+        action="store_true",
+        help="evaluate the native path through torch.compile (energy(..., compile=True))",
     )
     parser.add_argument(
         "--profile", action="store_true", help="profile native steps of one batch after the table"
@@ -202,12 +217,14 @@ def main() -> None:
 
         print(
             f"device={device} dtype={args.dtype} torch={torch.__version__} "
-            f"repeats={args.repeats} (best time per step)"
+            f"repeats={args.repeats} (best time per step) "
+            f"native={'torch.compile' if args.compile else 'eager'}"
         )
         peak = device.type == "cuda"
         print(
             f"{'B':>5} {'ASE s/step':>12} {'native s/step':>14} {'speedup':>9} {'max |dE| kJ/mol':>17}"
             + (f" {'peak MiB':>9}" if peak else "")
+            + (f" {'1st step s':>11}" if args.compile else "")
         )
         for size in BATCH_SIZES:
             batch_names = names[:size]
@@ -215,18 +232,22 @@ def main() -> None:
             collated = collate([specs[n] for n in batch_names], device=device, dtype=dtype)
             flat = torch.as_tensor(np.concatenate(batch_coords), dtype=dtype, device=device)
 
-            t_ase, e_ase = _timed(
+            t_ase, e_ase, _ = _timed(
                 partial(_ase_step, ase, batch_names, batch_coords),
                 args.repeats,
                 torch.device("cpu"),
             )
             if peak:
                 torch.cuda.reset_peak_memory_stats(device)
-            t_native, e_native = _timed(partial(_native_step, flat, collated), args.repeats, device)
+            t_native, e_native, first = _timed(
+                partial(_native_step, flat, collated, args.compile), args.repeats, device
+            )
             max_diff = float(np.max(np.abs(e_native.astype(np.float64) - e_ase)))
             row = f"{size:>5} {t_ase:>12.4f} {t_native:>14.4f} {t_ase / t_native:>8.1f}x {max_diff:>17.2e}"
             if peak:
                 row += f" {torch.cuda.max_memory_allocated(device) / 2**20:>9.0f}"
+            if args.compile:
+                row += f" {first:>11.2f}"
             print(row)
             del collated, flat
 
@@ -234,7 +255,7 @@ def main() -> None:
             size = args.profile_batch
             collated = collate([specs[n] for n in names[:size]], device=device, dtype=dtype)
             flat = torch.as_tensor(np.concatenate(coords[:size]), dtype=dtype, device=device)
-            _profile(flat, collated, device, args.trace)
+            _profile(flat, collated, device, args.trace, args.compile)
 
 
 if __name__ == "__main__":
