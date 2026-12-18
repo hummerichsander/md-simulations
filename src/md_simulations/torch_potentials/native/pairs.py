@@ -101,6 +101,9 @@ def pair_list(
     With a cutoff the run layout and each run's excluded positions are kept, and a later call builds the
     candidates, clears the excluded ones by index and applies only ``r < cutoff``.
 
+    ``torch.compiler.disable`` keeps this data-dependent build (host syncs, ``nonzero``) out of a compiled
+    kernel: ``torch.compile`` runs it eagerly and compiles the energy around it.
+
     :param exclude: ``(2, E)`` flat pairs to drop, in either order.
     :param samples: Samples to pair up (a group's ``CollatedTerm.samples``); ``None`` is all.
     :param cutoff: Distance in the unit of ``pos``; needs ``pos``.
@@ -108,9 +111,6 @@ def pair_list(
     :param block: Candidate pairs built at a time.
     :param cache: Where to memoise, or ``None`` to recompute on every call.
     :param name: Key of this call's entries in ``cache``.
-    ``torch.compiler.disable`` keeps this data-dependent build (host syncs, ``nonzero``) out of a compiled
-    kernel: ``torch.compile`` runs it eagerly and compiles the energy around it.
-
     :return: ``(i, j)``, each ``(P,)`` long."""
     if cutoff is not None and pos is None:
         raise ValueError("pair_list with a cutoff needs the positions")

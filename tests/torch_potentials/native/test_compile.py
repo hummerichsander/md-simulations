@@ -154,3 +154,44 @@ def test_native_potential_compile_flag(fixture_systems) -> None:
     y = x.clone().requires_grad_(True)
     (grad,) = torch.autograd.grad(eager(y).sum(), y, create_graph=True)
     assert grad.requires_grad
+
+
+def test_villin_kernels_stay_under_the_recompile_limit(fixture_systems) -> None:
+    """A heterogeneous ala2/villin batch compiles every frame: the GB helpers recompile once per
+    expression, which torch's default limit (8) would cut off into eager frames."""
+    from torch._dynamo.utils import counters
+
+    torch._dynamo.reset()
+    counters.clear()
+    ala = fixture_systems["ala2-amber14-obc2"]
+    villin = fixture_systems["villin-amber14-gbn2"]
+    specs = [system_spec(ala.system), system_spec(villin.system)] * 2
+    flat = torch.cat([torch.tensor((ala, villin)[i % 2].conformers[1]) for i in range(len(specs))])
+    _energy_and_forces(flat, collate(specs, dtype=torch.float64), compile=True)
+    limited = [key for key in counters["unimplemented"] if "recompile limit" in key.lower()]
+    assert not limited, limited
+
+
+def test_only_compiler_failures_fall_back(fixture_systems, monkeypatch) -> None:
+    """A ``TorchDynamoException`` warns and evaluates eagerly; any other exception propagates and
+    leaves the kernel compiled."""
+    _, collated, flat = _batch(fixture_systems, "ala2-amber14-obc2", 2)
+    failed = set(energy_module._FAILED)
+
+    def broken(*args):
+        raise ValueError("a kernel's own error")
+
+    monkeypatch.setattr(energy_module, "_compiled", lambda name: broken)
+    with pytest.raises(ValueError, match="own error"):
+        energy(flat, collated, compile=True)
+    assert energy_module._FAILED == failed
+
+    def compiler_failure(*args):
+        raise torch._dynamo.exc.InternalTorchDynamoError("compiler bug")
+
+    monkeypatch.setattr(energy_module, "_compiled", lambda name: compiler_failure)
+    monkeypatch.setattr(energy_module, "_FAILED", set())
+    with pytest.warns(RuntimeWarning, match="compiler bug"):
+        e = energy(flat, collated, compile=True)
+    torch.testing.assert_close(e, energy(flat, collated), **ENERGY_TOL)
+    assert energy_module._FAILED

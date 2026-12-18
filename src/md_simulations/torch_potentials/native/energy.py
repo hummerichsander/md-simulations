@@ -60,25 +60,33 @@ class _CompiledEnergy(torch.autograd.Function):
 _FAILED: set[tuple[str, str, int]] = set()
 """(kernel name, device type, batch size) whose compilation raised, which then evaluate eagerly."""
 
+RECOMPILE_LIMIT = 64
+"""Dynamo's per-frame recompile limit while a compiled kernel runs (torch's default is 8). The kernels'
+helpers (``custom_gb``'s ``_gather`` and ``_evaluate``) become their own frames at the graph breaks and
+are guarded on the variables of each expression, so a villin GB force needs about ten of them; past the
+limit dynamo would run those frames eagerly."""
+
 
 def _kernel_energy(
     kernel_name: str, pos: Tensor, term: CollatedTerm, batch: Batch, compile: bool
 ) -> Tensor:
     """One group's ``(B,)`` energies, by the eager kernel or its compiled wrapper.
 
-    A compilation that raises (torch 2.13's inductor cannot build an ``index_add`` into a one-element
-    float64 CPU tensor, i.e. a batch of one) is reported once by a warning and evaluated eagerly from
-    then on for that kernel, device type and batch size."""
+    A compiler failure (a ``TorchDynamoException``: torch 2.13's inductor cannot build an ``index_add``
+    into a one-element float64 CPU tensor, i.e. a batch of one) is reported once by a warning and
+    evaluated eagerly from then on for that kernel, device type and batch size. Any other exception is
+    the kernel's own and propagates."""
     eager = kernel(kernel_name).energy
     key = (kernel_name, pos.device.type, batch.size)
     if not compile or key in _FAILED:
         return eager(pos, term, batch)
     function = _compiled(kernel_name)
     try:
-        if torch.is_grad_enabled() and pos.requires_grad:
-            return _CompiledEnergy.apply(pos, function, term, batch)
-        return function(pos, term, batch)
-    except Exception as error:
+        with torch._dynamo.config.patch(recompile_limit=RECOMPILE_LIMIT):
+            if torch.is_grad_enabled() and pos.requires_grad:
+                return _CompiledEnergy.apply(pos, function, term, batch)
+            return function(pos, term, batch)
+    except torch._dynamo.exc.TorchDynamoException as error:
         _FAILED.add(key)
         warnings.warn(
             f"torch.compile failed for kernel {kernel_name!r} on {key[1]} at batch size "

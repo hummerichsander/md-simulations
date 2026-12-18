@@ -459,6 +459,25 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     off) would show the fully cached list; it is not added. Consequence for P10: the compiled region sees the
     cutoff path's data-dependent pair count on the benchmark, so its recompile count is measured there.
 
+39. **`compile=True`: compiler failures only fall back, a raised recompile limit, not in `build_potential`**
+    (review of P10), binding on P11. (a) The eager fallback stays, since torch 2.13's CPU inductor fails on
+    every kernel at B = 1 and a single frame must still evaluate, but it catches only
+    `torch._dynamo.exc.TorchDynamoException` (inductor's `BackendCompilerFailed`, dynamo's internal errors) and
+    stays keyed per (kernel, device type, batch size) with its one `RuntimeWarning`; any other exception is the
+    kernel's own and propagates without marking the kernel eager. Raising instead was rejected (B = 1 would be
+    unusable with `compile=True`), and narrowing to B = 1 was rejected (the same inductor bug class can hit other
+    shapes on other devices). (b) On a mixed ala2/villin batch `custom_gb`'s `_gather` and `_evaluate` frames
+    (split off by the `pair_list` and guarded-`select` graph breaks, guarded on each expression's variables)
+    recompile about ten times, past dynamo's default limit of 8, after which they ran eagerly; that would have made
+    the CUDA measurement understate compilation. Compiled calls now run under
+    `torch._dynamo.config.patch(recompile_limit=64)` (`energy.RECOMPILE_LIMIT`), pinned by a test that sees no
+    "recompile limit exceeded" on that batch. CPU times are unchanged within noise (B = 64 0.85, B = 256 6.8
+    s/step). Removing the graph breaks (compiling whole kernels with the pair list as an input, or a
+    sync-free `select`) is not done here; it belongs with issue #3 if the CUDA run shows compile worth pursuing.
+    (c) `build_potential` takes no `compile` argument while compile is an experiment;
+    `NativePotential(build_spec(config, top), top, compile=True)` is the documented way to try it. If the user
+    makes compile a default or an option after the CUDA run, it is passed through `build_potential` then.
+
 ## F. Foundation
 
 ### F5. uv.lock installs a CPU torch on macOS arm64 (opus + review) — reproduced — **done**
@@ -1069,7 +1088,7 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
   `src/md_simulations/torch_potentials/build.py` (`build_potential` 236–326, `_build_native_potential` 371–407),
   `examples/torch_potentials/benchmark_native.py` (`--dtype` option in `main`), new
   `tests/torch_potentials/native/test_precision.py`, `docs/potentials.md`.
-- **Read:** decisions 5, 35, 37; P9's and P10's sections (their cache and compile seams stay intact).
+- **Read:** decisions 5, 35, 37, 39; P9's and P10's sections (their cache and compile seams stay intact).
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`;
   `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2 --dtype mixed`;
   `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before committing.

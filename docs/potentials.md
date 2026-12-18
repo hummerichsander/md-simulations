@@ -148,15 +148,18 @@ stays off; whether it becomes the default is decided after the CUDA run.
   differentiated through the compiled graph either (only the positions are). `test_compile.py` pins both.
 - **Batch of one falls back.** On torch 2.13 CPU, inductor cannot build an `index_add` into a one-element float64
   tensor (`AssertionError` in `cpp.py` `store`; a pure-torch reproduction, not this code), i.e. any kernel at
-  B = 1. A compilation that raises is reported once per (kernel, device type, batch size) by a `RuntimeWarning`
-  and evaluated eagerly from then on, so a single frame (`NativePotential` with `(N, 3)`) and the benchmark's B = 1
-  row work, at eager speed. B >= 2 compiles.
+  B = 1. A compiler failure (a `torch._dynamo.exc.TorchDynamoException`, which inductor's `BackendCompilerFailed`
+  is) is reported once per (kernel, device type, batch size) by a `RuntimeWarning` and evaluated eagerly from then
+  on, so a single frame (`NativePotential` with `(N, 3)`) and the benchmark's B = 1 row work, at eager speed; any
+  other exception is the kernel's own and propagates (decision 39). B >= 2 compiles.
 - **Recompiles.** `dynamic=True` keeps a new batch size from recompiling every kernel: with ala2 batches of 2, 3, 4,
   3 the first size adds 16 graphs, the second 3 (the size-2 specialisations of the first), and the third and a size
   seen before add none (`test_batch_size_recompiles_little`). The cutoff path's pair count changes per call without recompiling (the pair
-  build is outside the graphs). Torch's recompile limit (8) is reached by the expression compiler's shared helper
-  (`_evaluate` recompiles once per distinct expression arity) on a villin batch, with a dynamo warning; those frames
-  then run eagerly.
+  build is outside the graphs). `custom_gb`'s helpers `_gather` and `_evaluate` become their own frames at the graph
+  breaks and are guarded on each expression's variables, so a mixed ala2/villin batch recompiles them about ten
+  times, past torch's default limit of 8, beyond which dynamo would run them eagerly; a compiled call therefore runs
+  under `torch._dynamo.config.patch(recompile_limit=64)` (`energy.RECOMPILE_LIMIT`, decision 39), and
+  `test_villin_kernels_stay_under_the_recompile_limit` pins that no frame hits it.
 - **Cost and gain on the CPU.** Apple M3, `benchmark_native.py --device cpu --repeats 2 --compile`, float64,
   2026-12-18, mixed ala2/villin AMBER14+OBC2 (native s/step; the first step is the compilation, with a warm inductor
   cache; with an empty cache a new group mix took about 30 s per step in the probe):
@@ -169,7 +172,12 @@ stays off; whether it becomes the default is decided after the CUDA run.
 
   On the CPU compilation does not pay: the graph breaks at every `pair_list` and the host syncs of the guarded
   `select` leave the compiled pieces small, and the autograd wrapper and guards add per-call overhead. Max |dE|
-  against ASE is unchanged (7.3e-3 and 8.2e-3 kJ/mol at B = 64 and 256, as eager). The GPU is the open question.
+  against ASE is unchanged (7.3e-3 and 8.2e-3 kJ/mol at B = 64 and 256, as eager). With the raised recompile limit
+  (review of P10) the CPU times are the same within noise (0.85 and 6.8 s/step). The GPU is the open question.
+
+To try it outside the benchmark, build the native potential directly:
+`NativePotential(build_spec(config, top), top, compile=True)` with an mdtraj `top`; `build_potential` does not take a
+`compile` argument while this is an experiment (decision 39).
 
 ### The CGSchNet potential
 
