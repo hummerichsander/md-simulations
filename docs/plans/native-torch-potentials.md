@@ -38,6 +38,7 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 | 6 | `uv sync` with `openmm-potentials` fails on macOS; `tests/torch_potentials` is skipped locally (438 tests collected) | `uv.lock` holds only `torch 2.13.0+cu130` (Linux/Windows wheels) | reproduced | F5 |
 | 7 | No engine can parameterise a caller's topology | `AmberEngine.build_system` (30–79) reads `input_pdb` and adds H; `AwsemEngine.build_system` (67–157) reads a CG PDB | code | F8, A4 |
 | 8 | In a mixed CGSchNet batch a prior term empty for the last samples returns fewer than B energies | mlcg `QuarticBonds` scatters without `dim_size` (`prune_empty_terms`, `cgschnet/potential.py` 123) | code | C6 |
+| 9 | `CGSchNetPotential` on several frames of a model with `excluded_order > 1` gets every frame after the first wrong: frames [171.70, 184.14] vs singles [171.70, 184.90] kJ/mol | `_static_batch` (`cgschnet/potential.py` 499–537) offsets the neighbour lists per frame but copies the template's mlcg 0.3.0 `excluded_pairs` once, so every frame excludes frame 0's indices | reproduced (C6 review, mlcg 0.3.0 from uv's cache, `pyg_lib` radius stubbed) | C7 |
 
 ## Brief
 
@@ -98,12 +99,12 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
               ├─ E5 ─ E6 ─┬─ E7   E8                     parallel
               │           └─ E9 ─ E10   E11                E11 parallel to E9/E10
               ├─ F8 ─ P5 ─ P5b ─ V5 ─ V6                 after K5–K8
-              └─ C5 ─ C6
+              └─ C5 ─ C6 ─ C7                            C7 runs next (decision 36)
    E7–E11 + F8 ─ A4 ─ A5
    E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7.
 
 ## Decisions taken; say if you want otherwise
 
@@ -129,7 +130,8 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
 12. **ASE path stays as reference and fallback** (your decision); `build_potential(..., backend="auto")` picks
     native for a non-periodic, fully covered system.
 13. **CGSchNet gets a native kernel, `CGSchNetPotential` stays as it is**, checked against it. Rejected for now:
-    rebuilding `CGSchNetPotential` on the new batch (783 lines of tests pin it).
+    rebuilding `CGSchNetPotential` on the new batch (783 lines of tests pin it). Overridden for C7's
+    excluded-pairs fix only (decision 36).
 14. **Benchmark reports only** (your decision); no threshold in tests.
 15. **Martini out of scope** (your decision), tracked in issue #1.
 16. **Lock fix first** (your decision), so tickets run on the macOS dev machine.
@@ -401,6 +403,19 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     Without a cutoff the full list is still concatenated (decision 11). The peak-memory test bounds the largest
     single tensor at `3 × block` elements (a run's gathered `(P, 3)` positions), a proxy for the live peak, which
     is a constant multiple of the block.
+
+36. **Review recommendations confirmed; `CGSchNetPotential`'s excluded pairs are fixed** (your decision, after
+    the A4, V5, E9 and C6 reviews): (a) the openawsem fixes beyond `three_to_one` stay, i.e. `one_to_three`, the
+    empty `imp` on Python 3.12, the parameters-dir fallback, the `PDBParser`/`product` names for `templateTerms` and
+    the chdir narrowed to the `beta_term_*` calls, and `build_system` reads the beta tables from the parameters
+    directory (decision 33); (b) `HydrogenPlacement.place()` may swap the IUPAC labels of methylene hydrogens
+    (HB2/HB3 and the like) relative to the input names: accepted, since both sit at constrained geometry and
+    energies do not depend on the label (decisions 29, 30); (c) the strict check that raises when a name is both a
+    per-particle and a global parameter of a `CustomNonbondedForce` stays (decision 24). Decision 13 is overridden
+    for one fix only, C7: `CGSchNetPotential._static_batch` offsets mlcg 0.3.0's `excluded_pairs["index_mapping"]`
+    per frame exactly as it offsets the neighbour lists (Finding 9), keeping `excluded_order` and every other key,
+    with no change to the class's interface or to its existing tests. Rejected: rebuilding `CGSchNetPotential` on
+    the native kernel (decision 13 still holds), and raising for `excluded_order > 1` (real checkpoints use it).
 
 ## F. Foundation
 
@@ -814,6 +829,45 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` on import; the model rides in
 `meta` and the key includes `id(model)`.
 
+### C7. `CGSchNetPotential` frame batches apply each frame's excluded pairs (sonnet + review) — reproduced
+
+Lines at `9a89480`. Decision 36 overrides decision 13 for this fix only; the class's interface stays.
+
+- **Touches:** `src/md_simulations/cgschnet/potential.py` (`_static_batch` 499–537, `_prepare_template`
+  539–551), `tests/torch_potentials/cgschnet_fakes.py` (gains `_FakeExcludingSchNet`, moved from
+  `tests/torch_potentials/native/test_cgschnet_native.py` 272–288, whose import line follows), `tests/torch_potentials/test_cgschnet_potential.py`
+  (new tests appended), `docs/potentials.md` (CGSchNet section, around l. 156).
+- **Read:** decision 32 (the native kernel's fix for the same bug, `src/md_simulations/cgschnet/native.py` 64–95
+  and 212–217); mlcg 0.3.0, `mlcg.datasets.h5_dataset_ng` 695–699 (`excluded_pairs` is `{"excluded_order",
+  "index_mapping"}`, `(2, X)` bead pairs) if the uv cache holds it.
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/test_cgschnet_potential.py
+  tests/torch_potentials/native/test_cgschnet_native.py -rs`; the full `.venv/bin/pytest -q` and ruff before
+  committing.
+- **Done:** `test_excluded_pairs_follow_each_frame`: a `CGSchNetPotential` over `_FakeExcludingSchNet` and a bond
+  prior, its template carrying `excluded_pairs = {"excluded_order": 2, "index_mapping": <bonded pairs>}`, returns
+  for a multi-frame batch (≥ 3 distinct frames) the energies of each frame evaluated alone, and `forces()` of the
+  batch equal each frame's alone; the test fails on the code before the fix (run it first, record the failure in
+  the commit message). The existing tests of both test files pass with their bodies unchanged. A template without
+  `excluded_pairs` builds the same batch as before. `docs/potentials.md` says each frame excludes its own pairs.
+- **Risks:** chunking (`max_batch_frames`) → the cache is per frame count, so the test also runs with
+  `max_batch_frames=2` on 3 frames; `to(device)` → `_prepare_template` moves the `excluded_pairs` tensors, so the
+  cached copy is never on the old device (`test_to_moves_dtype_and_clears_the_cache` must keep passing); a
+  `deepcopy`'d template still holds the one-frame pairs → the replaced dict must not alias `self._template`'s.
+- **Stop if:** the real mlcg `AtomicData` keeps `excluded_pairs` somewhere other than an attribute dict, or a key
+  besides `excluded_order` and `index_mapping` carries per-pair data that would also need replicating.
+
+1. In `_static_batch`, after the neighbour-list loop: if `getattr(self._template, "excluded_pairs", None)` is not
+   `None`, set `data.excluded_pairs = {**excluded, "index_mapping": (pairs.unsqueeze(1) + offsets).reshape(2,
+   n_frames * X)}`, the same frame-major offsets as the neighbour lists (`offsets` already exists).
+2. In `_prepare_template`, move every tensor value of `excluded_pairs` to `self._device` (integer dtype kept), as
+   for `neighbor_list`; absent `excluded_pairs` is left absent.
+3. Move `_FakeExcludingSchNet` to `cgschnet_fakes.py` unchanged; the native test imports it from there.
+4. Write the test (energies and forces, frames vs singles, plus the chunked case), one docs sentence.
+
+Real mlcg does not import on macOS: as an extra check the executor may repeat decision 32's recipe (mlcg 0.3.0
+from uv's cache, `pyg_lib.ops.radius` stubbed, `StandardSchNet(excluded_order=2)`); the authoritative check on a
+real checkpoint is cluster-only and goes to "Not verified".
+
 ## A. AWSEM
 
 ### A4. `AwsemEngine.scoring_system` and virtual sites (sonnet + review) — code — **done**
@@ -874,9 +928,12 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
 - That `prepare_pdb` keeps residue indices, and what it writes for glycine's CB (A4 checks first).
 - That openawsem's contact and burial `CustomGBForce` fit E10's semantics without new computation types (A5).
 - That `mlcg`/`pyg_lib` resolve on macOS (F5 records it; otherwise C6 runs on the cluster).
+- That C7's fix matches real mlcg on a real checkpoint with `excluded_order > 1` (cluster-only; locally the fakes
+  and, optionally, decision 32's stubbed-radius recipe).
 - That every hydrogen of the amber14/amber19/charmm36 fixture systems fits one of V5's placement classes, and that
   the non-rotor rule lands within 0.02 nm of `Modeller.addHydrogens` (V5 measures both first).
 
 ## Open questions
 
-- None blocking. Decisions 5 (tolerances) and 13 (keep `CGSchNetPotential`) are the ones most worth a second look.
+- None blocking. Decision 5 (tolerances) is the one most worth a second look; decision 13 was revisited in
+  decision 36.
