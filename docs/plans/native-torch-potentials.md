@@ -102,9 +102,10 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
               └─ C5 ─ C6 ─ C7                            C7 runs next (decision 36)
    E7–E11 + F8 ─ A4 ─ A5
    E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
+   P7 ─ P8                                                  after C7 (benchmark options)
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8.
 
 ## Decisions taken; say if you want otherwise
 
@@ -727,6 +728,35 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 - **Check:** `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2`.
 - **Done:** prints a table of forward+backward times per step for the ASE path and the native path at B = 1, 64,
   256 on a mixed ala2/villin AMBER14+OBC2 batch; `--device cuda` works on the cluster.
+
+### P8. Benchmark `--dtype` and `--profile` (sonnet) — reproduced
+
+- **Touches:** `examples/torch_potentials/benchmark_native.py` (`main`, `_native_step`, `_timed`),
+  `docs/potentials.md` (benchmark paragraph, l. 101–104).
+- **Check:** `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --dtype float32 --repeats 1`;
+  `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --profile --repeats 1`;
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; `.venv/bin/pytest -q` (full suite, unchanged).
+- **Done:** both Check runs print sensible output on the Mac; without the new options the table is unchanged
+  apart from the dtype in the header; docs/potentials.md lists the options; the CUDA run is the user's.
+- **Risks:** a float32 run where a kernel or a spec tensor stays float64 (dtype mismatch error or a silent
+  upcast) → fix it only if small, else report it; the profiler wrapping must not run when `--profile` is absent.
+
+On a consumer GPU (8 GB, torch 2.13+cu130) the native path measured 0.43 s/step at B = 256 against ASE's
+0.11 s/step, 10x slower at B = 1, and ran out of memory at B = 256. The suspects (float64 on a consumer GPU,
+the per-call blocked pair list of decision 35, host syncs in `select` of decision 22, the `meta` table copies of
+decision 20, many small kernels) are to be measured, so the script gets two switches.
+
+1. `--dtype {float64,float32}` (default float64, today's behaviour): positions are built in that dtype and
+   `collate(..., dtype=dtype)` gets it, so the whole native evaluation runs in it; the ASE path stays float64. The
+   header line states the dtype; `max |dE|` still compares the native energies, cast to float64, with ASE's.
+2. `--profile` with `--profile-batch N` (default 64, one of the batch sizes) and `--trace PATH` (optional): after
+   the normal table, run a few (3) native steps of that batch under `torch.profiler.profile` with the CPU
+   activity, plus CUDA when on cuda, and print `key_averages().table` sorted by `self_cuda_time_total` on cuda and
+   `self_cpu_time_total` otherwise, `row_limit=25`; `--trace` also calls `export_chrome_trace(PATH)`. Without
+   `--profile` nothing about the profiler runs and the table is unchanged.
+3. On cuda add a `peak MiB` column: `torch.cuda.reset_peak_memory_stats()` before each native measurement and
+   `max_memory_allocated()` after; on cpu the column is omitted.
+4. Add the options to the benchmark paragraph of docs/potentials.md.
 
 ## V. Virtual hydrogens
 
