@@ -50,7 +50,8 @@ class SystemSpec:
     :param n_input: Atoms in the positions a caller passes.
     :param source: ``(n_particles,)`` input atom of each particle, ``-1`` for a virtual site;
         ``None`` means particle ``i`` is input atom ``i``.
-    :param virtual_sites: Virtual-site placement data; not supported yet."""
+    :param virtual_sites: Placement data of the virtual sites (``native.virtual_sites``: ``index``,
+        ``parents``, ``weights``), ``None`` for a system without any."""
 
     n_particles: int
     n_input: int
@@ -88,9 +89,10 @@ def system_spec(system: Any) -> SystemSpec:
     """Compile a non-periodic OpenMM ``System`` into a ``SystemSpec``, one kernel call per force.
 
     :raises UnsupportedForceError: for a force without a kernel (naming its class), a periodic
-        system or a system with virtual sites."""
-    # Local import: the registry imports this module for UnsupportedForceError.
+        system or a virtual site that is not an average of real particles."""
+    # Local imports: both modules import this one for UnsupportedForceError.
     from md_simulations.torch_potentials.native.registry import kernel_for
+    from md_simulations.torch_potentials.native.virtual_sites import virtual_site_data
 
     forces = list(system.getForces())
     if system.usesPeriodicBoundaryConditions():
@@ -99,10 +101,9 @@ def system_spec(system: Any) -> SystemSpec:
             f"periodic systems are not supported (periodic forces: {', '.join(periodic)})"
         )
     n = system.getNumParticles()
-    if any(system.isVirtualSite(i) for i in range(n)):
-        raise UnsupportedForceError("systems with virtual sites are not supported yet")
+    virtual_sites = virtual_site_data(system)
 
     terms: list[TermSpec] = []
     for force in forces:
         terms.extend(kernel_for(type(force).__name__).from_force(force, system))
-    return SystemSpec(n_particles=n, n_input=n, terms=terms)
+    return SystemSpec(n_particles=n, n_input=n, terms=terms, virtual_sites=virtual_sites)

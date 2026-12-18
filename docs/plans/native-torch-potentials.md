@@ -761,7 +761,7 @@ aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` o
 
 ## A. AWSEM
 
-### A4. `AwsemEngine.scoring_system` and virtual sites (sonnet + review) — code
+### A4. `AwsemEngine.scoring_system` and virtual sites (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/engines/awsem.py` (`build_system` 67–157: force list extracted to
   `_forces(oa, param_path)`), new `src/md_simulations/torch_potentials/native/virtual_sites.py`, `src/md_simulations/torch_potentials/native/energy.py` (virtual-site hook),

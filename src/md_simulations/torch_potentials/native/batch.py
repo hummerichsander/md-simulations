@@ -11,6 +11,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.torch_potentials.native.spec import SystemSpec, TermSpec
+from md_simulations.torch_potentials.native.virtual_sites import collate_virtual_sites
 
 
 @dataclass(frozen=True)
@@ -79,13 +80,14 @@ class CollatedSystem:
     :param source: ``(ΣN_particles,)`` flat input atom of each particle, ``-1`` for a virtual
         site; ``None`` when every particle is its input atom.
     :param groups: Collation group name to ``(kernel name, CollatedTerm)``.
-    :param virtual_sites: Each spec's virtual-site data, or ``None`` when no spec has any."""
+    :param virtual_sites: Every spec's virtual sites in one dict (``native.virtual_sites``) with
+        indices into the flat particles, or ``None`` when no spec has any."""
 
     input: Batch
     particles: Batch
     source: Tensor | None
     groups: dict[str, tuple[str, CollatedTerm]]
-    virtual_sites: list[dict[str, Any] | None] | None = field(default=None)
+    virtual_sites: dict[str, Tensor] | None = field(default=None)
 
 
 def _cast(tensor: Tensor, device: torch.device | str | None, dtype: torch.dtype) -> Tensor:
@@ -159,13 +161,12 @@ def collate(
         name: (entries[0][1].kernel, _collate_group(entries, p_ptr, particles, device, dtype))
         for name, entries in members.items()
     }
-    virtual = [s.virtual_sites for s in specs]
     return CollatedSystem(
         input=inputs,
         particles=particles,
         source=source,
         groups=groups,
-        virtual_sites=virtual if any(v is not None for v in virtual) else None,
+        virtual_sites=collate_virtual_sites([s.virtual_sites for s in specs], p_ptr, device, dtype),
     )
 
 

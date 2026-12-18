@@ -4,19 +4,22 @@ from torch import Tensor
 
 from md_simulations.torch_potentials.native.batch import CollatedSystem
 from md_simulations.torch_potentials.native.registry import kernel
+from md_simulations.torch_potentials.native.virtual_sites import place_virtual_sites
 
 
 def energy(pos: Tensor, collated: CollatedSystem) -> Tensor:
     """Energy of each sample of ``collated``, ``(B,)`` in kJ/mol.
 
-    :param pos: Flat ``(ΣN_input, 3)`` input positions in nm."""
+    :param pos: Flat ``(ΣN_input, 3)`` input positions in nm. Particles map to input atoms by
+        ``source``, and virtual sites are then placed from their parents."""
     if pos.dim() != 2 or pos.shape != (collated.input.total, 3):
         raise ValueError(
             f"positions have shape {tuple(pos.shape)}, want ({collated.input.total}, 3)"
         )
-    if collated.virtual_sites is not None:
-        raise NotImplementedError("virtual sites are not supported by the native energy pass yet")
-    x = pos if collated.source is None else pos[collated.source]
+    x = pos if collated.source is None else pos[collated.source.clamp(min=0)]
+    x = place_virtual_sites(
+        x, collated.virtual_sites
+    )  # rows of virtual sites (source -1) are filled
 
     batch = collated.particles
     total = pos.new_zeros(batch.size)

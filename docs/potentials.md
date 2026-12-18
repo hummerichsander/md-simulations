@@ -176,8 +176,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   (`(2, E)` local pairs such as exclusions) and `meta` (the per-force constants).
   `term_key(kernel, meta)` hashes `meta` deterministically (sorted JSON, arrays by their
   bytes), so two forces that differ in an expression, table or cutoff never share a group.
-  A force class without a kernel, a periodic system or a system with virtual sites raises
-  `UnsupportedForceError` naming what is missing. `CMMotionRemover`, the Monte Carlo
+  A force class without a kernel, a periodic system or a virtual site that is not an average of
+  real particles raises `UnsupportedForceError` naming what is missing. `CMMotionRemover`, the Monte Carlo
   barostats and `AndersenThermostat` compile to no term (`kernels/zero.py`).
 - **Collation.** `collate(specs, device=None, dtype=torch.float64)` lays positions out flat,
   `(ΣN, 3)` with a `Batch(n_atoms, ptr, index)`, and concatenates terms of equal key across
@@ -188,6 +188,14 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   in one system makes a second group `<key>#1`. `SystemSpec.source` maps input atoms to
   particles (`None` is the identity). `flatten` and `unflatten` convert to and from padded
   `(B, N_max, 3)`.
+- **Virtual sites.** `system_spec` reads the `System`'s `TwoParticleAverageSite` and
+  `ThreeParticleAverageSite` into `SystemSpec.virtual_sites` (`native/virtual_sites.py`): `index` `(V,)`,
+  `parents` `(V, 3)` and `weights` `(V, 3)` (a two-particle site repeats its first parent with weight 0).
+  `collate` concatenates them with the `ptr` offsets, and `energy` places the sites after gathering
+  particles by `source` and before any kernel runs, as `x[index] = Σ weights · x[parents]`, out of
+  place, so the energy stays twice differentiable through the parents. A virtual particle's input row
+  is not read (`source` is `-1`, or the identity's own row is overwritten) and gets no gradient. Any other
+  site class (`OutOfPlaneSite`, `LocalCoordinatesSite`) or a site on a site raises `UnsupportedForceError`.
 - **Pairs.** `pair_list(batch, exclude=None, samples=None)` returns every pair `i < j` within
   a sample (one `triu_indices` per distinct sample size), minus the `(2, E)` exclusions in
   either order, optionally only for the given samples; cutoffs are applied by the caller.
@@ -384,7 +392,21 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   `nonbonded_cutoff` (and the salt concentration), `implicit_solvent: false` scores in vacuum
   (`NoCutoff`) since samples carry no water. Hydrogens are never added: a topology without them
   fails with OpenMM's "No template found" `ValueError`. `source` is `None` for AMBER (particle `i`
-  is atom `i`); an engine with a CG map returns the all-atom index of each bead. A missing data
+  is atom `i`); an engine with a CG map returns the all-atom index of each bead (`-1` for a virtual
+  site). `AwsemEngine.scoring_system` is such an engine (it needs `positions`, else `ValueError`): per
+  protein residue (one with `CA` and `O`; water and ions are left out, as `prepare_pdb` removes
+  heterogens) the real beads `CA`, `O` and, unless glycine, `CB` come from the all-atom atoms of that
+  residue, and `N`, `H` (not on proline) and `C` are `ThreeParticleAverageSite` virtual sites of `CA`
+  and `O`, absent on a chain's first (`N`, `H`) and last (`C`) residue. The beads are written to a
+  temporary `NGP/IGL/IPR` PDB that `OpenMMAWSEMSystem` reads (sequence passed in, so no `-cleaned.pdb`
+  is needed), the configured forces are added by the same `_forces` that `build_system` uses, and
+  `spec.source` is the all-atom index of each bead, `n_input` the topology's atoms. `prepare`,
+  `chains` and `input_pdb` do not apply (all protein chains of the topology are scored);
+  `parameters_dir` is used as given. openawsem 1.1.1 needs three compatibility fixes that
+  `engines/awsem.py` applies before importing it (`_patch_openawsem_imports`: Biopython's removed
+  `three_to_one` and `one_to_three`, Python 3.12's removed `imp`), a default parameters path when its
+  `config.ini` has none, and the beta H-bond tables in the working directory (scoring runs the
+  force construction inside the parameters directory). A missing data
   root is no error here: the engine gets `None` instead of a default, AMBER scoring reads nothing
   from it, and an engine that resolves a relative input against it (AWSEM's `memory_pdbs`) raises
   the "No data root" `ValueError`; an absolute path needs no root.
