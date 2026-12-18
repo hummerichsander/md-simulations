@@ -24,6 +24,7 @@ from md_simulations.config.base import SimulationConfig
 from md_simulations.torch_potentials.protocol import PotentialLike
 
 if TYPE_CHECKING:
+    import numpy as np
     from ase.calculators.calculator import Calculator
 
     from md_simulations.engines import BuiltSystem, OpenMMEngine
@@ -149,16 +150,37 @@ def build_spec(
     :raises UnsupportedForceError: If a force of the system has no native kernel."""
     config = load_config(config) if isinstance(config, (str, Path)) else config
     config = _with_constraints(config, constraints)
-    try:
-        from md_simulations.torch_potentials.native.spec import system_spec
-    except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
-        raise ModuleNotFoundError(f"building a spec {EXTRA_HINT}") from exc
+    built, source, topology = _scoring_system(config, topology, positions, data_root, quiet)
+    return _compile_spec(built, source, topology)
 
+
+def _scoring_system(
+    config: SimulationConfig,
+    topology: object,
+    positions: object | None,
+    data_root: str | Path | None,
+    quiet: bool,
+) -> tuple[BuiltSystem, np.ndarray | None, object]:
+    """The engine's scoring ``System`` of the caller's topology, as ``build_spec`` compiles it.
+
+    :param config: The config with its constraints already overridden (``_with_constraints``).
+    :return: The built system, the input atom of each particle (``None`` for the identity), and the
+        OpenMM topology (``topology`` converted when it was an mdtraj one)."""
     if hasattr(topology, "to_openmm"):  # an mdtraj Topology
         topology = topology.to_openmm()
     with _silence_build() if quiet else contextlib.nullcontext():
         engine = _openmm_engine(config, data_root, needs_root=False)
         built, source = engine.scoring_system(topology, positions)  # type: ignore[arg-type]
+    return built, source, topology
+
+
+def _compile_spec(built: BuiltSystem, source: np.ndarray | None, topology: object) -> SystemSpec:
+    """Compile the scoring system to a spec, mapping input atoms to particles when ``source`` is set."""
+    try:
+        from md_simulations.torch_potentials.native.spec import system_spec
+    except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
+        raise ModuleNotFoundError(f"building a spec {EXTRA_HINT}") from exc
+
     spec = system_spec(built.system)
     if source is not None:
         import torch
@@ -221,6 +243,8 @@ def build_potential(
     quiet: bool = True,
     backend: Literal["auto", "native", "ase"] = "auto",
     constraints: str | None = None,
+    hydrogens: Literal["virtual"] | None = None,
+    rotors: Literal["staggered"] = "staggered",
 ) -> PotentialLike:
     """Build a torch-differentiable potential (nm in, kJ/mol out) from a simulation config.
 
@@ -244,13 +268,25 @@ def build_potential(
         other than the default ``-1`` selects the ASE route (an error for those two).
     :param backend: ``"auto"``, ``"native"`` or ``"ase"``.
     :param constraints: Overrides the config's ``constraints`` for this call (both routes).
+    :param hydrogens: ``None`` (the default) scores the topology as given. ``"virtual"`` returns a
+        :class:`MappedPotential` over the heavy atoms: ``pot(x_heavy)`` places every hydrogen at the
+        force field's geometry (``pot.place``) and scores the full-atom system with the route
+        above; ``topology`` stays the full topology, ``pot.input_atoms`` holds the heavy-atom
+        indices that fix the input order. Only for ``engine: amber``.
+    :param rotors: How rotatable groups (methyl, hydroxyl, amine) are oriented when
+        ``hydrogens="virtual"``; ``"staggered"`` is the only value.
     :raises NotImplementedError: If the config's engine has no potential bridge, or
         ``backend="native"`` is asked for a config the native path does not score as configured.
-    :raises ValueError: On an unknown ``backend``, or ``constraints`` unknown or not a setting of
-        the config's engine (AWSEM, CGSchNet)."""
+    :raises ValueError: On an unknown ``backend``, ``hydrogens`` or ``rotors``, ``constraints``
+        unknown or not a setting of the config's engine (AWSEM, CGSchNet), or ``hydrogens="virtual"``
+        for an engine other than ``amber``."""
     if backend not in ("auto", "native", "ase"):
         raise ValueError(f"backend must be 'auto', 'native' or 'ase', got {backend!r}")
+    if hydrogens not in (None, "virtual"):
+        raise ValueError(f"hydrogens must be None or 'virtual', got {hydrogens!r}")
     config = load_config(config) if isinstance(config, (str, Path)) else config
+    if hydrogens == "virtual":
+        _check_virtual_hydrogens(config, rotors)
     config = _with_constraints(config, constraints)
     if config.engine == "cgschnet":
         if backend == "ase":
@@ -263,7 +299,13 @@ def build_potential(
             raise NotImplementedError(f"backend='native' cannot score this config: {reason}")
         if reason is None:
             native = _build_native_potential(
-                topology, config, data_root, platform, quiet, strict=backend == "native"
+                topology,
+                config,
+                data_root,
+                platform,
+                quiet,
+                strict=backend == "native",
+                rotors=rotors if hydrogens else None,
             )
             if native is not None:
                 return native
@@ -273,10 +315,43 @@ def build_potential(
     except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
         raise ModuleNotFoundError(f"building a potential {EXTRA_HINT}") from exc
 
-    return Potential(
+    ase = Potential(
         topology,
         build_calculator(config, data_root, platform=platform, groups=groups, quiet=quiet),
     )
+    if not hydrogens:
+        return ase
+    built, _, scoring_topology = _scoring_system(config, topology, None, data_root, quiet)
+    return _map_hydrogens(ase, built.system, scoring_topology, rotors)
+
+
+def _check_virtual_hydrogens(config: SimulationConfig, rotors: str) -> None:
+    """Validate ``hydrogens="virtual"`` against the config's engine and the ``rotors`` value.
+
+    :raises ValueError: For an engine other than ``amber`` (the others have no explicit hydrogens
+        or no scoring system) or an unknown ``rotors``."""
+    try:
+        from md_simulations.torch_potentials.hydrogens import ROTORS
+    except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
+        raise ModuleNotFoundError(f"placing hydrogens {EXTRA_HINT}") from exc
+
+    if rotors not in ROTORS:
+        raise ValueError(f"rotors must be one of {ROTORS}, got {rotors!r}")
+    if config.engine != "amber":
+        raise ValueError(
+            f"hydrogens='virtual' needs engine 'amber' (explicit hydrogens and a scoring system), "
+            f"got engine {config.engine!r}"
+        )
+
+
+def _map_hydrogens(
+    inner: PotentialLike, system: object, topology: object, rotors: str
+) -> PotentialLike:
+    """Wrap ``inner`` in a :class:`MappedPotential` whose placement is read from ``system``."""
+    from md_simulations.torch_potentials.hydrogens import HydrogenPlacement
+    from md_simulations.torch_potentials.mapped import MappedPotential
+
+    return MappedPotential(inner, HydrogenPlacement.from_system(system, topology, rotors=rotors))
 
 
 def _native_gap(config: SimulationConfig, groups: int | set[int]) -> str | None:
@@ -301,10 +376,13 @@ def _build_native_potential(
     quiet: bool,
     *,
     strict: bool,
+    rotors: str | None = None,
 ) -> PotentialLike | None:
     """Compile the config for ``topology`` into a :class:`NativePotential` on the platform's device.
 
     :param strict: Raise when a force has no native kernel instead of returning ``None``.
+    :param rotors: When not ``None``, wrap the potential in a :class:`MappedPotential` whose
+        placement is read from the very ``System`` the spec was compiled from.
     :return: The potential, or ``None`` when ``strict`` is off and a force has no kernel.
     :raises UnsupportedForceError: If ``strict`` and a force of the system has no native kernel."""
     try:
@@ -313,8 +391,9 @@ def _build_native_potential(
     except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
         raise ModuleNotFoundError(f"building a potential {EXTRA_HINT}") from exc
 
+    built, source, scoring_topology = _scoring_system(config, topology, None, data_root, quiet)
     try:
-        spec = build_spec(config, topology, None, data_root, quiet=quiet)
+        spec = _compile_spec(built, source, scoring_topology)
     except UnsupportedForceError as exc:
         if strict:
             raise
@@ -322,7 +401,10 @@ def _build_native_potential(
             "native backend skipped, using ASE: %s", exc
         )
         return None
-    return NativePotential(spec, topology, device=_torch_device(platform))
+    native = NativePotential(spec, topology, device=_torch_device(platform))
+    if rotors is None:
+        return native
+    return _map_hydrogens(native, built.system, scoring_topology, rotors)
 
 
 def _torch_device(platform: str | None) -> str | None:

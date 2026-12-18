@@ -668,7 +668,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
    constraint of that pair, else raise; θ0 from `HarmonicAngleForce` entries matched in either atom order.
    Unit vectors through `geometry.py`'s `norm` (zero gradient at zero length).
 
-### V6. `MappedPotential` and `build_potential(hydrogens=…)` (sonnet + review) — code
+### V6. `MappedPotential` and `build_potential(hydrogens=…)` (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/torch_potentials/mapped.py`, `src/md_simulations/torch_potentials/build.py`
   (`build_spec` 126–168 split around a private `_scoring_system`, `build_potential` 214–279,

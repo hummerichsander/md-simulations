@@ -61,6 +61,30 @@ keeps it, an unknown value raises, and an engine without the setting (AWSEM, CGS
 `ValueError`. One difference remains: the native potential has no `.atoms` handle, so code that
 reads `pot.atoms` (the ASE `Atoms`) needs `backend="ase"`, or `isinstance(pot, Potential)`.
 
+**Heavy-atom input (`hydrogens="virtual"`).** For a generator that samples heavy atoms only,
+`build_potential(top, config, hydrogens="virtual", rotors="staggered")` returns a `MappedPotential`
+(`torch_potentials/mapped.py`, also a `PotentialLike`): `E(x) = inner(placement(x))`, where `inner` is
+the potential the same call returns without `hydrogens` (native where it covers the config, else ASE;
+`backend`, `platform` and `constraints` act as before) and `placement` is the `HydrogenPlacement`
+(`torch_potentials/hydrogens.py`, below) read from the very `System` that route scores, so both follow
+the same constraints. `top` stays the full mdtraj topology (hydrogens included); the input is the heavy
+atoms only, in the order of `pot.input_atoms` (their ascending indices in `top`), so `pot.n_atoms` is
+the heavy-atom count and `pot.topology` is `top.subset(input_atoms)`, which writes heavy samples as they
+are (`pot.full_topology` is `top`). `pot(x_heavy)` maps `(N_heavy, 3)` to a scalar and `(F, N_heavy, 3)`
+to `(F,)`; `pot.place(x_heavy)` returns the full-atom positions `(..., N, 3)` for writing structures
+(`place(x)[..., input_atoms, :]` is `x`); `pot.forces(x_heavy)` is `-dE/dx` on the heavy atoms by
+autograd, so the hydrogens' forces are carried back by the chain rule. `pot.to(device, dtype)` moves the
+placement and forwards to `inner.to` where it exists. On the native backend the map is twice
+differentiable; on the ASE backend it has the ASE limit above, first derivatives (a vector-Jacobian
+product of OpenMM's full-atom forces). **Constraints:** the hydrogens are placed at the bond's `r0`
+(or the constraint length), where the X-H bond terms are zero, so `constraints: hbonds` and
+`constraints="none"` give the same energy; `allbonds` also drops the heavy-atom bond terms and
+differs, as without `hydrogens`. **Rotors:** the orientation of a methyl, hydroxyl or amine group is
+fixed by a geometric rule, `rotors="staggered"`, the only value (minimisation is GitHub issue #2);
+a water hydrogen has no heavy frame and raises `ValueError`. Scope: `engine: amber` (amber14, amber19
+and charmm36 force fields); every other engine, an unknown `hydrogens` and an unknown `rotors` raise
+`ValueError`. `hydrogens=None` (the default) changes nothing.
+
 The one real limitation: on the ASE path you get first derivatives and nothing more. The
 engine is opaque to autograd, so `backward` reconstructs the gradient from the forces the
 engine reports, which means no Hessians and no double-backward. CGSchNet, below, is the

@@ -281,7 +281,7 @@ def test_auto_falls_back_to_ase_when_a_force_has_no_kernel(built, monkeypatch) -
     def refuse(*args, **kwargs):
         raise UnsupportedForceError("no kernel for FooForce")
 
-    monkeypatch.setattr(build_module, "build_spec", refuse)
+    monkeypatch.setattr(build_module, "_compile_spec", refuse)
     config = _config()
     assert isinstance(build_potential(top, config, data_root=FIXTURES), Potential)
     with pytest.raises(UnsupportedForceError, match="FooForce"):
