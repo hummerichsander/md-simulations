@@ -60,23 +60,38 @@ def _make_term(
 ) -> TermSpec:
     """One energy term of the model, with its interactions when it is a prior.
 
+    A term without interactions (``SchNet``) builds its own radius graph, which leaves out the
+    template's ``excluded_pairs`` (mlcg 0.3.0, ``excluded_order > 1``); those travel as
+    ``pairs["excluded"]``, so ``collate`` offsets each sample's own pairs.
+
     :param mapping: ``(order, M)`` local bead indices of a prior's interactions, ``None`` for
-        ``SchNet``, which builds its own radius graph."""
-    extras = {}
+        ``SchNet``."""
+    extras, pairs, excluded_order = {}, {}, None
     if mapping is not None:
         entry = template.neighbor_list[name]
         extras = {k: v for k, v in entry.items() if k not in _BATCHED_KEYS}
-    key_meta = {"model": id(module), "name": name, "scale": scale, "extras": extras}
+    elif (excluded := getattr(template, "excluded_pairs", None)) is not None:
+        excluded_order = int(torch.as_tensor(excluded["excluded_order"]).reshape(-1)[0])
+        pairs = {"excluded": torch.as_tensor(excluded["index_mapping"]).to(torch.long).cpu()}
+    key_meta = {
+        "model": id(module),
+        "name": name,
+        "scale": scale,
+        "extras": extras,
+        "excluded_order": excluded_order,
+    }
     return TermSpec(
         kernel=KERNEL,
         key=term_key(KERNEL, key_meta),
         indices={} if mapping is None else {"atoms": mapping.to(torch.long).cpu()},
         particle={"atom_types": atom_types.to(torch.long).cpu()},
+        pairs=pairs,
         meta={
             "model": module,
             "name": name,
             "scale": scale,
             "extras": extras,
+            "excluded_order": excluded_order,
             "template": template,
         },
     )
@@ -193,6 +208,12 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
             **term.meta["extras"],
             "index_mapping": local[term.indices["atoms"]],
             "mapping_batch": rank[term.term_batch],
+        }
+    if "excluded" in term.pairs:
+        # The template's pairs are the first system's; each sample's own, renumbered, replace them.
+        data.excluded_pairs = {
+            "excluded_order": term.meta["excluded_order"],
+            "index_mapping": local[term.pairs["excluded"]],
         }
     if getattr(data, "masses", None) is not None:
         del data.masses  # integrator-only, and its length would disagree with the batch

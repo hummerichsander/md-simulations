@@ -330,6 +330,22 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     is not in the suite, since the ASE calculator needs a villin `input_pdb` the fixtures lack and a Reference
     evaluation of villin is slow on the dev machine; measured once in review (villin written as `input_pdb`, amber14
     GBn2, two conformers): ASE and native mapped energies equal to the printed digits, forces within 3.9e-9 kJ/mol/nm.
+32. **The CGSchNet kernel's keys, registration, device moves and exclusions** (C6 review), binding on P7, Z3 and
+    any later CGSchNet route: one `TermSpec` per model term with `id(module)` in the key is accepted, since keys are
+    never stored and every spec holds its module in `meta`, so the id cannot be reused while the spec lives.
+    `cgschnet/native.py` registers itself on import and stays the only place that does: every producer of a
+    `cgschnet` term (`cgschnet_spec`, `cgschnet_spec_from_template`) lives in that module, so any process holding
+    such a spec has imported it; a spec unpickled in a fresh process is not supported (nothing stores specs). The
+    in-place `module.to(device, dtype)` at evaluation is accepted: `CGSchNetPotential.to` moves the same shared
+    modules in place, and a caller mixing devices on one model pays the moves, which P7 reports if it matters. A
+    radius-graph term carries the template's mlcg 0.3.0 `excluded_pairs` as `pairs["excluded"]` with
+    `excluded_order` in the key, because the group's template is the first system's and its pairs would otherwise
+    exclude sample 0's indices in every sample (confirmed against mlcg 0.3.0's `StandardSchNet(excluded_order=2)`:
+    0.31 kJ/mol off on the second sample). The real-`AtomicData` path (`copy.copy`, attribute assignment and `del`
+    on the copy, `ptr`-sized scatter) was checked once in review against mlcg 0.3.0 from uv's cache with
+    `pyg_lib.ops.radius` stubbed: a heterogeneous batch of `StandardSchNet`, `HarmonicBonds` and `HarmonicAngles`
+    equals `CGSchNetPotential` per system to 1e-12, both sample orders, and the template is left untouched; the
+    suite keeps the fakes, since mlcg does not import on macOS.
 
 ## F. Foundation
 

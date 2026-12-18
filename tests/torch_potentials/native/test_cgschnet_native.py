@@ -267,3 +267,45 @@ def test_cgschnet_spec_maps_all_atoms_to_beads(monkeypatch: pytest.MonkeyPatch) 
     got = energy(atoms, collate([spec]))
     reference = _potential(models, n_beads, False)
     torch.testing.assert_close(got, reference(atoms[spec.source]).reshape(1))
+
+
+class _FakeExcludingSchNet(nn.Module):
+    """A radius-graph term that, like mlcg 0.3.0's SchNet, leaves out ``data.excluded_pairs``."""
+
+    name = "SchNet"
+
+    def forward(self, data):
+        """Sum ``exp(-r)`` over every same-sample pair not in ``data.excluded_pairs``."""
+        n = data.pos.shape[0]
+        i, j = torch.triu_indices(n, n, 1)
+        keep = data.batch[i] == data.batch[j]
+        excluded = data.excluded_pairs["index_mapping"]
+        low, high = excluded.min(0).values, excluded.max(0).values
+        keep &= ~torch.isin(i * n + j, low * n + high)
+        r = (data.pos[i[keep]] - data.pos[j[keep]]).norm(dim=-1)
+        energy = data.pos.new_zeros(int(data.n_atoms.numel()))
+        data.out[self.name] = {"energy": energy.index_add(0, data.batch[i[keep]], torch.exp(-r))}
+        return data
+
+
+def test_excluded_pairs_follow_each_sample(systems) -> None:
+    """Each sample's ``excluded_pairs`` reach the radius-graph term in its own bead numbering."""
+    _, (x0, x1) = systems
+    models = {"SchNet": _FakeExcludingSchNet(), "bonds": _FakeBondPrior("bonds")}
+
+    def spec(n: int):
+        """A system whose bonded neighbours are excluded from the radius graph."""
+        template = _template(n, False)
+        template.excluded_pairs = {"excluded_order": 2, "index_mapping": _pairs(n, 1)}
+        return cgschnet_spec_from_template(models, template, energy_to_kjmol=1.0)
+
+    def expected(x: Tensor) -> Tensor:
+        """The radius-graph energy of one system without its bonded pairs, plus its bonds."""
+        n = x.shape[0]
+        i, j = torch.triu_indices(n, n, 1)
+        far = j - i > 1
+        radial = torch.exp(-(x[i[far]] - x[j[far]]).norm(dim=-1) * 10.0).sum()
+        return radial + _potential({"bonds": models["bonds"]}, n, False)(x)
+
+    got = energy(torch.cat([x0, x1]), collate([spec(6), spec(4)]))
+    torch.testing.assert_close(got, torch.stack([expected(x0), expected(x1)]))

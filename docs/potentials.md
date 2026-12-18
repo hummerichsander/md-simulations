@@ -419,9 +419,12 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   as no OpenMM force compiles to it). Every energy term of the model, `SchNet` and each prior, is one
   `TermSpec`: the bare mlcg module and a template (the scaffold `AtomicData`, copied per call) ride in
   `meta`, a prior's interactions are `indices["atoms"]` `(order, M)` (offset by `collate`) and the
-  bead types `particle["atom_types"]`. The key hashes `id(module)`, the term name, the energy factor
-  and the neighbour-list entry's non-tensor fields (`tag`, `order`, `rcut`), so two checkpoints, or
-  two terms, never share a group. A system with no interactions for a prior simply has no term of that name: the kernel feeds mlcg only the group's
+  bead types `particle["atom_types"]`. A term that builds its own radius graph (`SchNet`) carries
+  the template's `excluded_pairs` (mlcg 0.3.0, `excluded_order > 1`) as `pairs["excluded"]`, so
+  each sample excludes its own pairs; the template's copy holds only the first system's. The key
+  hashes `id(module)`, the term name, the energy factor, the `excluded_order` and the rest of the
+  neighbour-list entry (`tag`, `order`, `rcut`, ...), so two checkpoints, or two terms, never share
+  a group. A system with no interactions for a prior simply has no term of that name: the kernel feeds mlcg only the group's
   samples, renumbered `0..S-1`, and `index_add`s the result into `(B,)`, so mlcg's `scatter` without
   `dim_size` cannot return fewer than `B` energies (Finding 8). The model's parameters are frozen
   and set to `eval()` when the spec is built, so backward reaches the positions only; at evaluation
