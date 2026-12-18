@@ -318,6 +318,18 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     structure; the xfail is gone. Rejected: loosening the bound against the thermal hydrogens (it would test the
     snapshot's noise) and minimising the hydrogens in the placement (that is `rotors="minimize"`, issue #2, and
     would leave decision 29's geometry).
+31. **Where the virtual-hydrogen placement is read from** (V6 review), binding on Z3 and any later
+    `build_potential` route: `_scoring_system(config, topology, positions, data_root, quiet)` returns
+    `(BuiltSystem, source, openmm_topology)` (V6 step 2 said `-> BuiltSystem`; `source` and the converted topology
+    are what `_compile_spec` needs, so the triple is kept) and the private `_compile_spec(built, source, topology)`
+    turns it into a spec; `build_spec` is the two in sequence, and `_build_native_potential` calls them directly so
+    the placement reads the very `System` the spec compiles. The ASE route builds the scoring `System` a second time
+    for the placement only, because `build_calculator`'s `System` comes from the config's `input_pdb` (and may carry
+    solvent), not from the caller's topology; the extra build is once per `build_potential` call and accepted. The
+    auto-fallback test patches `_compile_spec`, the seam `build_potential` now goes through. Villin on the ASE route
+    is not in the suite, since the ASE calculator needs a villin `input_pdb` the fixtures lack and a Reference
+    evaluation of villin is slow on the dev machine; measured once in review (villin written as `input_pdb`, amber14
+    GBn2, two conformers): ASE and native mapped energies equal to the printed digits, forces within 3.9e-9 kJ/mol/nm.
 
 ## F. Foundation
 

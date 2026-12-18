@@ -66,8 +66,9 @@ reads `pot.atoms` (the ASE `Atoms`) needs `backend="ase"`, or `isinstance(pot, P
 (`torch_potentials/mapped.py`, also a `PotentialLike`): `E(x) = inner(placement(x))`, where `inner` is
 the potential the same call returns without `hydrogens` (native where it covers the config, else ASE;
 `backend`, `platform` and `constraints` act as before) and `placement` is the `HydrogenPlacement`
-(`torch_potentials/hydrogens.py`, below) read from the very `System` that route scores, so both follow
-the same constraints. `top` stays the full mdtraj topology (hydrogens included); the input is the heavy
+(`torch_potentials/hydrogens.py`, below) read from the scoring `System` of `top` under the same
+constraints (on the native route the very `System` the spec is compiled from; the ASE route builds it
+once more for the placement only, since its calculator's `System` comes from the config's input). `top` stays the full mdtraj topology (hydrogens included); the input is the heavy
 atoms only, in the order of `pot.input_atoms` (their ascending indices in `top`), so `pot.n_atoms` is
 the heavy-atom count and `pot.topology` is `top.subset(input_atoms)`, which writes heavy samples as they
 are (`pot.full_topology` is `top`). `pot(x_heavy)` maps `(N_heavy, 3)` to a scalar and `(F, N_heavy, 3)`
