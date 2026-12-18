@@ -24,7 +24,9 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
   B = 1, 64, 256; `.venv/bin/ruff check . && .venv/bin/ruff format --check .` is clean.
 - **Out of scope:** Martini (#1); periodic systems, PME/Ewald, explicit solvent; `Continuous*` tabulated functions;
   `CustomCVForce`, `CustomManyParticleForce`, `CustomCentroidBondForce`, `CustomExternalForce`; `gromacs_native`;
-  centre-of-mass (linear) CG maps; removing the ASE path; rewriting `CGSchNetPotential`; speed thresholds.
+  centre-of-mass (linear) CG maps; removing the ASE path; rewriting `CGSchNetPotential`; speed thresholds; a
+  fused, tiled pair kernel (Triton/CUDA), tracked in issue #3
+  (https://github.com/hummerichsander/md-simulations/issues/3).
 
 ## Findings
 
@@ -39,6 +41,7 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 | 7 | No engine can parameterise a caller's topology | `AmberEngine.build_system` (30–79) reads `input_pdb` and adds H; `AwsemEngine.build_system` (67–157) reads a CG PDB | code | F8, A4 |
 | 8 | In a mixed CGSchNet batch a prior term empty for the last samples returns fewer than B energies | mlcg `QuarticBonds` scatters without `dim_size` (`prune_empty_terms`, `cgschnet/potential.py` 123) | code | C6 |
 | 9 | `CGSchNetPotential` on several frames of a model with `excluded_order > 1` gets every frame after the first wrong: frames [171.70, 184.14] vs singles [171.70, 184.90] kJ/mol | `_static_batch` (`cgschnet/potential.py` 499–537) offsets the neighbour lists per frame but copies the template's mlcg 0.3.0 `excluded_pairs` once, so every frame excludes frame 0's indices | reproduced (C6 review, mlcg 0.3.0 from uv's cache, `pyg_lib` radius stubbed) | C7 |
+| 10 | The native path is 4–10x slower than ASE (OpenMM CUDA) on a consumer GPU and near OOM at B = 256 in float64; float32 helps less than 2x | every call rebuilds all pairs (`pair_list`, `pairs.py` 30–107: `torch.unique`, `isin`, `argsort`) and materialises them (decision 11); float64 is not the main cost | real data (user's cluster run, decision 37) | P9, P10, P11 |
 
 ## Brief
 
@@ -103,9 +106,10 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
    E7–E11 + F8 ─ A4 ─ A5
    E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
    P7 ─ P8                                                  after C7 (benchmark options)
+   P8 ─ P9 ─ P10 ─ P11                                      serial: all edit the pair kernels (decision 37)
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11.
 
 ## Decisions taken; say if you want otherwise
 
@@ -417,6 +421,29 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     per frame exactly as it offsets the neighbour lists (Finding 9), keeping `excluded_order` and every other key,
     with no change to the class's interface or to its existing tests. Rejected: rebuilding `CGSchNetPotential` on
     the native kernel (decision 13 still holds), and raising for `excluded_order > 1` (real checkpoints use it).
+
+37. **Native performance: cache the pairs, then measure compile and mixed precision** (your decision, after P8's
+    cluster run), binding on P9–P11. Measured on an RTX 4060 (8 GB, torch 2.13+cu130), mixed ala2/villin
+    AMBER14+OBC2, NoCutoff, B = 1/64/256, s/step: native float64 0.0054/0.102/0.429, float32 0.0082/0.066/0.300,
+    ASE (OpenMM CUDA) 0.0003–0.0010/0.029/0.112. Peak MiB float64 1456 (B = 64), 5846 (B = 256, near OOM);
+    float32 800/3206. max |dE| vs ASE: float32 ~0.2 kJ/mol, float64 ~1e-2. CUDA profile (float64, B = 64, 3
+    steps, ~100 ms/step, GPU-bound: self CPU 320 ms vs self CUDA 308 ms): ~40 % elementwise (mul, sub, div, pow,
+    neg, add), ~30 % gather/scatter (index, index_put, indexing_backward, index_add), ~25 % sort/unique
+    (radix_sort, `aten::sort`, `aten::_unique`, from `isin` exclusion filtering and `unique` in the pair build,
+    recomputed every call); the Mac CPU profile agrees (`aten::sort` 35 % inside `aten::isin`). Root cause: the
+    all-pairs tensors are materialised (decision 11) and the pair list is rebuilt on every call; float64 is not
+    the main cost. Consequences: (a) **P9:** a collated batch's pair lists are constant without a cutoff, so they
+    are computed once and kept on the `CollatedTerm` (a `cache` dict, not part of the collation key), which serves
+    `NativePotential`'s per-(F, device, dtype) cache and any caller that reuses a `CollatedSystem` (the
+    benchmark); with a cutoff only the exclusion filtering is cached and the distance selection stays per call
+    in decision 35's blocks. (b) **P10:** `torch.compile` is an opt-in experiment; whether it becomes the default
+    is the user's call after the CUDA run. (c) **P11:** `precision="mixed"` evaluates the four pair kernels in
+    float32 from float64 distances and accumulates energies (and, through autograd's gathers, forces) in
+    float64, as OpenMM's mixed mode; the default stays float64 and decision 5's tolerances apply to it only.
+    (d) A fused, tiled pair kernel that never materialises the pairs is the remedy for the remaining
+    elementwise/gather share; it is issue #3 and out of this plan. P9 alone is not expected to reach ASE's
+    times; it removes the ~25 % sort/unique share and the per-call host syncs. Rejected: switching the default to
+    float32 (0.2 kJ/mol error, under 2x gain), and a neighbour-list rewrite before the cache is measured.
 
 ## F. Foundation
 
@@ -932,6 +959,136 @@ real checkpoint is cluster-only and goes to "Not verified".
 The associative-memory term builds since the A4 review (decision 33: `_forces` supplies the names openawsem's
 `templateTerms` does not import).
 
+### P9. Cache pair lists per batch (sonnet + review) — real data
+
+- **Touches:** `src/md_simulations/torch_potentials/native/batch.py` (`CollatedTerm` 54–72: new `cache` field),
+  `src/md_simulations/torch_potentials/native/pairs.py` (`pair_list` 30–93, `_keep` 96–107, `chunk_bounds` 13–28),
+  `src/md_simulations/torch_potentials/native/kernels/nonbonded.py` (`energy` 125–141),
+  `src/md_simulations/torch_potentials/native/kernels/custom_nonbonded.py` (`_group_pairs` 154–168, `energy`
+  171–198), `src/md_simulations/torch_potentials/native/kernels/custom_gb.py` (`energy` 173–250, the `isin` at 182
+  and `pairs` 188–200), `src/md_simulations/torch_potentials/native/kernels/custom_hbond.py`
+  (`_donor_acceptor_pairs` 161–198, `energy` 201–221), `tests/torch_potentials/native/test_batch.py`,
+  `docs/potentials.md` (§ The native path, collation bullet l. 207; benchmark paragraph l. 101–109).
+- **Read:** decisions 11, 24, 26, 35, 37; `src/md_simulations/torch_potentials/native/potential.py` (`_collated`
+  127–137).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`; `.venv/bin/ruff check . && .venv/bin/ruff
+  format --check .`; `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2`
+  before and after; the full `.venv/bin/pytest -q` before committing.
+- **Done:** every parity, double-backward and batch-invariance test passes unchanged; a new test evaluates the same
+  `CollatedSystem` twice under `torch.profiler` (CPU) and asserts that the second pass records no op whose name
+  contains `sort`, `unique` or `isin`, both for a NoCutoff fixture (nonbonded + custom_gb) and for a cutoff one
+  (K8's `CutoffNonPeriodic` and a `custom_nonbonded`/`custom_hbond` system with a cutoff); docs/potentials.md
+  states the cache and records the CPU benchmark before/after (B = 1, 64, 256); the CUDA run is the user's.
+- **Risks:** a cached list reused for a different batch → the cache lives on the `CollatedTerm`, which one
+  `collate` call creates, never on a module or on `NativePotential` itself; `to()` already drops collated
+  batches (`test_to_clears_cache`). A cutoff list cached across calls → the cutoff fixture test moves a pair
+  across `r_c` between two calls and checks the energy follows. `custom_nonbonded`'s orientation and per-group
+  repetition (decision 24) and `custom_hbond`'s exclusion by list index (decision 26) → their existing cases.
+- **Stop if:** caching the exclusion filter under a cutoff needs memory of the order of all candidate pairs (more
+  than one block per run); report the numbers instead.
+
+1. `CollatedTerm.cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)`, documented as
+   memoised position-independent data of this group (pair lists, masks), filled by its kernel on first use.
+2. `pair_list(..., cache: dict | None = None)`: without a cutoff, the returned `(i, j)` are stored under a key
+   naming the call (`"pairs"`, plus `"pairs:noexcl"` for `custom_gb`'s exclusion-free list) and returned as is
+   on later calls. With a cutoff, cache the run layout (`torch.unique(sizes)` result, `triu_indices` per size,
+   run starts) and, per run, the positions within the run's candidate array that are excluded (a `(E_run,)` long,
+   computed once with `isin`); a later call builds each run's candidates, clears those positions in an all-true
+   mask by indexing and applies only `r < r_c`. The sort by owner is skipped where the runs already come in
+   sample order, or its permutation is cached.
+3. Kernels pass `term.cache`. `nonbonded`: nothing else. `custom_nonbonded`: without a cutoff cache the result
+   of `_group_pairs` too; with one, `_group_pairs` and the swap stay per call. `custom_gb`: cache `atoms` (the
+   `isin` at 182) and both lists of `pairs()`. `custom_hbond`: without a cutoff cache `(donor, acceptor)`; with
+   one, cache `chunk_bounds` (a host sync) and each run's exclusion-kept candidate rows, so a call does only the
+   distance selection.
+4. The profiler test helper collects `prof.key_averages()` names; keep it in `test_batch.py`.
+5. Record the before/after table in docs/potentials.md's benchmark paragraph (CPU, `--repeats 2`), with the date
+   and machine; no threshold.
+
+### P10. `torch.compile` experiment (sonnet + review) — real data
+
+- **Touches:** `src/md_simulations/torch_potentials/native/energy.py` (`energy` 10–32),
+  `src/md_simulations/torch_potentials/native/potential.py` (`__init__` 27–49, `__call__` 80–117),
+  `examples/torch_potentials/benchmark_native.py` (`main` 146–237, `_native_step` 89–97, `_profile` 119–143),
+  new `tests/torch_potentials/native/test_compile.py`, `docs/potentials.md` (`NativePotential` bullet l. 409–417,
+  benchmark paragraph l. 101–109).
+- **Read:** decision 37; P9's section; `src/md_simulations/torch_potentials/native/registry.py` (`kernel` 65–71).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`;
+  `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2 --compile`;
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before committing.
+- **Done:** `energy(pos, collated, *, compile=False)` and `NativePotential(..., compile=False)` exist and change
+  nothing by default; with `compile=True`, `test_compile.py` shows energies and forces equal to eager within
+  decision 5's tolerances on the ala2, villin (OBC2) and one cutoff fixture system, and either double backward
+  equals eager or the module falls back to eager for it and the test pins that fallback; the tests skip with a
+  reason where `torch.compile` cannot run (probe a one-line function once per session); the benchmark's
+  `--compile` compiles the native path and states it in the header; docs/potentials.md records the CPU
+  measurement and the double-backward behaviour; the default stays off (the user decides after the CUDA run).
+- **Risks:** recompilation on every new pair count (dynamic shapes) → compile with `dynamic=True` and count
+  recompiles over two batch sizes in the test (`torch._dynamo.utils.counters` or `torch._logging`); the pair build
+  (data-dependent shapes, host syncs) inside the compiled region → keep it eager (P9's cache makes it a lookup)
+  and compile only the per-kernel energy given the pairs, so graph breaks stay out of the hot path; a
+  module-level compiled function reused across devices/dtypes → key the compiled callables by kernel name only
+  and let dynamo guard the rest.
+- **Stop if:** compiled energies differ from eager beyond decision 5's tolerances, or `torch.compile` fails on
+  the Mac for reasons unrelated to the code (report the error; do not pin a torch version).
+
+1. Probe first, on the Mac: compile `kernel("nonbonded").energy` with `dynamic=True`, compare to eager and try
+   `torch.autograd.grad(..., create_graph=True)` then a second grad. Record what happens in the ticket's commit
+   message and in docs.
+2. `energy(..., compile=False)`: with `compile=True` each group's `kernel(name).energy` is replaced by a
+   `torch.compile(fn, dynamic=True)` wrapper held in a module-level dict keyed by kernel name (built lazily).
+3. Double backward: if step 1 shows compiled graphs do not support it, `NativePotential(compile=True)` documents
+   "first derivatives only" and raises a clear `RuntimeError` naming `compile=False` when a second derivative is
+   taken (or evaluates eagerly when `torch.is_grad_enabled()` and the input's graph requires it, if that is
+   simpler and pinned by a test). Either way the behaviour is written down exactly.
+4. `--compile` flag on the benchmark: passes `compile=True` to `energy`; the warm-up step of `_timed` already
+   absorbs the compile time; print it separately (time of the first step).
+5. docs/potentials.md: the option, its default, the double-backward behaviour and the CPU numbers.
+
+### P11. Mixed precision (sonnet + review) — real data
+
+- **Touches:** `src/md_simulations/torch_potentials/native/batch.py` (`collate` 115–170, `_collate_group`
+  173–231, `_cast` 93–96), the four pair kernels (`src/md_simulations/torch_potentials/native/kernels/nonbonded.py`,
+  `custom_nonbonded.py`, `custom_gb.py`, `custom_hbond.py`, their `energy`),
+  `src/md_simulations/torch_potentials/native/potential.py` (`__init__`, `_collated` cache key),
+  `src/md_simulations/torch_potentials/build.py` (`build_potential` 236–326, `_build_native_potential` 371–407),
+  `examples/torch_potentials/benchmark_native.py` (`--dtype` option in `main`), new
+  `tests/torch_potentials/native/test_precision.py`, `docs/potentials.md`.
+- **Read:** decisions 5, 35, 37; P9's and P10's sections (their cache and compile seams stay intact).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`;
+  `.venv/bin/python examples/torch_potentials/benchmark_native.py --device cpu --repeats 2 --dtype mixed`;
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before committing.
+- **Done:** `NativePotential(..., precision="mixed")` and `build_potential(..., precision="mixed")` exist, default
+  `"double"` with every existing test unchanged; `test_precision.py` measures mixed vs double energies and forces
+  on the ala2, villin (vacuum, OBC2, GBn2) and AWSEM fixtures, and the tolerance it asserts is the measured
+  maximum rounded up, stated in docs/potentials.md (target: energies below 0.02 kJ/mol, an order below float32's
+  0.2); energies come back float64 and double backward works in mixed; benchmark `--dtype mixed` runs and the
+  header says so.
+- **Risks:** positions or distances computed in float32 (catastrophic cancellation in `pos[i] - pos[j]` for
+  large coordinates) → distances in float64, cast after `vector_norm`; a test translates a system by 10 nm and
+  checks the mixed energy moves by less than the tolerance. Accumulation in float32 (the `index_add` into the
+  `(B,)` totals, `custom_gb`'s computed-value sums) → cast each pair energy to `pos.dtype` before `index_add`,
+  pinned by a 256-sample batch staying within tolerance. `precision="mixed"` with float32 inputs or on the ASE
+  route → `ValueError` naming the option.
+- **Stop if:** the measured mixed error on any fixture exceeds 0.05 kJ/mol (report the per-force numbers instead
+  of loosening the target), or mixed needs edits outside the four pair kernels.
+
+1. `collate(..., pair_dtype: torch.dtype | None = None)`: when set, floating `particle` and `params` tensors of
+   groups whose kernel is `nonbonded`, `custom_nonbonded`, `custom_gb` or `custom_hbond` are cast to it
+   (`meta` tables follow the parameters' dtype, as the expression compiler already does); every other group and
+   the positions keep `dtype`.
+2. Kernel rule, written in each of the four kernels' docstrings: distances (and `custom_hbond`'s coordinates
+   differences) are computed in `pos.dtype` and cast to the parameters' dtype; the pair expression runs in that
+   dtype; each pair energy is cast back to `pos.dtype` before it is summed. In double precision every cast is a
+   no-op, so parity is untouched.
+3. `NativePotential(..., precision: Literal["double", "mixed"] = "double")`: `"mixed"` collates with
+   `pair_dtype=torch.float32` and requires the evaluation dtype to be float64 (`ValueError` otherwise); the
+   precision joins the docstring, not the cache key (it is fixed per instance).
+4. `build_potential(..., precision=None)`: passed to `NativePotential`; `ValueError` when it is not `None`/
+   `"double"` and the route is not native.
+5. Benchmark `--dtype {float64,float32,mixed}`: `mixed` = float64 positions with `pair_dtype=torch.float32`.
+6. docs/potentials.md: the option, the measured tolerance, and that parity (decision 5) holds for double only.
+
 ## Z. Close
 
 ### Z3. Docs and CLAUDE.md (sonnet) — code — **done**
@@ -962,6 +1119,11 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
   and, optionally, decision 32's stubbed-radius recipe).
 - That every hydrogen of the amber14/amber19/charmm36 fixture systems fits one of V5's placement classes, and that
   the non-rotor rule lands within 0.02 nm of `Modeller.addHydrogens` (V5 measures both first).
+- P9–P11's speed-ups on CUDA: the tickets measure on the Mac CPU only; the cluster run is the user's.
+- That `torch.compile` (inductor) works on the macOS dev machine and supports the kernels' double backward
+  (P10 checks both first; AOTAutograd is known not to support double backward in general).
+- That mixed precision stays well below float32's 0.2 kJ/mol, in particular through `CustomGBForce`'s chained
+  computed values (P11 measures first).
 
 ## Open questions
 
