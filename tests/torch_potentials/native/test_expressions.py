@@ -337,9 +337,8 @@ def test_constants_are_filled_in_not_copied(dtype: torch.dtype) -> None:
         grads = torch.autograd.grad(sum(g.sum() for g in got), x, create_graph=True)
         lookup = functions["tab"](1.0)
     for g, e in zip(got, expected, strict=True):
-        assert (
-            g.dtype == dtype
-        )  # a constant takes the variable's dtype, it does not promote the result
+        # A constant takes the variable's dtype; it does not promote the result.
+        assert g.dtype == dtype
         torch.testing.assert_close(g, e)
     assert torch.isfinite(grads[0]).all()
     assert lookup.item() == 20.0
@@ -764,6 +763,18 @@ def test_discrete_table_dtype_and_scalars() -> None:
     )
     assert lookup(1.0, 1.0).item() == 4.0
     assert lookup(torch.tensor([0.0, 1.0], dtype=torch.float32), 1.0).dtype == torch.float32
+
+
+def test_discrete_table_float_beside_an_integer_tensor_is_rounded_not_truncated() -> None:
+    """A float argument next to an integer tensor is rounded (1.5 -> 2), not cast to the integer dtype first."""
+    lookup = table_function(
+        {
+            "kind": "Discrete2DFunction",
+            "sizes": [2, 3],
+            "values": [0.0, 1.0, 10.0, 11.0, 20.0, 21.0],
+        }
+    )
+    assert lookup(torch.tensor([0]), 1.5).item() == 20
 
 
 @pytest.mark.parametrize("dim", [1, 2])
