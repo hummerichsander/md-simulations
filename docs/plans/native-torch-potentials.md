@@ -384,6 +384,23 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     site rows up to 6.3e3 kJ/mol/nm, native site rows exactly 0. A4's force parity
     (`test_scoring_matches_openmm_energy_and_forces`) was real but did not go through the harness: it compares input-atom rows, which drops the
     site rows the same way; before A5 no fixture system had a virtual site, so the harness had never met one.
+35. **Cutoff pair blocks: whole samples, `BLOCK = 2**20`, detached selection** (P6 review), binding on P7, Z3 and
+    every later pair-building kernel: `pair_list` and `custom_hbond` build candidates in runs of whole samples
+    (donors for `custom_hbond`) of at most `block` pairs, filter each run (exclusions, then `r < r_c` on detached
+    positions) and concatenate the kept pairs; a kernel recomputes `r` from `pos` for the returned pairs, so the
+    graph and its second derivative are untouched (membership is piecewise constant). Filtering before
+    `custom_nonbonded`'s `_group_pairs` or its swap keeps decision 24's orientation and per-group repetition, since
+    the distance of a pair does not depend on its order or group; `custom_hbond` keeps decision 26 (`|d1 - a1|`,
+    exclusions by list index). `2**20` is accepted: about 100 MB of temporaries per run (indices, owner, gathered
+    positions), six villin samples (~170k pairs each) per run, so B = 256 is ~43 runs per pair kernel, a loop cost
+    P7's benchmark shows if it matters. A sample is never split, so the peak is max(one sample, one block) plus
+    the kept pairs: bounded at the Goal's batch sizes for its systems (villin, ala2, AWSEM beads) and independent
+    of B, but a single sample above ~1450 particles exceeds the block and grows as n² (~1.3 GB of temporaries
+    estimated at 5000 particles), no worse than before P6. Accepted, since the Goal names no system that large;
+    splitting a sample's `triu` by row ranges (row-major order is preserved) is the remedy if one appears.
+    Without a cutoff the full list is still concatenated (decision 11). The peak-memory test bounds the largest
+    single tensor at `3 × block` elements (a run's gathered `(P, 3)` positions), a proxy for the live peak, which
+    is a constant multiple of the block.
 
 ## F. Foundation
 
