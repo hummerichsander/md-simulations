@@ -20,6 +20,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.pairs import pair_list
 from md_simulations.torch_potentials.native.spec import (
     TermSpec,
@@ -139,13 +140,14 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
         pos=pos,
         cache=term.cache,
     )
-    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1).to(dtype)
-    args = (r, q[i] * q[j], 0.5 * (s[i] + s[j]), torch.sqrt(e[i] * e[j]))
+    r = torch.linalg.vector_norm(take(pos, i) - take(pos, j), dim=-1).to(dtype)
+    qi, qj, si, sj, ei, ej = (take(v, k) for v in (q, s, e) for k in (i, j))
+    args = (r, qi * qj, 0.5 * (si + sj), torch.sqrt(ei * ej))
     pair_e = _pair_energy(*args) if cutoff is None else _cutoff_pair_energy(*args, term.meta)
     total = pos.new_zeros(batch.size).index_add(0, term.particle_batch[i], pair_e.to(pos.dtype))
 
     a, b = term.indices["atoms"]
     p = term.params
-    r = torch.linalg.vector_norm(pos[a] - pos[b], dim=-1).to(dtype)
+    r = torch.linalg.vector_norm(take(pos, a) - take(pos, b), dim=-1).to(dtype)
     exc_e = _pair_energy(r, p["charge_prod"], p["sigma"], p["epsilon"])
     return total.index_add(0, term.term_batch, exc_e.to(pos.dtype))

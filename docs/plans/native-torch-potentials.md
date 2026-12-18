@@ -1348,7 +1348,7 @@ Lines at `ff52e5c`; P12 does not touch `expressions/`, but it moves docs/potenti
 5. Record in the commit message how many graph breaks `custom_gb.energy` shows under `torch._dynamo.explain` on
    the ala2 OBC2 fixture before and after (the `pair_list` break stays, decision 42 (d)).
 
-### P14. `index_select` gathers (sonnet + review) — real data
+### P14. `index_select` gathers (sonnet + review) — real data — **done**
 
 Lines at `ff52e5c`; P12 moves `energy.py` (the `source` gather, l. 116 here). Decision 42 (b).
 

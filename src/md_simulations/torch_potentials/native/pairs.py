@@ -194,7 +194,8 @@ def _keep(
             hit = torch.isin(pairs[0] * stride + pairs[1], excluded)
             run.excluded_at = hit.nonzero().squeeze(1)
         keep = torch.ones(pairs.shape[1], dtype=torch.bool, device=pairs.device)
-        keep[run.excluded_at] = False
+        # index_fill_, not ``keep[excluded_at] = False``, which records an index_put
+        keep.index_fill_(0, run.excluded_at, False)
     elif excluded is not None:
         keep = ~torch.isin(pairs[0] * stride + pairs[1], excluded)
     if cutoff is not None:

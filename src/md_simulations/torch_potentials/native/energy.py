@@ -9,6 +9,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.torch_potentials.native.batch import Batch, CollatedSystem, CollatedTerm
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.registry import kernel
 from md_simulations.torch_potentials.native.spec import TermLabel
 from md_simulations.torch_potentials.native.virtual_sites import place_virtual_sites
@@ -139,7 +140,7 @@ def _group_energies(
             f"positions have shape {tuple(pos.shape)}, want ({collated.input.total}, 3)"
         )
     selected = _selected(groups)
-    x = pos if collated.source is None else pos[collated.source.clamp(min=0)]
+    x = pos if collated.source is None else take(pos, collated.source.clamp(min=0))
     # Rows of virtual sites (source -1, gathered from row 0 above) are overwritten by their placement.
     x = place_virtual_sites(x, collated.virtual_sites)
 

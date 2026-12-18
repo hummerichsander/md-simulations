@@ -33,6 +33,7 @@ from md_simulations.torch_potentials.native.expressions import (
     table_function,
     table_meta,
 )
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.pairs import pair_list
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
@@ -196,7 +197,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
                 term.cache["grouped"] = (i, j)
     elif cutoff is not None:
         i, j = j, i  # Reference's neighbour list puts the higher index first
-    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1).to(dtype)
+    r = torch.linalg.vector_norm(take(pos, i) - take(pos, j), dim=-1).to(dtype)
 
     variables: dict[str, Tensor | float] = dict(meta["globals"])
     variables["r"] = r
@@ -204,7 +205,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     for name in meta["parameters"]:
         for side, atom in (("1", i), ("2", j)):
             if name + side in wanted:
-                variables[name + side] = term.particle[name][atom]
+                variables[name + side] = take(term.particle[name], atom)
     e = expression(variables).to(device=pos.device, dtype=dtype)  # a constant starts on the CPU
     e = e.expand(r.shape)
     switch = meta.get("switch")

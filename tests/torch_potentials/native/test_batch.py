@@ -20,6 +20,7 @@ from md_simulations.torch_potentials.native import (
     term_key,
     unflatten,
 )
+from md_simulations.torch_potentials.native.geometry import take
 
 
 def _toy_energy(pos, term, batch):
@@ -525,6 +526,52 @@ def test_cached_pair_list_equals_the_uncached_one_on_every_call(sizes, cutoff) -
         i, j = pair_list(batch, **kwargs)
         ci, cj = pair_list(batch, **kwargs, cache=cache)
         assert ci.tolist() == i.tolist() and cj.tolist() == j.tolist()
+
+
+def _assert_forward_and_backward_scatter_free(collated, pos: torch.Tensor) -> None:
+    """Warm the caches with one forward and backward, then record a second: no op is an ``index_put`` or a sort."""
+    pos = pos.clone().requires_grad_(True)
+
+    def step() -> None:
+        energy(pos, collated).sum().backward()
+
+    step()
+    names = _op_names(step)
+    assert any("index_add" in n or "index_select" in n for n in names), (
+        "the helper must see the gathers"
+    )
+    assert sorted(n for n in names if "index_put" in n or "sort" in n) == []
+
+
+@pytest.mark.parametrize("cutoff", [0.5, None])
+def test_forward_and_backward_use_no_index_put_or_sort_for_custom_forces(cutoff) -> None:
+    """Gathers are ``index_select``, whose backward is ``index_add``: nonbonded, a grouped custom_nonbonded
+    and custom_hbond (B = 4) record no ``index_put`` (``x[index]``'s backward) and no sort."""
+    spec = system_spec(_synthetic_system(cutoff))
+    _assert_forward_and_backward_scatter_free(collate([spec] * 4), _cloud([10] * 4, scale=0.3))
+
+
+def test_forward_and_backward_use_no_index_put_or_sort_for_ala2_obc2(fixture_systems) -> None:
+    """The same on the ala2 OBC2 fixture (bonded, nonbonded and custom_gb under a cutoff), B = 4."""
+    fixture = fixture_systems["ala2-amber14-obc2"]
+    spec = system_spec(fixture.system)
+    conformer = torch.as_tensor(fixture.conformers[0], dtype=torch.float64)
+    pos = conformer.repeat(4, 1) + 0.01 * torch.randn(4 * spec.n_particles, 3, dtype=torch.float64)
+    _assert_forward_and_backward_scatter_free(collate([spec] * 4), pos)
+
+
+def test_take_equals_advanced_indexing_for_one_and_two_dimensional_indices() -> None:
+    """``take(x, index)`` is ``x[index]`` for a 1-D and a ``(k, M)`` index, with the same gradient."""
+    x = torch.randn(7, 3, dtype=torch.float64, requires_grad=True)
+    for index in (torch.tensor([3, 0, 3, 6]), torch.tensor([[0, 1, 2], [6, 6, 3]])):
+        torch.testing.assert_close(take(x, index), x[index], rtol=0, atol=0)
+        weights = torch.randn(*index.shape, 3, dtype=torch.float64)
+        (g,) = torch.autograd.grad((take(x, index) * weights).sum(), x)
+        (h,) = torch.autograd.grad((x[index] * weights).sum(), x)
+        torch.testing.assert_close(g, h, rtol=1e-14, atol=1e-14)
+    column = torch.randn(7, dtype=torch.float64)
+    index = torch.tensor([[1, 2], [3, 4]])
+    torch.testing.assert_close(take(column, index), column[index], rtol=0, atol=0)
 
 
 def _nonbonded_system(n: int, cutoff: float):

@@ -11,7 +11,7 @@ import torch
 from torch import Tensor
 
 from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
-from md_simulations.torch_potentials.native.geometry import angle, dihedral, norm
+from md_simulations.torch_potentials.native.geometry import angle, dihedral, norm, take
 from md_simulations.torch_potentials.native.spec import TermSpec, term_key
 
 FORCE_CLASSES: tuple[str, ...] = (
@@ -85,10 +85,12 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     """Energy of each sample from this group's bonds, angles or torsions, ``(B,)`` in kJ/mol."""
     form, atoms, p = term.meta["form"], term.indices["atoms"], term.params
     if form == "bond":
-        r = norm(pos[atoms[0]] - pos[atoms[1]])
+        a, b = take(pos, atoms).unbind(0)
+        r = norm(a - b)
         e = 0.5 * p["k"] * (r - p["r0"]) ** 2
     elif form == "angle":
-        theta = angle(pos[atoms[0]] - pos[atoms[1]], pos[atoms[2]] - pos[atoms[1]])
+        a, b, c = take(pos, atoms).unbind(0)
+        theta = angle(a - b, c - b)
         e = 0.5 * p["k"] * (theta - p["theta0"]) ** 2
     elif form == "periodic":
         phi = dihedral(pos, atoms)

@@ -21,6 +21,7 @@ from md_simulations.torch_potentials.native.expressions import (
     table_function,
     table_meta,
 )
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
 FORCE_CLASSES: tuple[str, ...] = ("CustomCompoundBondForce",)
@@ -106,7 +107,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     wanted = set(expression.variables)
     for i, atom in enumerate(term.indices["atoms"], start=1):
         if wanted & {f"x{i}", f"y{i}", f"z{i}"}:
-            xyz = pos[atom]
+            xyz = take(pos, atom)
             variables.update({f"x{i}": xyz[:, 0], f"y{i}": xyz[:, 1], f"z{i}": xyz[:, 2]})
     e = expression(variables).to(device=pos.device, dtype=pos.dtype)  # a constant starts on the CPU
     return pos.new_zeros(batch.size).index_add(0, term.term_batch, e.expand(term.term_batch.shape))

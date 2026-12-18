@@ -147,6 +147,20 @@ So the compiled gain is real (2–3x at B = 256: the expressions now trace whole
 at B = 64, none at 256). At B = 1 the `bonded` and `nonbonded` kernels fail inductor's CPU codegen (a scatter
 `AssertionError`) and run eagerly, before P13 as after.
 
+P14 moved the gathers to `index_select` (`geometry.take`). CPU benchmark, `--device cpu --repeats 2`, float64,
+Apple M3, 2026-12-18, native s/step, the range of two runs back to back on each side (a CPU run varies by 15 % or
+more, and B = 256 more than that): the change is within noise on the CPU, where `index_put`'s accumulate does not
+sort, so the gain is the CUDA one the user measures.
+
+  | B | before | after |
+  |---|--------|-------|
+  | 1 | 0.0010 | 0.0010–0.0011 |
+  | 64 | 0.364–0.380 | 0.344–0.356 |
+  | 256 | 3.33–5.15 | 3.34–4.05 |
+
+A profiled forward and backward of `energy()` (second pass, caches warm) on the ala2 OBC2 fixture and on a
+nonbonded, grouped custom_nonbonded and custom_hbond system, B = 4, records no `index_put` and no sort op.
+
 `custom_gb.energy` on the ala2 OBC2 fixture reports 13 graph breaks under `torch._dynamo.explain` before and 10
 after. Every one that is left comes from the `pair_list` call in `custom_gb.energy`'s `pairs` helper
 (`torch.compiler.disable`, decision 42 (d)): it sits inside the loop over the computed values, so dynamo runs that
@@ -407,7 +421,10 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   parallel edit no shared file; two modules claiming one class raise): it defines `FORCE_CLASSES`,
   `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`.
   `register_kernel(name, module)` adds one from elsewhere. `energy(pos, collated)` gathers
-  particles by `source`, then sums every group's kernel energy.
+  particles by `source`, then sums every group's kernel energy. Every differentiable gather of positions,
+  parameters or computed values goes through `geometry.take(x, index)` (`index_select`, any index shape), not
+  `x[index]`: its backward is `index_add`, where `x[index]`'s is `index_put` with accumulate, which sorts its
+  indices on CUDA (P14, decision 42 b). Integer bookkeeping and `virtual_sites`' plain `index_put` stay.
 - **Bonded kernel.** `kernels/bonded.py` covers `HarmonicBondForce` (`k/2 (r - r0)²`),
   `HarmonicAngleForce` (`k/2 (θ - θ0)²`), `PeriodicTorsionForce` (`k (1 + cos(nφ - φ0))`) and
   `RBTorsionForce` (`Σ C_n cos^n ψ`, ψ = φ - 180°). Each force becomes one term whose `meta["form"]`

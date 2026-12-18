@@ -7,6 +7,15 @@ import torch
 from torch import Tensor
 
 
+def take(x: Tensor, index: Tensor) -> Tensor:
+    """Rows of ``x`` along dim 0 at the long ``index`` of any shape, ``(*index.shape, *x.shape[1:])``.
+
+    The backward of ``index_select`` is ``index_add``, which needs no sort; ``x[index]``'s is
+    ``index_put`` with accumulate, which sorts its indices on CUDA. Every differentiable gather in
+    ``native/`` goes through here."""
+    return x.index_select(0, index.reshape(-1)).reshape(*index.shape, *x.shape[1:])
+
+
 def norm(v: Tensor) -> Tensor:
     """Euclidean norm over the last dim, with a zero (not NaN) gradient where the vector is zero."""
     sq = (v * v).sum(-1)
@@ -29,4 +38,4 @@ def dihedral_points(p0: Tensor, p1: Tensor, p2: Tensor, p3: Tensor) -> Tensor:
 
 def dihedral(pos: Tensor, atoms: Tensor) -> Tensor:
     """Signed dihedral in ``(-π, π]`` of each ``(4, M)`` atom quadruple, OpenMM's sign convention."""
-    return dihedral_points(*(pos[atoms[k]] for k in range(4)))
+    return dihedral_points(*take(pos, atoms).unbind(0))

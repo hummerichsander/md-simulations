@@ -32,6 +32,7 @@ from md_simulations.torch_potentials.native.expressions import (
     table_function,
     table_meta,
 )
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.pairs import pair_list
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
@@ -162,7 +163,7 @@ def _gather(
     for name, column in columns.items():
         for suffix, index in selections:
             if name + suffix in wanted:
-                out[name + suffix] = (column if index is None else column[index]).to(dtype)
+                out[name + suffix] = (column if index is None else take(column, index)).to(dtype)
     return out
 
 
@@ -208,7 +209,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
                 cache=term.cache,
                 name="pairs" if exclusions else "pairs:noexcl",
             )
-            r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1).to(dtype)
+            r = torch.linalg.vector_norm(take(pos, i) - take(pos, j), dim=-1).to(dtype)
             lists[exclusions] = (i, j, r)
         return lists[exclusions]
 

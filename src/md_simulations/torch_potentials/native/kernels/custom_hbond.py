@@ -32,6 +32,7 @@ from md_simulations.torch_potentials.native.expressions import (
     table_function,
     table_meta,
 )
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.pairs import BLOCK, chunk_bounds
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
@@ -255,13 +256,15 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     wanted = set(expression.variables)
     for name in meta["donor_parameters"]:
         if name in wanted:
-            variables[name] = term.params[name][donor]
+            variables[name] = take(term.params[name], donor)
     for name in meta["acceptor_parameters"]:
         if name in wanted:
-            variables[name] = term.params[name][acceptor]
-    origin = pos[atoms[0][donor]]
+            variables[name] = take(term.params[name], acceptor)
+    origin = take(pos, atoms[0][donor])
     for p in _used_particles(expression):
-        xyz = (pos[atoms[int(p[1]) - 1][donor if p[0] == "d" else acceptor]] - origin).to(dtype)
+        xyz = (take(pos, atoms[int(p[1]) - 1][donor if p[0] == "d" else acceptor]) - origin).to(
+            dtype
+        )
         variables.update({f"x{p}": xyz[:, 0], f"y{p}": xyz[:, 1], f"z{p}": xyz[:, 2]})
     e = expression(variables).to(device=pos.device, dtype=pos.dtype)  # a constant starts on the CPU
     e = e.expand(donor.shape)

@@ -11,6 +11,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from md_simulations.torch_potentials.native.geometry import take
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError
 
 _WIDTH = 3  # parents per site; a two-particle site pads with a zero weight
@@ -81,5 +82,5 @@ def place_virtual_sites(x: Tensor, sites: dict[str, Tensor] | None) -> Tensor:
     Out of place, so the result stays differentiable (twice) through the parents' rows."""
     if sites is None:
         return x
-    placed = (sites["weights"].unsqueeze(-1) * x[sites["parents"]]).sum(dim=1)
+    placed = (sites["weights"].unsqueeze(-1) * take(x, sites["parents"])).sum(dim=1)
     return x.index_put((sites["index"],), placed)
