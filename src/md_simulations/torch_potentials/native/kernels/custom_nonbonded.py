@@ -26,7 +26,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
+from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm, cached
 from md_simulations.torch_potentials.native.expressions import (
     CompiledExpression,
     compile_expression,
@@ -189,12 +189,10 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     )
     if meta["groups"]:
         # Without a cutoff the pairs are fixed, so the grouped list is too.
-        if cutoff is None and "grouped" in term.cache:
-            i, j = term.cache["grouped"]
+        if cutoff is None:
+            i, j = cached(term.cache, "grouped", lambda: _group_pairs(term, i, j))
         else:
             i, j = _group_pairs(term, i, j)
-            if cutoff is None:
-                term.cache["grouped"] = (i, j)
     elif cutoff is not None:
         i, j = j, i  # Reference's neighbour list puts the higher index first
     r = torch.linalg.vector_norm(take(pos, i) - take(pos, j), dim=-1).to(dtype)

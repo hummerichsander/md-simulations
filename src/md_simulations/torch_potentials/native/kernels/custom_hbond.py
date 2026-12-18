@@ -25,7 +25,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
+from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm, cached, plain_tensors
 from md_simulations.torch_potentials.native.expressions import (
     CompiledExpression,
     compile_expression,
@@ -206,17 +206,34 @@ def _donor_acceptor_pairs(
     are that run's exclusion-kept rows (more would grow with the batch), leaving a call the distance selection.
 
     :return: ``(donor, acceptor)``, the rows (term indices) of each pair."""
-    cache = term.cache
-    if cutoff is None and "pairs" in cache:
-        return cache["pairs"]
-    lay = cache.get("layout") or _layout(term, batch, block)
+    if cutoff is None:
+        return cached(
+            term.cache, "pairs", lambda: _select_pairs(term, batch, pos, None, block, term.cache)
+        )
+    return _select_pairs(term, batch, pos, cutoff, block, term.cache)
+
+
+def _select_pairs(
+    term: CollatedTerm,
+    batch: Batch,
+    pos: Tensor,
+    cutoff: float | None,
+    block: int,
+    cache: dict[str, Any],
+) -> tuple[Tensor, Tensor]:
+    """The body of :func:`_donor_acceptor_pairs`; the layout and runs it keeps are made as plain tensors."""
+    lay = cache.get("layout")
+    if lay is None:
+        with plain_tensors():
+            lay = _layout(term, batch, block)
     runs = cache.get("runs")
     if runs is None:
         runs = (_run_rows(term, lay, start, stop) for start, stop in lay["bounds"])
         if cutoff is not None:
             cache["layout"] = lay
             if len(lay["bounds"]) == 1:
-                runs = cache["runs"] = list(runs)
+                with plain_tensors():
+                    runs = cache["runs"] = list(runs)
     first_atom = term.indices["atoms"][0]
     flat = pos.detach()
 
@@ -234,8 +251,6 @@ def _donor_acceptor_pairs(
         result = empty, empty.clone()
     else:
         result = torch.cat([d for d, _ in kept]), torch.cat([a for _, a in kept])
-    if cutoff is None:
-        cache["pairs"] = result
     return result
 
 

@@ -420,8 +420,13 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   layout and each run's excluded positions are cached and a call builds the candidates, clears the excluded
   ones by index and applies only `r < cutoff` in the same blocks (a batch whose runs interleave samples of different sizes
   puts the kept pairs back in sample order by a counting placement, `bincount` and `cumsum`, never a sort). The arguments other than `pos` must be the same on every call with one
-  `name`, and the returned tensors must not be modified. Under `torch.inference_mode` `energy` hands the kernels
-  a throwaway cache, since inference tensors kept on the term would break a later pass with autograd. `custom_gb` keeps its group's particles and its
+  `name`, and the returned tensors must not be modified. The caches persist under `torch.no_grad` and
+  `torch.inference_mode` alike (an energy-only evaluation loop rebuilds no pair plan, index list or CMAP
+  coefficient copy after its first call): every entry is built through `batch.cached` / `batch.plain_tensors`, outside
+  inference mode and without autograd, so it is a normal tensor that a later pass with autograd reads, and one first
+  built with autograd serves an inference call. Nothing that depends on the positions is cached; `NativePotential`
+  collates under `plain_tensors` too, so a first call under `inference_mode` leaves nothing a gradient call
+  cannot use. `custom_gb` keeps its group's particles and its
   exclusion-free list (`pairs:noexcl`), `custom_nonbonded` its per-group list, and `custom_hbond` its
   donor-acceptor rows without a cutoff; under a cutoff `custom_hbond` keeps the runs of donors and, when all
   candidates fit one block, the exclusion-kept rows (more would grow with the batch). `nonbonded`, `custom_nonbonded` and

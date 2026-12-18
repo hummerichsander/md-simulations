@@ -3,7 +3,8 @@
 ``collate`` concatenates the terms of equal collation key across systems and offsets their
 particle indices once, here, so a kernel never offsets anything itself."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -12,6 +13,35 @@ from torch import Tensor
 
 from md_simulations.torch_potentials.native.spec import SystemSpec, TermLabel, TermSpec
 from md_simulations.torch_potentials.native.virtual_sites import collate_virtual_sites
+
+
+@contextmanager
+def plain_tensors() -> Iterator[None]:
+    """Make tensors outside ``torch.inference_mode`` and without autograd, as cache entries must be.
+
+    An inference tensor cannot be saved for backward, so one kept on ``CollatedTerm.cache`` would break
+    the next pass that records a graph. Entries have no autograd meaning, so they are built as normal
+    tensors in either mode and serve both."""
+    with torch.inference_mode(False), torch.no_grad():
+        yield
+
+
+def cached(cache: dict[str, Any], key: str, build: Callable[[], Any]) -> Any:
+    """``cache[key]``, built by ``build()`` under :func:`plain_tensors` on first use.
+
+    ``build`` may read the batch and the term but never the positions. A hit is a plain dict read, so a
+    compiled kernel traces no more than before; the build runs eagerly (``torch.compiler.disable``), as
+    dynamo cannot graph-break inside the context manager."""
+    if key not in cache:
+        _fill(cache, key, build)
+    return cache[key]
+
+
+@torch.compiler.disable
+def _fill(cache: dict[str, Any], key: str, build: Callable[[], Any]) -> None:
+    """Store ``build()`` under ``key``, made as plain tensors."""
+    with plain_tensors():
+        cache[key] = build()
 
 
 @dataclass(frozen=True)
@@ -60,7 +90,8 @@ class CollatedTerm:
     samples that have the group and ``particle_batch`` the ``(ΣN,)`` sample of each particle.
 
     ``cache`` memoises position-independent data of this group (pair lists, exclusion masks); its kernel
-    fills it on first use and every later evaluation of this ``CollatedSystem`` reads it. It belongs to
+    fills it on first use (through ``cached`` or under ``plain_tensors``) and every later evaluation of this
+    ``CollatedSystem`` reads it, under ``torch.no_grad`` and ``torch.inference_mode`` alike. It belongs to
     the one ``collate`` call that made the term, is not part of the collation key and not compared.
 
     ``labels`` maps each member's ``TermLabel`` to the sorted ``(S,)`` samples that carry it (an

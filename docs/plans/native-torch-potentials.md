@@ -1523,7 +1523,7 @@ every platform.
    saturates high, x86_64 low).
 5. docs/potentials.md as Done says; record the CPU benchmark before/after in the commit message.
 
-### P17. Keep term caches under `torch.inference_mode` (sonnet + review) — real data
+### P17. Keep term caches under `torch.inference_mode` (sonnet + review) — real data — **done**
 
 Lines at `58c0fac`. Decisions 38, 46. Evidence: P16's review. `energy.py` l. 148–157 replaces `term.cache` with `{}`
 for every group on every call under `torch.inference_mode`, so `pair_list`'s plan and finished list

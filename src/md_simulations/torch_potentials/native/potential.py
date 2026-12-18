@@ -10,7 +10,7 @@ from typing import Literal
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.batch import CollatedSystem, collate
+from md_simulations.torch_potentials.native.batch import CollatedSystem, collate, plain_tensors
 from md_simulations.torch_potentials.native.energy import energy, energy_terms
 from md_simulations.torch_potentials.native.spec import SystemSpec
 
@@ -197,12 +197,15 @@ class NativePotential:
         if (cached := self._cache.get(key)) is not None:
             self._cache.move_to_end(key)
             return cached
-        collated = collate(
-            [self._spec] * n_frames,
-            device=device,
-            dtype=dtype,
-            pair_dtype=torch.float32 if self._precision == "mixed" else None,
-        )
+        with (
+            plain_tensors()
+        ):  # a first call under inference_mode must not leave inference tensors behind
+            collated = collate(
+                [self._spec] * n_frames,
+                device=device,
+                dtype=dtype,
+                pair_dtype=torch.float32 if self._precision == "mixed" else None,
+            )
         self._cache[key] = collated
         if len(self._cache) > _CACHE_SIZE:
             self._cache.popitem(last=False)

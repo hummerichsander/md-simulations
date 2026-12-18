@@ -25,7 +25,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
+from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm, cached
 from md_simulations.torch_potentials.native.expressions import (
     CompiledExpression,
     compile_expression,
@@ -189,9 +189,9 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     # Particles of the samples that hold this force; the rest carry zero parameters.
     atoms: Tensor | None = None
     if term.samples.numel() != batch.size:
-        if "atoms" not in term.cache:
-            term.cache["atoms"] = torch.isin(batch_of, term.samples).nonzero().squeeze(1)
-        atoms = term.cache["atoms"]
+        atoms = cached(
+            term.cache, "atoms", lambda: torch.isin(batch_of, term.samples).nonzero().squeeze(1)
+        )
     owner = batch_of if atoms is None else batch_of[atoms]
     size = n if atoms is None else atoms.numel()
 

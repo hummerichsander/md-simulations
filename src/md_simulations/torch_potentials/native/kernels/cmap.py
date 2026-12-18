@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm
+from md_simulations.torch_potentials.native.batch import Batch, CollatedTerm, cached
 from md_simulations.torch_potentials.native.geometry import dihedral
 from md_simulations.torch_potentials.native.spec import TermSpec, UnsupportedForceError, term_key
 
@@ -103,9 +103,11 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     """Energy of each sample from this group's CMAP torsions, ``(B,)`` in kJ/mol."""
     atoms, size, offset = term.indices["atoms"], term.params["size"], term.params["offset"]
     key = f"coeff/{pos.dtype}/{pos.device}"  # one host-to-device copy per dtype and device, not per call
-    if key not in term.cache:
-        term.cache[key] = torch.as_tensor(term.meta["coeff"], dtype=pos.dtype, device=pos.device)
-    coeff = term.cache[key]
+    coeff = cached(
+        term.cache,
+        key,
+        lambda: torch.as_tensor(term.meta["coeff"], dtype=pos.dtype, device=pos.device),
+    )
     # Position in cells from the grid's origin at angle 0; a negative angle wraps to the last cells.
     frac, cell = [], []
     for angles in (dihedral(pos, atoms[:4]), dihedral(pos, atoms[4:])):

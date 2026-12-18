@@ -2,7 +2,6 @@
 
 import warnings
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from typing import Any
 
 import torch
@@ -145,7 +144,6 @@ def _group_energies(
     x = place_virtual_sites(x, collated.virtual_sites)
 
     batch = collated.particles
-    inference = torch.is_inference_mode_enabled()
     for name, (kernel_name, term) in collated.groups.items():
         if selected is None:  # the default path reads no labels and skips no group
             labels = list(term.labels)
@@ -153,8 +151,6 @@ def _group_energies(
             labels = [label for label in term.labels if selected(label.group)]
             if not labels:
                 continue
-        if inference:
-            term = replace(term, cache={})
         e = _kernel_energy(kernel_name, x, term, batch, compile)
         if e.shape != (batch.size,):
             raise RuntimeError(
@@ -177,8 +173,8 @@ def energy(
         default, a plain sum of the group energies), an int bitmask or a set of indices. A term counts
         when its ``TermLabel.group`` is selected; a term without a label is in group 0.
 
-    Under ``torch.inference_mode`` the kernels get a throwaway ``cache``: inference tensors kept on the
-    ``CollatedTerm`` would break a later pass that autograd records."""
+    A term's ``cache`` persists across calls under ``torch.no_grad`` and ``torch.inference_mode`` alike:
+    its entries are plain tensors (``batch.plain_tensors``), so a later pass that autograd records reads them."""
     total = pos.new_zeros(collated.particles.size)
     for term, e, labels in _group_energies(pos, collated, compile, groups):
         total = total + (e if groups == -1 else _restrict(e, term, labels))

@@ -5,7 +5,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from md_simulations.torch_potentials.native.batch import Batch
+from md_simulations.torch_potentials.native.batch import Batch, plain_tensors
 
 BLOCK = 1 << 20
 """Default number of candidate pairs built at a time: 16 MB of indices, about 100 MB with temporaries."""
@@ -114,14 +114,38 @@ def pair_list(
     :return: ``(i, j)``, each ``(P,)`` long."""
     if cutoff is not None and pos is None:
         raise ValueError("pair_list with a cutoff needs the positions")
-    if cache is not None and cutoff is None and name in cache:
+    if cache is not None and cutoff is None:
+        if (
+            name not in cache
+        ):  # nothing here reads ``pos``: the finished list is a plain tensor in either mode
+            with plain_tensors():
+                cache[name] = _build(batch, exclude, samples, None, None, block, cache, name)
         return cache[name]
+    return _build(batch, exclude, samples, cutoff, pos, block, cache, name)
+
+
+def _build(
+    batch: Batch,
+    exclude: Tensor | None,
+    samples: Tensor | None,
+    cutoff: float | None,
+    pos: Tensor | None,
+    block: int,
+    cache: dict[str, Any] | None,
+    name: str,
+) -> tuple[Tensor, Tensor]:
+    """The body of :func:`pair_list`; the cached plan and exclusions are made as plain tensors."""
     device = batch.ptr.device
     plan: _Plan | None = None if cache is None else cache.get(f"{name}:plan")
     if plan is None:
         if samples is None:
             samples = torch.arange(batch.size, device=device)
-        plan = _plan(batch, samples.to(device=device, dtype=torch.long), block, cache is not None)
+        samples = samples.to(device=device, dtype=torch.long)
+        if cache is None:
+            plan = _plan(batch, samples, block, False)
+        else:
+            with plain_tensors():
+                plan = _plan(batch, samples, block, True)
         if cache is not None and cutoff is not None:
             cache[f"{name}:plan"] = plan  # without a cutoff the finished list is kept instead
     flat = None if pos is None else pos.detach()
@@ -152,8 +176,6 @@ def pair_list(
         if not (cache is not None and plan.ordered):
             pairs = _by_sample(pairs, owner, plan, batch.size)
         result = pairs[0], pairs[1]
-    if cache is not None and cutoff is None:
-        cache[name] = result
     return result
 
 
@@ -191,8 +213,9 @@ def _keep(
     keep: Tensor | None = None
     if remember and (run.excluded_at is not None or excluded is not None):
         if run.excluded_at is None:
-            hit = torch.isin(pairs[0] * stride + pairs[1], excluded)
-            run.excluded_at = hit.nonzero().squeeze(1)
+            with plain_tensors():  # kept across calls and modes
+                hit = torch.isin(pairs[0] * stride + pairs[1], excluded)
+                run.excluded_at = hit.nonzero().squeeze(1)
         keep = torch.ones(pairs.shape[1], dtype=torch.bool, device=pairs.device)
         # index_fill_, not ``keep[excluded_at] = False``, which records an index_put
         keep.index_fill_(0, run.excluded_at, False)
