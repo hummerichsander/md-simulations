@@ -115,9 +115,8 @@ def pair_list(
     if cutoff is not None and pos is None:
         raise ValueError("pair_list with a cutoff needs the positions")
     if cache is not None and cutoff is None:
-        if (
-            name not in cache
-        ):  # nothing here reads ``pos``: the finished list is a plain tensor in either mode
+        if name not in cache:
+            # nothing here reads ``pos``: the finished list is a plain tensor in either mode
             with plain_tensors():
                 cache[name] = _build(batch, exclude, samples, None, None, block, cache, name)
         return cache[name]

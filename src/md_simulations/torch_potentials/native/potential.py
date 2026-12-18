@@ -197,9 +197,8 @@ class NativePotential:
         if (cached := self._cache.get(key)) is not None:
             self._cache.move_to_end(key)
             return cached
-        with (
-            plain_tensors()
-        ):  # a first call under inference_mode must not leave inference tensors behind
+        # a first call under inference_mode must not leave inference tensors behind
+        with plain_tensors():
             collated = collate(
                 [self._spec] * n_frames,
                 device=device,
