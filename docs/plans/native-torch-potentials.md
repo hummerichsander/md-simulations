@@ -13,7 +13,8 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 
 - **Done means:** any non-periodic OpenMM `System` built by the AMBER engine (amber14/amber19; vacuum, OBC2, GBn2),
   by CHARMM36 in vacuum or by the AWSEM engine compiles into a `SystemSpec`. A heterogeneous batch of specs returns
-  `(B,)` energies in kJ/mol in one torch pass, on CPU or GPU, differentiable twice, equal to OpenMM force by force.
+  `(B,)` energies in kJ/mol in one torch pass, on CPU or GPU, differentiable twice, equal to OpenMM force by force,
+  and the same pass can return them per force, keyed by a label naming the OpenMM force (P12, decision 40).
   `build_spec(config, topology[, positions])` parameterises a caller's exact all-atom topology (constraints as the
   config says, so OpenMM drops the constrained bond terms; unconstrained on request with `constraints="none"`; no
   added atoms); AWSEM maps all-atom positions to its beads. CGSchNet evaluates behind the same batch interface.
@@ -56,7 +57,8 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 - **TermSpec** (F6): `kernel: str`, `key: str` (kernel + hash of every per-force constant: expression, globals,
   tables, method, cutoff), `indices: dict[str, Tensor]` (`(k, M)` long, local particle indices), `params:
   dict[str, Tensor]` (`(M, …)` per term), `particle: dict[str, Tensor]` (`(N, …)` per particle), `pairs:
-  dict[str, Tensor]` (`(2, E)` local pairs: exclusions, exceptions), `meta: dict` (the constants). Tensors are
+  dict[str, Tensor]` (`(2, E)` local pairs: exclusions, exceptions), `meta: dict` (the constants), `label:
+  TermLabel | None` (the OpenMM force it came from, P12; never part of `key`, decision 40). Tensors are
   float64/long on CPU. `collate` concatenates terms with equal `key` across systems, offsets `indices` and `pairs`
   by `ptr`, adds `term_batch` (sample of each term) and `particle_batch`.
 - **SystemSpec** (F6): `n_particles`, `n_input`, `terms`, `source: Tensor | None` (`(n_particles,)` input atom
@@ -107,9 +109,10 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
    E9 E10 E11 K8 ─ P6 ─ P7 ─ Z3
    P7 ─ P8                                                  after C7 (benchmark options)
    P8 ─ P9 ─ P10 ─ P11                                      serial: all edit the pair kernels (decision 37)
+   P11 ─ P12                                                after P11's review: both edit energy.py, potential.py
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12.
 
 ## Decisions taken; say if you want otherwise
 
@@ -477,6 +480,43 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     (c) `build_potential` takes no `compile` argument while compile is an experiment;
     `NativePotential(build_spec(config, top), top, compile=True)` is the documented way to try it. If the user
     makes compile a default or an option after the CUDA run, it is passed through `build_potential` then.
+
+40. **Per-term energies: a `TermLabel` per OpenMM force, reported per sample, outside the collation key** (your
+    decision: the feature; the representation below is the planner's), binding on P12. (a) `spec.TermLabel` is a
+    frozen dataclass `(index: int, kind: str, name: str, group: int)`: the force's position in
+    `System.getForces()`, its OpenMM class name, `Force.getName()` (OpenMM defaults it to the class name; neither
+    the AMBER force fields nor openawsem set one) and `getForceGroup()`. `str(label)` is `"<index>:<kind>"`, plus
+    `":<name>"` when the name differs from the class (`"14:CustomHbondForce"`, `"2:NonbondedForce:elec"`). The
+    index is what tells AWSEM's three `beta_term_*` `CustomHbondForce`s apart (one kernel, no names) and makes
+    labels unique per system; the string is the dict key, printable and loggable to a tracker as is, and the
+    fields serve group selection without parsing. Rejected: a bare string (selection by group would parse it),
+    the dataclass as the dict key (callers index by text), `getName()` alone (not unique, and uninformative for
+    AMBER and AWSEM). (b) `system_spec` sets the label on what force `i`'s kernel returns (every kernel returns at
+    most one `TermSpec` per force, so one label names one term per system; no kernel is edited).
+    `TermSpec.label` defaults to `None`, so hand-built specs keep working; an unlabelled term reports under its
+    group name and counts as force group 0. CGSchNet terms get `TermLabel(<position of the term in the model's
+    terms before pruning>, "cgschnet", <term name>, 0)`, so a prior keeps its label in a molecule where another
+    is pruned. (c) `term_key` still hashes `meta` only, so collation, decision 3 and P9's caches are unchanged
+    and identical forces of different systems keep sharing a group whatever their index. Such a group reports
+    per sample: `CollatedTerm.labels` (made by `collate`, not compared) maps each member's label to the sorted
+    samples carrying it, and the group's `(B,)` energy goes to each of its labels masked to those samples. So
+    entry `b` of a label's tensor is sample `b`'s energy of the force with that label and 0 for samples without
+    it; a label met in two groups (one force position, different constants across systems) is summed, since a
+    sample has at most one term per label. Rejected: one merged label naming every source (the key would change
+    with the batch's composition), labels in the key (more groups and kernel calls for no gain). (d) API:
+    `energy_terms(pos, collated, *, compile=False, groups=-1) -> dict[str, Tensor]` beside `energy`, both on one
+    per-group loop; `energy` keeps its return type and gains only `groups=-1`, whose default path is today's.
+    Rejected: `energy(..., by_term=True)` returning a tuple (a union return type for every caller and for
+    dynamo). `NativePotential.energy_terms(positions, groups=-1)` gives `()` entries for `(N, 3)`, `(F,)` for
+    `(F, N, 3)`; `MappedPotential.energy_terms` places the hydrogens and calls its inner potential's, and raises
+    `TypeError` naming `backend="native"` when the inner one has none (ASE). `groups` reads as in
+    `build_calculator`: `-1` all, an int bitmask or a set of indices; a member whose `label.group` is not
+    selected contributes nothing and a group with no selected member is not evaluated. Only forces that compile
+    to a term have an entry (`CMMotionRemover` and empty forces do not; OpenMM gives them 0). Forces per term are
+    the caller's: one `torch.autograd.grad(terms[k].sum(), x, retain_graph=True)` per term, documented, no
+    helper. `compile=True` and `precision="mixed"` need no change, since the per-group energies are what
+    `_kernel_energy` already returns. `build_potential` still routes `groups != -1` to ASE (`_native_gap`; only
+    its message changes): routing it natively changes a default, which is the user's call after P12.
 
 ## F. Foundation
 
@@ -1123,6 +1163,78 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
 5. Benchmark `--dtype {float64,float32,mixed}`: `mixed` = float64 positions with `pair_dtype=torch.float32`.
 6. docs/potentials.md: the option, the measured tolerance, and that parity (decision 5) holds for double only.
 
+### P12. Per-term energy decomposition (sonnet + review) — code
+
+Lines at `8f0f22f`. Runs after P11's review. No kernel, default or existing result changes (decision 40).
+
+- **Touches:** `src/md_simulations/torch_potentials/native/spec.py` (new `TermLabel`; `TermSpec` 20–45: `label`
+  field; `system_spec` 87–109), `src/md_simulations/torch_potentials/native/batch.py` (`CollatedTerm` 53–86:
+  `labels` field; `collate` 137–208; `_collate_group` 211–268),
+  `src/md_simulations/torch_potentials/native/energy.py` (`energy` 101–132; new `energy_terms`),
+  `src/md_simulations/torch_potentials/native/potential.py` (`__call__` 101–141; new `energy_terms` after
+  `forces` 143–149), `src/md_simulations/torch_potentials/native/__init__.py` (exports),
+  `src/md_simulations/torch_potentials/mapped.py` (new `energy_terms` after `forces` 99–107),
+  `src/md_simulations/cgschnet/native.py` (`_make_term` 53–97, `cgschnet_spec_from_template` 123–156),
+  `src/md_simulations/torch_potentials/build.py` (`_native_gap` 382–383, message only), new
+  `tests/torch_potentials/native/test_terms.py`, `tests/torch_potentials/native/test_cgschnet_native.py` (one
+  label case), `docs/potentials.md` (§ The native path: Specs bullet l. 302–310, Kernels bullet l. 353–359,
+  `NativePotential` bullet l. 526–540; heavy-atom paragraph l. 64–87).
+- **Read:** decisions 3, 5, 34, 39, 40; `tests/torch_potentials/native/parity.py` (`subsystem` 156–165,
+  `openmm_terms` 167–205); `tests/torch_potentials/native/test_awsem.py` (`scored` 64–69, `_bead_positions`
+  89–91); `tests/torch_potentials/native/test_virtual_hydrogens.py` (`ala2_built` 51–58, `_heavy` 67–69);
+  `tests/torch_potentials/native/test_compile.py` (`_compile_runs` 25–32);
+  `src/md_simulations/torch_potentials/build.py` (`build_calculator` 192–232, the `groups` semantics).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`; `.venv/bin/ruff check . && .venv/bin/ruff
+  format --check .`; the full `.venv/bin/pytest -q` before committing.
+- **Done:** every existing test passes unchanged; `test_terms.py` shows, on every fixture system of
+  `parity.build_fixture_systems()`, the AWSEM villin bead spec (all-atom input through `source`) and the ala2
+  `MappedPotential` (heavy-atom input): the entries of `energy_terms` sum to `energy` (`rtol=1e-12`), each entry
+  equals OpenMM Reference's energy of that force alone (`openmm_terms(system, pos)[label.index]`, decision 5's
+  tolerances), every force without an entry has OpenMM energy 0, and AWSEM's three `beta_term_*` forces have
+  three distinct entries; labels are unique per system and equal across two `system_spec` calls; a heterogeneous
+  batch (villin amber14 + amber19 vacuum: CMAP in one sample; ala2 vacuum + OBC2: `CustomGBForce` in one) gives
+  0 for the samples without the force, and a batch of ala2 with and without a force inserted at index 0 (the
+  bonded groups merge, their labels differ) splits each group's energy per sample; `groups=` selects as
+  OpenMM's `getState(groups=...)` on a system with forces in two groups; `energy_terms` works with
+  `compile=True` (skipped where `torch.compile` cannot run, as in `test_compile.py`) and with
+  `precision="mixed"` (entries sum to the mixed total); a CGSchNet spec labels its terms
+  `"<k>:cgschnet:<name>"`, `k` the term's index before pruning (a pruned prior leaves a gap);
+  docs/potentials.md documents `TermLabel`, `energy_terms`, `groups`, the per-sample rule and forces per term.
+- **Risks:** a group merging members of different labels reported under one of them → the inserted-force batch
+  above. The default path slowed or changed by the masking → `energy(groups=-1)` keeps today's loop (sum of
+  the group energies, no mask), pinned by the existing parity and compile tests passing unchanged. A label
+  landing in `key` and splitting groups → assert `len(collate(specs).groups)` is unchanged for the
+  heterogeneous batches. `MappedPotential` over an ASE inner → `TypeError` test (build with `backend="ase"`).
+- **Stop if:** a kernel's `from_force` returns more than one `TermSpec` for one force (one label would then name
+  two terms; decision 40 assumes it does not), a fixture or AWSEM system has more than 32 forces
+  (`openmm_terms` cannot isolate them), or a per-term energy misses OpenMM's beyond decision 5 while the total
+  passes parity (report the force).
+
+1. `spec.py`: `@dataclass(frozen=True) class TermLabel` with `index: int`, `kind: str`, `name: str`, `group:
+   int` and `__str__` as decision 40 (a); `TermSpec.label: TermLabel | None = None` (not read by `term_key`).
+   `system_spec`: for force `i`, `TermLabel(i, type(force).__name__, force.getName(), force.getForceGroup())` is
+   set on each `TermSpec` `from_force` returns (`dataclasses.replace` or assignment); forces read by duck typing,
+   still no openmm import.
+2. `batch.py`: `CollatedTerm.labels: dict[TermLabel, Tensor] = field(default_factory=dict, compare=False)`,
+   label → sorted `(S,)` long samples on `device`. `collate` passes the group name to `_collate_group`, which
+   builds it from its `entries`; an unlabelled member gets `TermLabel(-1, term.kernel, <group name>, 0)`, whose
+   `str` is replaced by the bare group name in `energy_terms`' keys.
+3. `energy.py`: a private generator yields `(term, e)` per group after `_kernel_energy` and the shape check (the
+   loop now in `energy`); with `groups != -1` it skips groups with no selected label and zeroes the samples of
+   unselected labels. `energy(pos, collated, *, compile=False, groups=-1)` sums it (no mask at `-1`);
+   `energy_terms(pos, collated, *, compile=False, groups=-1) -> dict[str, Tensor]` scatters each `e` to its labels
+   (`e` itself when the group has one label covering all its samples, else `e` masked by `index_select`/zeros).
+   One `_selected(groups)` helper turns `-1`/bitmask/set into a predicate; validate as `build_calculator` does.
+4. `potential.py`: factor `__call__`'s checks and casting into one private method; `energy_terms(positions,
+   groups=-1) -> dict[str, Tensor]`, each entry cast back and squeezed like `__call__`'s result; docstring:
+   forces per term by one `autograd.grad(..., retain_graph=True)` each. `mapped.py`: `energy_terms(positions,
+   groups=-1)` = `inner.energy_terms(self.place(positions), groups)`, `TypeError` if `inner` lacks it.
+5. `cgschnet/native.py`: `_make_term(..., label)`; `cgschnet_spec_from_template` numbers the terms by their
+   position in `models` (before `prune_empty_terms`) and passes `TermLabel(k, "cgschnet", name, 0)`.
+6. `build.py`: `_native_gap`'s message for `groups` becomes "build_potential's native route takes no force
+   groups (NativePotential.energy_terms(groups=...) selects them)"; the routing stays.
+7. `__init__.py` exports `TermLabel` and `energy_terms`; docs/potentials.md as Done says, with a short example.
+
 ## Z. Close
 
 ### Z3. Docs and CLAUDE.md (sonnet) — code — **done**
@@ -1158,8 +1270,13 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
   (P10 checks both first; AOTAutograd is known not to support double backward in general).
 - That mixed precision stays well below float32's 0.2 kJ/mol, in particular through `CustomGBForce`'s chained
   computed values (P11 measures first).
+- That every kernel's `from_force` returns at most one `TermSpec` per force (read in the code at `8f0f22f`, the
+  bonded kernel included; P12 stops if not) and that the AWSEM villin system has at most
+  32 forces, so `openmm_terms` can isolate each (P12 checks both first).
 
 ## Open questions
 
 - None blocking. Decision 5 (tolerances) is the one most worth a second look; decision 13 was revisited in
   decision 36.
+- After P12: should `build_potential(groups=...)` take the native route instead of falling back to ASE
+  (decision 40 keeps today's routing)?
