@@ -304,6 +304,47 @@ def test_select_runs_under_cuda_sync_debug_mode() -> None:
     assert torch.isfinite(g).all()
 
 
+@contextlib.contextmanager
+def no_host_constants():
+    """Make ``torch.tensor`` and ``torch.as_tensor`` raise: a constant must be filled in on the device.
+
+    On the GPU a ``torch.tensor(x, device=...)`` is a synchronising host-to-device copy; the CPU has no copy
+    to observe, so the call itself is what the tests refuse."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a constant was built by torch.tensor/as_tensor (a host copy on CUDA)")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(torch, "tensor", refuse)
+        patch.setattr(torch, "as_tensor", refuse)
+        yield
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_constants_are_filled_in_not_copied(dtype: torch.dtype) -> None:
+    """Numeric literals of a compiled expression, and a float table argument, never go through ``torch.tensor``."""
+    x = torch.tensor([0.5, 1.5, -2.0, 3.0], dtype=dtype, requires_grad=True)
+    texts = ["select(x, 1/x, 0)", "2*x + 1", "x^2 + 3^x", "max(x, 0.25) - min(x, 1)", "atan2(x, 2)"]
+    functions = {
+        "tab": table_function(
+            {"kind": "Discrete1DFunction", "sizes": [3], "values": [10.0, 20.0, 30.0]}
+        )
+    }
+    compiled = [compile_expression(t, functions) for t in (*texts, "tab(1)*x + tab(x)")]
+    expected = [f({"x": x}) for f in compiled]  # a first call, outside the patch
+    with no_host_constants():
+        got = [f({"x": x}) for f in compiled]
+        grads = torch.autograd.grad(sum(g.sum() for g in got), x, create_graph=True)
+        lookup = functions["tab"](1.0)
+    for g, e in zip(got, expected, strict=True):
+        assert (
+            g.dtype == dtype
+        )  # a constant takes the variable's dtype, it does not promote the result
+        torch.testing.assert_close(g, e)
+    assert torch.isfinite(grads[0]).all()
+    assert lookup.item() == 20.0
+
+
 def test_step_and_delta_at_the_boundary() -> None:
     """``step(0)`` is 1, ``step`` of the smallest negative double 0, and ``delta`` is 1 only at exactly 0.
 
@@ -727,11 +768,15 @@ def test_discrete_table_dtype_and_scalars() -> None:
 
 @pytest.mark.parametrize("dim", [1, 2])
 def test_discrete_table_clamps_like_openmm(dim: int) -> None:
-    """An index outside the table reads the nearest end, as OpenMM's Reference platform does."""
+    """An index outside the table reads the nearest end, as OpenMM's Reference platform does.
+
+    ``1e30`` is not among the points: OpenMM converts the index to a C++ ``int``, which is undefined
+    behaviour there (arm64 saturates to the top end, x86_64 gives the bottom end), while the native lookup
+    clamps to the top end everywhere."""
     openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
     function, _ = _discrete_function(openmm, dim)
     lookup = table_function(function)
-    out_of_range = [-1e9, -2.0, -0.5000001, 2.4, 2.5, 7.0, 1e30]
+    out_of_range = [-1e9, -2.0, -0.5000001, 2.4, 2.5, 7.0]
     points = [(v,) * dim for v in out_of_range] + [(-3.0,) + (1.0,) * (dim - 1)]
     expected = _openmm_table(function, dim, points)
     args = [torch.tensor([p[axis] for p in points]) for axis in range(dim)]

@@ -70,9 +70,11 @@ def table_function(tabulated_function: Any) -> Callable[..., Tensor]:
     def lookup(*args: Tensor | float) -> Tensor:
         if len(args) != len(sizes):
             raise ExpressionError(f"{kind} takes {len(sizes)} argument(s), got {len(args)}")
-        tensors = [
-            a if isinstance(a, Tensor) else torch.tensor(a, dtype=values.dtype) for a in args
-        ]
+        # A number takes the dtype and device of the first tensor argument (filled in there, no host copy).
+        proto = next((a for a in args if isinstance(a, Tensor)), None)
+        if proto is None:
+            proto = values
+        tensors = [a if isinstance(a, Tensor) else proto.new_full((), a) for a in args]
         tensors = torch.broadcast_tensors(*tensors)
         like = tensors[0]
         offset = torch.zeros_like(like, dtype=torch.long)

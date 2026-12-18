@@ -82,6 +82,20 @@ def test_parity_across_the_seam(size):
     assert_double_backward(system_spec(system), _pair(np.pi - 0.02, -np.pi + 0.03))
 
 
+def test_coefficient_table_is_copied_once_per_dtype_and_device(monkeypatch):
+    """The patch coefficients reach the device once and are then read from ``term.cache``, not copied per call."""
+    system = _system((6, _random_map(6, 0)))
+    collated = collate([system_spec(system)])
+    pos = torch.tensor(_pair(0.3, -1.2))
+    first = energy(pos, collated)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a per-call torch.as_tensor of the coefficient table")
+
+    monkeypatch.setattr(torch, "as_tensor", refuse)
+    assert energy(pos, collated).item() == first.item()
+
+
 def test_several_maps_of_different_sizes():
     """A force with maps of size 4 and 7 keeps each torsion on its own map, and batches with another system."""
     system = _system((4, _random_map(4, 1)), (7, _random_map(7, 2)))

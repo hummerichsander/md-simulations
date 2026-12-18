@@ -33,12 +33,15 @@ Expression = Callable[[Variables], Tensor]
 
 
 def _tensor(x: Value, like: Tensor | None) -> Tensor:
-    """``x`` as a tensor of ``like``'s dtype and device (float64 on the CPU without ``like``)."""
+    """``x`` as a tensor of ``like``'s dtype and device (float64 on the CPU without ``like``).
+
+    A number is filled in on ``like``'s device (``new_full``), never copied from the host, so a constant of
+    an expression costs no host-to-device transfer (a synchronising one on CUDA) per call."""
     if isinstance(x, Tensor):
         return x
     if like is None:
         return torch.tensor(x, dtype=torch.float64)
-    return torch.tensor(x, dtype=like.dtype, device=like.device)
+    return like.new_full((), x)
 
 
 def _unary(fn: Callable[[Tensor], Tensor]) -> Callable[..., Tensor]:

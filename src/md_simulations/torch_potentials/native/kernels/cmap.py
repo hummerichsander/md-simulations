@@ -102,7 +102,10 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     """Energy of each sample from this group's CMAP torsions, ``(B,)`` in kJ/mol."""
     atoms, size, offset = term.indices["atoms"], term.params["size"], term.params["offset"]
-    coeff = torch.as_tensor(term.meta["coeff"], dtype=pos.dtype, device=pos.device)
+    key = f"coeff/{pos.dtype}/{pos.device}"  # one host-to-device copy per dtype and device, not per call
+    if key not in term.cache:
+        term.cache[key] = torch.as_tensor(term.meta["coeff"], dtype=pos.dtype, device=pos.device)
+    coeff = term.cache[key]
     # Position in cells from the grid's origin at angle 0; a negative angle wraps to the last cells.
     frac, cell = [], []
     for angles in (dihedral(pos, atoms[:4]), dihedral(pos, atoms[4:])):

@@ -1444,7 +1444,7 @@ Lines at `ff52e5c`; P12 changes only `_native_gap`'s message in `build.py`. Deci
    float32 and both compiled rows, ASE row, max |dE|), the first-step cost, and "the default stays off"; replace the
    compile section's "On the CPU compilation does not pay" with decision 43's re-measured CPU numbers.
 
-### P16. CUDA test failures: device-side constants and the out-of-int-range table index (sonnet + review) — real data
+### P16. CUDA test failures: device-side constants and the out-of-int-range table index (sonnet + review) — real data — **done**
 
 Lines at `7c9c0cf`. Decision 45. Evidence, from the user's run on Linux x86_64, RTX 4060, torch 2.13+cu130
 (`.venv/bin/pytest -q tests/torch_potentials/native/test_expressions.py -rs`, 3 failures):

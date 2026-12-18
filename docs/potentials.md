@@ -588,7 +588,9 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   are substituted as one shared subtree each, in any order (Lepton itself only lets a definition use
   those written after it), and a cycle raises `ExpressionError`. `compile_expression(text,
   functions=None)` returns a `CompiledExpression`, called with `{name: tensor | float}` (values
-  broadcast, the dtype and device are the tensors'), whose `variables` lists the free names.
+  broadcast, the dtype and device are the tensors'), whose `variables` lists the free names. A numeric
+  literal is filled in on the tensors' device (`new_full`), never copied from the host, so a constant costs
+  no host-to-device transfer per call on CUDA.
   Built-ins: `sqrt exp log sin cos sec csc tan cot asin acos atan atan2 sinh cosh tanh erf erfc step
   delta square cube recip min max abs floor ceil select`; `functions` supplies tabulated and geometry
   functions by name. `Discrete1D/2D/3DFunction` come from `expressions/tables.py`: `table_meta(f)`
@@ -597,7 +599,9 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   the lookup for `functions`. Each argument is rounded to the nearest integer (halves away from zero,
   exact for every double), the flat index is `x + xsize*(y + ysize*z)`, an index outside the table is
   clamped to its end (what OpenMM's Reference platform does; it does not raise) and the derivative
-  is zero. `Continuous*` functions raise `UnsupportedForceError`. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
+  is zero. An index beyond the `int` range (such as `1e30`) is undefined in OpenMM, which converts it to a
+  C++ `int`: arm64 saturates to the top end, x86_64 gives the bottom end. The native lookup clamps to the
+  top end everywhere, and the parity test leaves that point out. `Continuous*` functions raise `UnsupportedForceError`. `step(x)` is 1 for `x >= 0`, `delta(x)` 1 only at exactly 0, `select(c, a, b)`
   is `a` for any `c != 0`; `step`, `delta`, `floor` and `ceil` have a zero gradient. `select`
   always evaluates both branches, each with the entries it does not choose replaced by 1.0 in every
   tensor variable it reads (a one-element one too), and picks by `torch.where`: no host sync, no graph break. The
