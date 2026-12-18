@@ -718,7 +718,7 @@ extended to named particles as decision 23 says; this ticket therefore also touc
 
 ## C. CGSchNet behind the batch interface
 
-### C5. Move the fake mlcg modules into a helper (haiku) — code
+### C5. Move the fake mlcg modules into a helper (haiku) — code — **done**
 
 - **Touches:** `tests/torch_potentials/test_cgschnet_potential.py` (39–201 moved), new
   `tests/torch_potentials/cgschnet_fakes.py`.

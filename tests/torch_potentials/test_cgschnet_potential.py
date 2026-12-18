@@ -19,6 +19,14 @@ from pathlib import Path
 import mdtraj as md
 import pytest
 import torch
+from cgschnet_fakes import (
+    _FakeBondPrior,
+    _FakeGradientsOut,
+    _FakeSchNet,
+    _FakeSumOut,
+    _system,
+    _topology,
+)
 from torch import Tensor, nn
 
 from md_simulations.cgschnet.potential import (
@@ -34,170 +42,6 @@ from md_simulations.torch_potentials.protocol import PotentialLike
 
 MODEL_ORDER = ("N", "CA", "CB", "C", "O")
 CALLER_ORDER = ("N", "CA", "C", "O", "CB")
-
-
-def _scatter_sum(src: Tensor, index: Tensor) -> Tensor:
-    """Sum ``src`` into bins given by ``index``, sizing the output from the index.
-
-    Faithfully reproduces mlcg's ``scatter(..., reduce="sum")`` call *without*
-    ``dim_size``: an empty index yields a length-0 result, which is exactly the
-    failure mode :func:`prune_empty_terms` exists to prevent.
-
-    :return: The accumulated tensor, of length ``index.max() + 1`` (0 if empty)."""
-    size = int(index.max()) + 1 if index.numel() else 0
-    return torch.zeros(size, dtype=src.dtype, device=src.device).index_add(0, index, src)
-
-
-class _FakeAtomicData:
-    """Stand-in for ``mlcg.data.AtomicData`` exposing only plain attributes."""
-
-    def __init__(
-        self,
-        pos: Tensor,
-        atom_types: Tensor,
-        n_atoms: Tensor,
-        neighbor_list: dict,
-        masses: Tensor | None = None,
-    ) -> None:
-        """Store the fields a potential is allowed to touch.
-
-        :param pos: ``(N, 3)`` positions.
-        :param atom_types: ``(N,)`` embedding indices.
-        :param n_atoms: ``(1,)`` bead count."""
-        self.pos = pos
-        self.atom_types = atom_types
-        self.n_atoms = n_atoms
-        self.neighbor_list = neighbor_list
-        self.masses = torch.ones(pos.shape[0]) if masses is None else masses
-        self.out: dict = {}
-
-
-class _FakeSchNet(nn.Module):
-    """A smooth, batch-scattered energy term standing in for mlcg's SchNet."""
-
-    name = "SchNet"
-
-    def __init__(self) -> None:
-        """Create the term with one parameter, so dtype casting is observable."""
-        super().__init__()
-        self.scale = nn.Parameter(torch.tensor(0.5))
-
-    def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Accumulate a per-atom energy into per-frame totals via ``data.batch``."""
-        per_atom = self.scale * (data.pos**2).sum(-1)
-        data.out[self.name] = {"energy": _scatter_sum(per_atom, data.batch)}
-        return data
-
-
-class _FakeBondPrior(nn.Module):
-    """A harmonic pair term reading its interactions from ``data.neighbor_list``."""
-
-    def __init__(self, name: str, k: float = 2.0, r0: float = 1.0) -> None:
-        """Bind the term to a neighbour-list key."""
-        super().__init__()
-        self.name = name
-        self.register_buffer("k", torch.tensor(k))
-        self.register_buffer("r0", torch.tensor(r0))
-
-    def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Sum ``k (r - r0)^2`` over this term's pairs, per frame."""
-        term = data.neighbor_list[self.name]
-        i, j = term["index_mapping"]
-        distance = (data.pos[i] - data.pos[j]).pow(2).sum(-1).sqrt()
-        energy = self.k * (distance - self.r0) ** 2
-        data.out[self.name] = {"energy": _scatter_sum(energy, term["mapping_batch"])}
-        return data
-
-
-class _FakeGradientsOut(nn.Module):
-    """Stand-in for ``mlcg.nn.gradients.GradientsOut``: a force head that detaches.
-
-    Reproduces the two behaviours that make the real checkpoint uncallable -- an
-    internal ``torch.autograd.grad`` (which raises under ``no_grad``) and
-    ``data.pos = data.pos.detach()`` (which severs every later term)."""
-
-    def __init__(self, model: nn.Module) -> None:
-        """Wrap an energy module."""
-        super().__init__()
-        self.model = model
-        self.name = model.name
-
-    def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Run the inner model, take its position gradient, then detach ``pos``."""
-        data.pos.requires_grad_(True)
-        data = self.model(data)
-        energy = data.out[self.name]["energy"]
-        data.out[self.name]["forces"] = -torch.autograd.grad(
-            energy.sum(), data.pos, create_graph=self.training
-        )[0]
-        data.pos = data.pos.detach()
-        return data
-
-
-class _FakeSumOut(nn.Module):
-    """Stand-in for ``mlcg.nn.gradients.SumOut``: a ``ModuleDict`` of wrapped terms."""
-
-    def __init__(self, models: dict[str, nn.Module]) -> None:
-        """Wrap each term in a force head, as the distributed checkpoint does."""
-        super().__init__()
-        self.targets = ["energy", "forces"]
-        self.models = nn.ModuleDict({k: _FakeGradientsOut(v) for k, v in models.items()})
-
-    def forward(self, data: _FakeAtomicData) -> _FakeAtomicData:
-        """Run every wrapped term in sequence."""
-        for module in self.models.values():
-            data = module(data)
-        return data
-
-
-def _topology(residues: list[str], order: tuple[str, ...]) -> "md.Topology":
-    """Build a CG bead topology with a fixed within-residue bead order.
-
-    :param residues: Residue names, one per residue."""
-    topology = md.Topology()
-    chain = topology.add_chain()
-    for index, name in enumerate(residues):
-        residue = topology.add_residue(name, chain, resSeq=index + 1)
-        for bead in order:
-            if bead == "CB" and name == "GLY":
-                continue
-            topology.add_atom(bead, md.element.carbon, residue)
-    return topology
-
-
-def _system(n_atoms: int, empty_term: bool = False) -> tuple[dict, _FakeAtomicData]:
-    """Build fake energy terms and a matching one-frame template.
-
-    :return: ``(models, template)`` ready for :class:`CGSchNetPotential`."""
-    pairs = torch.tensor([[i for i in range(n_atoms - 1)], [i + 1 for i in range(n_atoms - 1)]])
-    neighbor_list = {
-        "bonds": {
-            "tag": "bonds",
-            "order": 2,
-            "index_mapping": pairs,
-            "rcut": None,
-            "mapping_batch": torch.zeros(pairs.shape[1], dtype=torch.long),
-        }
-    }
-    models: dict[str, nn.Module] = {"SchNet": _FakeSchNet(), "bonds": _FakeBondPrior("bonds")}
-
-    if empty_term:
-        neighbor_list["ghost"] = {
-            "tag": "ghost",
-            "order": 2,
-            "index_mapping": torch.zeros((2, 0), dtype=torch.long),
-            "rcut": None,
-            "mapping_batch": torch.zeros(0, dtype=torch.long),
-        }
-        models["ghost"] = _FakeBondPrior("ghost")
-
-    template = _FakeAtomicData(
-        pos=torch.zeros(n_atoms, 3),
-        atom_types=torch.arange(1, n_atoms + 1),
-        n_atoms=torch.tensor([n_atoms]),
-        neighbor_list=neighbor_list,
-    )
-    return models, template
 
 
 @pytest.fixture
