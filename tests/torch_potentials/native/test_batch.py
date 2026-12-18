@@ -525,3 +525,48 @@ def test_cached_pair_list_equals_the_uncached_one_on_every_call(sizes, cutoff) -
         i, j = pair_list(batch, **kwargs)
         ci, cj = pair_list(batch, **kwargs, cache=cache)
         assert ci.tolist() == i.tolist() and cj.tolist() == j.tolist()
+
+
+def _nonbonded_system(n: int, cutoff: float):
+    """``n`` particles under a ``CutoffNonPeriodic`` nonbonded force with one exception."""
+    openmm = pytest.importorskip("openmm", reason="requires the 'simulate' extra")
+    system = openmm.System()
+    force = openmm.NonbondedForce()
+    for k in range(n):
+        system.addParticle(1.0)
+        force.addParticle(0.2 * (-1) ** k, 0.15 + 0.01 * k, 0.5)
+    force.addException(0, 1, -0.1, 0.2, 0.3)
+    force.setNonbondedMethod(openmm.NonbondedForce.CutoffNonPeriodic)
+    force.setCutoffDistance(cutoff)
+    system.addForce(force)
+    return system
+
+
+def test_second_pass_with_a_cutoff_and_interleaved_sizes_sorts_nothing() -> None:
+    """Samples of two sizes in turn (the benchmark's ala2/villin batch) form runs out of sample order;
+    the second pass still records no sort, and the energies equal a fresh collation's."""
+    small, large = (system_spec(_nonbonded_system(n, 0.5)) for n in (6, 9))
+    specs = [small, large, small, large]
+    pos = _cloud([6, 9, 6, 9], scale=0.3)
+    first, _ = _assert_second_pass_is_cached(collate(specs), pos)
+    torch.testing.assert_close(first, energy(pos, collate(specs)), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("cutoff", [None, 0.5])
+def test_inference_mode_pass_leaves_the_cache_usable_by_autograd(cutoff) -> None:
+    """A first pass under ``torch.inference_mode`` caches nothing, so a later pass can take forces."""
+    spec = system_spec(_synthetic_system(cutoff))
+    pos = _cloud([10] * 2, scale=0.3)
+    collated = collate([spec] * 2)
+    with torch.inference_mode():
+        energy(pos, collated)
+    x = pos.clone().requires_grad_(True)
+    energy(x, collated).sum().backward()
+    torch.testing.assert_close(x.grad, _forces_fresh(spec, pos), rtol=1e-12, atol=1e-12)
+
+
+def _forces_fresh(spec, pos: torch.Tensor) -> torch.Tensor:
+    """The gradient of the energy at ``pos`` from a fresh collation of two copies of ``spec``."""
+    x = pos.clone().requires_grad_(True)
+    energy(x, collate([spec] * 2)).sum().backward()
+    return x.grad

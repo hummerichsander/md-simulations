@@ -112,14 +112,20 @@ The pair lists are cached per collated batch (P9, decision 37; see Pairs below).
 `benchmark_native.py --device cpu --repeats 2`, float64, 2026-12-18 (native s/step; the ASE column is
 unchanged at 0.0003 / 0.090 / 0.36):
 
-| B | before | after |
-|---|--------|-------|
-| 1 | 0.0019 | 0.0018 |
-| 64 | 1.03 | 0.76 |
-| 256 | 7.78 | 7.25 |
+| B | before | after | after review |
+|---|--------|-------|--------------|
+| 1 | 0.0019 | 0.0018 | 0.0020 |
+| 64 | 1.03 | 0.76 | 0.86 |
+| 256 | 7.78 | 7.25 | 6.05 |
 
-The gain is the sort/unique/`isin` share of the pair build; what is left is elementwise and gather work on
-the materialised pairs (issue #3). The CUDA numbers are measured on the cluster.
+The benchmark's AMBER14+OBC2 system has a cutoff (`scoring_system` builds implicit solvent with
+`CutoffNonPeriodic` at `nonbonded_cutoff`, 1.0 nm), so it takes the cutoff path: the distance selection stays
+per call, and its interleaved ala2/villin batch forms runs out of sample order. The "after" column still sorted
+the kept pairs by sample on every call (`aten::sort` 12 % of the B = 64 profile); the review replaced that sort
+with a counting placement (4x faster at 5.4 M candidates), and a profiled second pass now records no sort,
+unique or `isin` op. Single-run CPU times on this machine vary by some 15 %. What is left is elementwise and
+gather work on the materialised pairs (issue #3) and the per-call `argmax` of the expression compiler's
+guarded `select`. The CUDA numbers are measured on the cluster.
 
 ### The CGSchNet potential
 
@@ -250,9 +256,10 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   later evaluation of the same `CollatedSystem` returns it as is (`NativePotential` keeps one `CollatedSystem`
   per frame count, device and dtype, so it is built once per potential and shape); with a cutoff the run
   layout and each run's excluded positions are cached and a call builds the candidates, clears the excluded
-  ones by index and applies only `r < cutoff` in the same blocks (a batch whose runs interleave samples of different sizes still
-  sorts the kept pairs by sample on every call; without a cutoff that sort is part of the cached list). The arguments other than `pos` must be the same on every call with one
-  `name`, and the returned tensors must not be modified. `custom_gb` keeps its group's particles and its
+  ones by index and applies only `r < cutoff` in the same blocks (a batch whose runs interleave samples of different sizes
+  puts the kept pairs back in sample order by a counting placement, `bincount` and `cumsum`, never a sort). The arguments other than `pos` must be the same on every call with one
+  `name`, and the returned tensors must not be modified. Under `torch.inference_mode` `energy` hands the kernels
+  a throwaway cache, since inference tensors kept on the term would break a later pass with autograd. `custom_gb` keeps its group's particles and its
   exclusion-free list (`pairs:noexcl`), `custom_nonbonded` its per-group list, and `custom_hbond` its
   donor-acceptor rows without a cutoff; under a cutoff `custom_hbond` keeps the runs of donors and, when all
   candidates fit one block, the exclusion-kept rows (more would grow with the batch). `nonbonded`, `custom_nonbonded` and

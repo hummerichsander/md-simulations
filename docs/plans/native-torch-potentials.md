@@ -445,6 +445,20 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     times; it removes the ~25 % sort/unique share and the per-call host syncs. Rejected: switching the default to
     float32 (0.2 kJ/mol error, under 2x gain), and a neighbour-list rewrite before the cache is measured.
 
+38. **The benchmark takes the cutoff path; the pair cache never sorts and never keeps inference tensors**
+    (review of P9). Decision 37 called the benchmark system NoCutoff, but `AmberEngine.scoring_system` builds
+    implicit solvent with `CutoffNonPeriodic` at `nonbonded_cutoff` (1.0 nm), so every benchmark and profile
+    number is the cutoff path: the distance selection (and its `nonzero`) stays per call, and the interleaved
+    ala2/villin batch forms runs out of sample order. P9 still sorted those kept pairs on every call
+    (`aten::sort` 12 % of the B = 64 CPU profile); `pair_list` now restores sample order by a counting placement
+    (`bincount`, `cumsum`, one scatter; 4x faster than the argsort at 5.4 M candidates), and no sort, unique or
+    `isin` remains in a second pass. `energy` gives the kernels a throwaway cache under `torch.inference_mode`,
+    since a list cached there made a later autograd pass raise. `custom_hbond` under a cutoff caches its
+    exclusion-kept rows only when they fit one block and otherwise rebuilds them per call by indexing (no sort
+    or `isin`), so the cache stays within P9's one-block memory bound. A NoCutoff benchmark (`implicit_solvent`
+    off) would show the fully cached list; it is not added. Consequence for P10: the compiled region sees the
+    cutoff path's data-dependent pair count on the benchmark, so its recompile count is measured there.
+
 ## F. Foundation
 
 ### F5. uv.lock installs a CPU torch on macOS arm64 (opus + review) — reproduced — **done**
@@ -1025,7 +1039,8 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
   measurement and the double-backward behaviour; the default stays off (the user decides after the CUDA run).
 - **Risks:** recompilation on every new pair count (dynamic shapes) → compile with `dynamic=True` and count
   recompiles over two batch sizes in the test (`torch._dynamo.utils.counters` or `torch._logging`); the pair build
-  (data-dependent shapes, host syncs) inside the compiled region → keep it eager (P9's cache makes it a lookup)
+  (data-dependent shapes, host syncs) inside the compiled region → keep it eager (P9's cache makes it a lookup
+  without a cutoff; the benchmark has one, decision 38, so its pair count changes per call)
   and compile only the per-kernel energy given the pairs, so graph breaks stay out of the hot path; a
   module-level compiled function reused across devices/dtypes → key the compiled callables by kernel name only
   and let dynamo guard the rest.

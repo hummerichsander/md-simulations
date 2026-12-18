@@ -47,7 +47,7 @@ class _Plan:
     def __init__(self, runs: list[_Run], ordered: bool) -> None:
         self.runs = runs
         self.ordered = ordered
-        """Whether the runs' owners are already non-decreasing, so the sort by sample is a no-op (checked
+        """Whether the runs' owners are already non-decreasing, so the reorder by sample is a no-op (checked
         only for a cached plan; ``False`` means unknown)."""
 
 
@@ -146,11 +146,29 @@ def pair_list(
         owner = torch.cat([b for b, _ in blocks])
         pairs = torch.cat([p for _, p in blocks], dim=1)
         if not (cache is not None and plan.ordered):
-            pairs = pairs[:, torch.argsort(owner, stable=True)]
+            pairs = _by_sample(pairs, owner, plan, batch.size)
         result = pairs[0], pairs[1]
     if cache is not None and cutoff is None:
         cache[name] = result
     return result
+
+
+def _by_sample(pairs: Tensor, owner: Tensor, plan: _Plan, size: int) -> Tensor:
+    """``pairs`` reordered sample by sample, keeping each sample's order, without a sort.
+
+    Every sample lies in one run and its pairs are contiguous there, so a pair's place is its sample's
+    start in the output plus its offset within the sample's stretch of the input (a counting sort).
+
+    :param owner: ``(P,)`` sample of each pair, in the runs' order."""
+    counts = torch.bincount(owner, minlength=size)
+    start = torch.cumsum(counts, 0) - counts  # each sample's first place in the output
+    order = torch.cat([run.samples for run in plan.runs])  # samples in the runs' order
+    stretch = torch.zeros_like(counts)
+    stretch[order] = torch.cumsum(counts[order], 0) - counts[order]  # ... and in the input
+    place = start[owner] + torch.arange(owner.numel(), device=owner.device) - stretch[owner]
+    out = torch.empty_like(pairs)
+    out[:, place] = pairs
+    return out
 
 
 def _keep(
