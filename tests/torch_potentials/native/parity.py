@@ -169,7 +169,8 @@ def openmm_terms(system: openmm.System, pos: np.ndarray) -> list[tuple[str, floa
 
     Runs on a Reference ``Context`` of a copy of ``system``, force ``i`` in force group ``i``; virtual
     sites are placed from their parents, so ``pos`` holds every particle and its virtual-site rows are
-    ignored.
+    ignored. Reference keeps the force it spreads onto the parents also on the site's own row; those
+    rows are zeroed here, as the native gradient (which places the site from its parents) has none.
 
     :return: ``(class name, energy, (N, 3) forces)`` per force, in system order.
     :raises ValueError: when the system has more than OpenMM's 32 force groups."""
@@ -185,18 +186,19 @@ def openmm_terms(system: openmm.System, pos: np.ndarray) -> list[tuple[str, floa
     )
     context.setPositions(pos)
     context.computeVirtualSites()
+    sites = [i for i in range(work.getNumParticles()) if work.isVirtualSite(i)]
     terms = []
     for i, force in enumerate(work.getForces()):
         state = context.getState(getEnergy=True, getForces=True, groups={i})
+        forces = np.array(
+            state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole / unit.nanometer)
+        )
+        forces[sites] = 0.0
         terms.append(
             (
                 type(force).__name__,
                 state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole),
-                np.array(
-                    state.getForces(asNumpy=True).value_in_unit(
-                        unit.kilojoule_per_mole / unit.nanometer
-                    )
-                ),
+                forces,
             )
         )
     return terms

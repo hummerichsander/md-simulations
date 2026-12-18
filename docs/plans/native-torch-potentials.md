@@ -804,7 +804,7 @@ aa_topology)` (beads from `protein_beads`); `register_kernel("cgschnet", …)` o
 - **Stop if:** `prepare_pdb` renumbers residues so the CA/CB/O source atoms can't be matched by
   (residue index, name).
 
-### A5. AWSEM force-by-force parity (sonnet + review) — code
+### A5. AWSEM force-by-force parity (sonnet + review) — code — **done**
 
 - **Touches:** `tests/torch_potentials/native/test_awsem.py`; kernel fixes limited to `src/md_simulations/torch_potentials/native/kernels/custom_*.py`.
 - **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`.

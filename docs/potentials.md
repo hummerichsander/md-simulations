@@ -415,6 +415,12 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   root is no error here: the engine gets `None` instead of a default, AMBER scoring reads nothing
   from it, and an engine that resolves a relative input against it (AWSEM's `memory_pdbs`) raises
   the "No data root" `ValueError`; an absolute path needs no root.
+  Parity (`tests/torch_potentials/native/test_awsem.py`) compares each force of villin's bead system
+  (rama, contact, burial, beta, helical, electrostatics, and the associative-memory force with an
+  absolute `memory_pdbs`) alone with Reference on all four conformers, the `build_spec` spec with
+  `system_spec` of the bead system, and a batch of two AWSEM specs with different force lists with each
+  alone. Reference leaves the force it spreads onto a virtual site's parents also on the site's own row;
+  `openmm_terms` zeroes those rows, since the native gradient has none.
 - **Hydrogen placement.** `HydrogenPlacement.from_system(system, topology, *, rotors="staggered")` in
   `torch_potentials/hydrogens.py` (torch only; the `System` is read by duck typing) is a module mapping
   heavy-atom positions `(..., N_heavy, 3)` to full-atom positions `(..., N, 3)`; `input_atoms` holds the

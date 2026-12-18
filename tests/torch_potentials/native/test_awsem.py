@@ -33,8 +33,11 @@ from md_simulations.torch_potentials.native.virtual_sites import (  # noqa: E402
 from .parity import (  # noqa: E402
     ENERGY_TOL,
     FORCE_TOL,
+    assert_batch_invariance,
     assert_double_backward,
+    assert_parity,
     native_energy_forces,
+    subsystem,
 )
 
 
@@ -80,6 +83,68 @@ def _openmm_energy_forces(system: openmm.System, bead_pos: np.ndarray):
             state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole / unit.nanometer)
         ),
     )
+
+
+def _bead_positions(source: np.ndarray, conformer: np.ndarray) -> np.ndarray:
+    """Positions of every bead from an all-atom conformer; virtual-site rows are placeholders."""
+    return np.array(conformer)[np.where(source >= 0, source, 0)]
+
+
+def _force_alone(system: openmm.System, index: int) -> openmm.System:
+    """A copy of ``system`` holding only its force number ``index`` (virtual sites kept)."""
+    out = subsystem(system, None)
+    for i in reversed(range(out.getNumForces())):
+        if i != index:
+            out.removeForce(i)
+    return out
+
+
+def _assert_every_force_matches(built, source, conformers) -> list[str]:
+    """Parity of each force of ``built.system`` on its own, on every conformer; returns the class names."""
+    system = built.system
+    names = [type(f).__name__ for f in system.getForces()]
+    failures = []
+    for index, name in enumerate(names):
+        alone = _force_alone(system, index)
+        for k, conformer in enumerate(conformers):
+            try:
+                assert_parity(alone, _bead_positions(source, conformer))
+            except AssertionError as error:
+                failures.append(f"force {index} ({name}), conformer {k}: {str(error)[:300]}")
+    assert not failures, "\n".join(failures)
+    return names
+
+
+def test_every_force_matches_openmm_on_every_conformer(villin, scored) -> None:
+    """Each force of the bead system (rama, contact, burial, beta, helical, electrostatics) equals Reference."""
+    _, conformers = villin
+    built, source, _, _ = scored
+    names = _assert_every_force_matches(built, source, conformers)
+    assert {
+        "CustomGBForce",
+        "CustomHbondForce",
+        "CustomCompoundBondForce",
+        "CustomBondForce",
+    } <= set(names)
+    assert names.count("CustomHbondForce") == 3  # beta terms 1, 2 and 3
+
+
+def test_spec_from_build_spec_equals_the_compiled_system(villin, scored) -> None:
+    """The ``build_spec`` spec on all-atom input equals ``system_spec`` of the bead system on bead positions."""
+    _, conformers = villin
+    built, source, _, spec = scored
+    reference = system_spec(built.system)
+    assert reference.source is None and spec.source is not None
+    real = source >= 0
+    for conformer in conformers:
+        e_input, f_input = native_energy_forces(spec, np.array(conformer))
+        e_bead, f_bead = native_energy_forces(reference, _bead_positions(source, conformer))
+        torch.testing.assert_close(
+            torch.tensor(e_input), torch.tensor(e_bead), **ENERGY_TOL, check_dtype=False
+        )
+        expected = np.zeros_like(f_input)
+        expected[source[real]] = f_bead[real]
+        torch.testing.assert_close(torch.tensor(f_input), torch.tensor(expected), **FORCE_TOL)
 
 
 def test_beads_come_from_the_all_atom_topology(villin, scored) -> None:
@@ -381,3 +446,40 @@ def test_parameters_dir_does_not_leak_into_the_next_config(villin, tmp_path) -> 
 
     assert path(_config(parameters_dir=str(tmp_path))) == str(tmp_path)
     assert path(_config()).endswith("openawsem/parameters")
+
+
+def _memory_spec(villin, tmp_path):
+    """``(built, source, spec, conformers)`` of villin with an associative-memory term from an absolute path."""
+    topology, conformers = villin
+    memory = tmp_path / "mem.pdb"
+    with open(memory, "w") as handle:
+        app.PDBFile.writeFile(topology, conformers[0] * unit.nanometer, handle)
+    config = _config(use_associative_memory=True, memory_pdbs=[str(memory)])
+    built, source, topology = _scoring_system(config, topology, conformers[1], None, True)
+    return built, source, _compile_spec(built, source, topology), conformers
+
+
+def test_associative_memory_force_matches_openmm(villin, scored, tmp_path) -> None:
+    """With an absolute ``memory_pdbs`` entry every force, the memory term included, equals Reference."""
+    built, source, spec, conformers = _memory_spec(villin, tmp_path)
+    names = _assert_every_force_matches(built, source, conformers)
+    base = [type(f).__name__ for f in scored[0].system.getForces()]
+    assert len(names) == len(base) + 1, "the memory term is one force beside the default ones"
+    for conformer in conformers:
+        e_omm, _ = _openmm_energy_forces(built.system, _bead_positions(source, conformer))
+        e, _ = native_energy_forces(spec, np.array(conformer))
+        torch.testing.assert_close(
+            torch.tensor(e), torch.tensor(e_omm), **ENERGY_TOL, check_dtype=False
+        )
+
+
+def test_batch_invariance_across_two_awsem_systems(villin, scored, tmp_path) -> None:
+    """Two AWSEM specs with different force lists collate, shuffle and evaluate as each alone."""
+    _, conformers = villin
+    _, _, with_memory, _ = _memory_spec(villin, tmp_path)
+    plain = scored[3]
+    assert {t.key for t in plain.terms} != {t.key for t in with_memory.terms}
+    assert_batch_invariance(
+        [plain, with_memory, plain],
+        [np.array(conformers[0]), np.array(conformers[2]), np.array(conformers[3])],
+    )
