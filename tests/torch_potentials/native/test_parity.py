@@ -165,5 +165,11 @@ def test_reference_places_virtual_sites():
     sub = subsystem(system, "HarmonicBondForce")
     assert sub.getNumForces() == 1 and sub.isVirtualSite(2)
     pos = np.array([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [5.0, 5.0, 5.0]])  # site row is stale
-    ((_, e, _),) = openmm_terms(sub, pos)
+    ((_, e, forces),) = openmm_terms(sub, pos)
     assert e == pytest.approx(0.5 * 100.0 * 0.1**2)
+    # The site's -10 kJ/mol/nm is spread half onto each parent; Reference also leaves it on the site's own
+    # row, which openmm_terms zeroes, as the native gradient has no component there.
+    np.testing.assert_allclose(
+        forces, [[5.0, 0.0, 0.0], [-5.0, 0.0, 0.0], [0.0, 0.0, 0.0]], atol=1e-9
+    )
+    assert_parity(sub, pos)

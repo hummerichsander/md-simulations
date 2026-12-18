@@ -372,6 +372,18 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     (`TwoParticleAverageSite`, `ThreeParticleAverageSite`, real parents) are compiled, which is all AWSEM uses;
     `CollatedSystem.virtual_sites` is one batch-wide dict with `ptr`-offset indices (no consumer read the old
     per-spec list).
+34. **Virtual-site rows in the parity harness** (A5 review), binding on every later `assert_parity` caller with
+    virtual sites: OpenMM 8.5.2's Reference platform spreads a site's force onto its parents and also leaves it on
+    the site's own row (a `TwoParticleAverageSite` with weights 0.5/0.5: of -10 kJ/mol/nm on the site, -5 goes to
+    each parent and the site row still reads -10), while the native gradient with respect to a site's row is identically zero, since the site is
+    placed from its parents. `openmm_terms` therefore zeroes the site rows of Reference's forces; parent rows are
+    compared unchanged, and a native leak into a site row still fails. This refines decision 19 (the subset keeps
+    its virtual sites, which OpenMM places) rather than changing it; `test_reference_places_virtual_sites` pins the
+    spread values and `assert_parity` on that system. Measured on villin's AWSEM bead system, each force alone on
+    all four conformers: parent rows within 4.0e-12 kJ/mol/nm of Reference with or without the zeroing, Reference's
+    site rows up to 6.3e3 kJ/mol/nm, native site rows exactly 0. A4's force parity
+    (`test_scoring_matches_openmm_energy_and_forces`) was real but did not go through the harness: it compares input-atom rows, which drops the
+    site rows the same way; before A5 no fixture system had a virtual site, so the harness had never met one.
 
 ## F. Foundation
 

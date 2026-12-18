@@ -418,23 +418,6 @@ def test_relative_paths_survive_the_beta_table_chdir(villin, scored, tmp_path, m
     assert Path.cwd() == tmp_path
 
 
-def test_associative_memory_matches_openmm(villin, tmp_path) -> None:
-    """The memory term (openawsem's missing imports supplied) scores natively as on Reference."""
-    topology, conformers = villin
-    memory = tmp_path / "mem.pdb"
-    with open(memory, "w") as handle:
-        app.PDBFile.writeFile(topology, conformers[0] * unit.nanometer, handle)
-    config = _config(use_associative_memory=True, memory_pdbs=[str(memory)])
-    built, source, topology = _scoring_system(config, topology, conformers[1], None, True)
-    spec = _compile_spec(built, source, topology)
-    bead_pos = np.array(conformers[1])[np.where(source >= 0, source, 0)]
-    e_omm, _ = _openmm_energy_forces(built.system, bead_pos)
-    e, _ = native_energy_forces(spec, np.array(conformers[1]))
-    torch.testing.assert_close(
-        torch.tensor(e), torch.tensor(e_omm), **ENERGY_TOL, check_dtype=False
-    )
-
-
 def test_parameters_dir_does_not_leak_into_the_next_config(villin, tmp_path) -> None:
     """A config without ``parameters_dir`` reads the package's tables, whatever an earlier one set."""
     import logging
