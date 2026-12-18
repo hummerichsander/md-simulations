@@ -103,13 +103,15 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
 
 `src/md_simulations/torch_potentials/native/` compiles an OpenMM `System` into torch terms and
 evaluates a heterogeneous batch of systems in one pass: `(B,)` energies, CPU or GPU, twice
-differentiable, equal to OpenMM force by force. Coverage is strict: a force without a kernel or a
+differentiable (eagerly), equal to OpenMM force by force. Coverage is strict: a force without a kernel or a
 periodic system raises `UnsupportedForceError` naming the class; nothing is dropped silently.
 
 - **Layout**: `spec.py` (`TermSpec`, `SystemSpec`, `system_spec`, `UnsupportedForceError`), `batch.py`
   (`Batch`, `CollatedSystem`, `collate`, `flatten`, `unflatten`), `pairs.py` (`pair_list`, cutoff
-  filtering in blocks), `registry.py`, `energy.py` (`energy(pos, collated)`), `geometry.py`
-  (`norm`, `angle`, `dihedral`, shared by kernels and `expressions/`), `virtual_sites.py`,
+  filtering in blocks, cached per collated group), `registry.py`, `energy.py` (`energy(pos, collated)`
+  and `energy_terms`, the per-force split keyed by `str(TermLabel)`), `geometry.py` (`norm`, `angle`,
+  `dihedral`, and `take`, through which every gather by a long index goes: `index_select`, never
+  `x[idx]`, whose backward sorts on CUDA), `virtual_sites.py`,
   `potential.py` (`NativePotential`, a `PotentialLike`), `expressions/` (own Lepton parser and
   compiler, no sympy, `Discrete*` tables) and `kernels/`.
 - **Kernel contract**: one module per force family in `native/kernels/`, found by
@@ -119,7 +121,9 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   class names), `from_force(force, system) -> list[TermSpec]` and `energy(pos, term, batch) -> (B,)`,
   and never offsets indices itself. A `TermSpec` carries `key` (kernel plus a hash of every per-force
   constant, so forces differing in an expression, table or cutoff evaluate in separate groups of one
-  pass), `indices`, `params`, `particle`, `pairs` and `meta`, float64 or long on the CPU.
+  pass), `indices`, `params`, `particle`, `pairs`, `meta`, float64 or long on the CPU, and `label`
+  (`TermLabel`, the OpenMM force it came from; never part of `key`). The expression compiler's
+  `select` is sync-free (both branches, `torch.where`): no `bool()`, `.item()` or `argmax` per call.
 - **Collation**: positions are flat `(ΣN, 3)` plus `ptr`; a group's `particle` tensors span the whole
   batch, zero for samples without it, so a kernel restricts any per-particle or all-pairs sum to
   `term.samples` (`pair_list(batch, exclude=..., samples=term.samples)`) and returns `(B,)` by
@@ -134,7 +138,9 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   the config says, `constraints="none"` to keep every bond a spring; an engine without it raises
   `NotImplementedError`) and never defaults a data root. `build_potential(backend="auto")` returns
   `NativePotential` for an AMBER implicit-solvent config and the ASE `Potential` otherwise;
-  `"native"` and `"ase"` force a route. `hydrogens="virtual"` wraps either in `MappedPotential`
+  `"native"` and `"ase"` force a route. `precision="mixed"` (pair kernels in float32 at
+  `CollatedTerm.dtype`) and `compile=True` (`torch.compile`, first derivatives only) are native-only and
+  raise `ValueError` on the ASE and CGSchNet routes; both default off. `hydrogens="virtual"` wraps either in `MappedPotential`
   (`mapped.py`) over the heavy atoms, with `HydrogenPlacement` (`hydrogens.py`) placing the hydrogens.
   CGSchNet specs come from `cgschnet/native.py`; AWSEM maps all-atom positions to its beads in
   `engines/awsem.py`, which also holds the openawsem 1.1.1 compatibility shims

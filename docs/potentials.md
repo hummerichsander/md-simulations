@@ -58,6 +58,8 @@ the two potentials are the engine's own energy. To score samples whose X-H bonds
 matching, the multiscale ala2 notebook), pass `constraints="none"` to `build_potential` or
 `build_spec`: it overrides the config's value for that call on either route, `None` (the default)
 keeps it, an unknown value raises, and an engine without the setting (AWSEM, CGSchNet) raises
+`ValueError`. `precision="mixed"` and `compile=True` (Mixed precision and `torch.compile` below) are
+native-route options: on the ASE route, also where `"auto"` falls back to it, and on cgschnet they raise
 `ValueError`. One difference remains: the native potential has no `.atoms` handle, so code that
 reads `pot.atoms` (the ASE `Atoms`) needs `backend="ase"`, or `isinstance(pot, Potential)`.
 
@@ -91,7 +93,8 @@ the heavy atoms; over the ASE route it raises `TypeError` naming `backend="nativ
 The one real limitation sits on the ASE path: you get first derivatives and nothing more. The
 engine is opaque to autograd, so `backward` reconstructs the gradient from the forces the
 engine reports, which means no Hessians and no double-backward. The native path and CGSchNet
-(below) are twice differentiable. The ASE path stays as the reference the native potential is
+(below) are twice differentiable (the native path eagerly, its default; under `compile=True` it gives
+first derivatives only). The ASE path stays as the reference the native potential is
 checked against and as the fallback for what has no kernel.
 
 Adding a force field means giving its engine a `scoring_system` (`OpenMMEngine.scoring_system`
@@ -343,7 +346,8 @@ energies and ~1e-4 relative on forces at float32
 
 `md_simulations.torch_potentials.native` compiles an OpenMM `System` into pure torch terms
 and evaluates a *heterogeneous* batch of systems in one pass: `(B,)` energies in kJ/mol,
-on CPU or GPU, differentiable twice, equal to OpenMM force by force on the Reference platform.
+on CPU or GPU, differentiable twice (eagerly; `compile=True` gives first derivatives only), equal to
+OpenMM force by force on the Reference platform.
 It covers every non-periodic `System` the AMBER engine builds (amber14 and amber19; vacuum, OBC2,
 GBn2), CHARMM36 in vacuum and the AWSEM engine's bead system, and CGSchNet evaluates behind the same
 batch interface. Out of scope: Martini, periodic systems, PME/Ewald and explicit solvent,
@@ -620,7 +624,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
 - **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None, compile=False, precision="double")` in
   `native/potential.py` binds a `SystemSpec` to the mdtraj `Topology` of its input atoms
   (`topology.n_atoms == spec.n_input`, else `ValueError`) and satisfies `PotentialLike`:
-  `(N, 3)` in gives a scalar, `(F, N, 3)` an `(F,)` energy in kJ/mol, differentiable twice, and
+  `(N, 3)` in gives a scalar, `(F, N, 3)` an `(F,)` energy in kJ/mol, differentiable twice (eagerly), and
   `unitcell_lengths`/`unitcell_angles` raise `NotImplementedError` (non-periodic). A frame is a
   sample, so `F` frames collate the spec `F` times; the collated batch is cached per
   `(F, device, dtype)` (the 8 most recent frame counts), so a repeated call collates nothing.

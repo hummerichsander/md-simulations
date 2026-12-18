@@ -343,7 +343,8 @@ def build_potential(
 
 
 def _require_native(route: str, *, precision: str | None, compile: bool) -> None:
-    """Raise ``ValueError`` for each native-only option (``precision="mixed"``, ``compile=True``) set on a non-native ``route``."""
+    """Raise ``ValueError`` naming a native-only option (``precision="mixed"``, ``compile=True``) set
+    on a non-native ``route``."""
     if precision not in (None, "double"):
         raise ValueError(
             f"precision={precision!r} is a native-potential option and does not apply to {route}; "
