@@ -113,9 +113,10 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
    P11 ─ P12                                                after P11's review: both edit energy.py, potential.py
    P12 ─ P13 ─ P14 ─ P15                                    serial (decision 42): all edit docs/potentials.md,
                                                             P14 and P12 energy.py, P15 and P12 build.py
+   P15 ─ P16                                                after P15 (CUDA test failures; decision 45)
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12 P13 P14 P15.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12 P13 P14 P15 P16.
 
 ## Decisions taken; say if you want otherwise
 
@@ -586,6 +587,15 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     stays: an `index_put` without accumulate on long pair indices, which needs no sort and carries no gradient,
     so it is outside decision 42 (b). The review checked `take`'s double backward (`IndexAddBackward0`, whose
     source gradient is an `index_select`; `gradgradcheck` passes for 1-D and `(k, M)` indices and `dihedral`).
+
+45. **CUDA test failures: constants are made on the device, the out-of-int-range table index is not tested** (your
+    decision, from the user's CUDA run at `7c9c0cf`). (a) `_tensor` in `expressions/compile.py` built every numeric
+    literal with `torch.tensor(x, dtype=..., device=...)`, a host-to-device copy on every call on CUDA (and what the
+    sync-debug test of P13 caught); a constant is now created on the device without a host copy. (b) OpenMM
+    converts a discrete-table index to a C++ `int`; for `1e30` that conversion is undefined behaviour (arm64
+    saturates to `INT_MAX`, the top end; x86_64 gives `INT_MIN`, the bottom end). The native lookup clamps to the
+    top end on every platform, which stays; the parity test drops that point and the docs say the OpenMM side is
+    undefined. Rejected: mimicking either platform's result (it is not defined behaviour to copy).
 
 ## F. Foundation
 
@@ -1433,6 +1443,69 @@ Lines at `ff52e5c`; P12 changes only `_native_gap`'s message in `build.py`. Deci
 4. docs/potentials.md: the CUDA table of decision 42 (s/step and peak MiB at B = 64/256 for float64, mixed,
    float32 and both compiled rows, ASE row, max |dE|), the first-step cost, and "the default stays off"; replace the
    compile section's "On the CPU compilation does not pay" with decision 43's re-measured CPU numbers.
+
+### P16. CUDA test failures: device-side constants and the out-of-int-range table index (sonnet + review) — real data
+
+Lines at `7c9c0cf`. Decision 45. Evidence, from the user's run on Linux x86_64, RTX 4060, torch 2.13+cu130
+(`.venv/bin/pytest -q tests/torch_potentials/native/test_expressions.py -rs`, 3 failures):
+(1) `test_select_runs_under_cuda_sync_debug_mode` raised "called a synchronizing CUDA operation" at
+`expressions/compile.py:41` in `_tensor`, `torch.tensor(x, dtype=like.dtype, device=like.device)`, for the literal
+`0` of `select(x, 1/x, 0)` (via `_guarded`, l. 289). Every numeric literal of every compiled expression is a
+host-to-device copy per call on CUDA, so this is a performance bug for all expressions with constants.
+(2, 3) `test_discrete_table_clamps_like_openmm[1]` and `[2]` (l. 738) fail only at the point 1e30 (index 6): OpenMM
+converts the index to a C++ int, which is undefined behaviour for 1e30; arm64 (the Mac, where E6 was verified)
+saturates to `INT_MAX` (top end), x86_64 gives `INT_MIN` (bottom end). The native lookup clamps to the top end on
+every platform.
+
+- **Touches:** `src/md_simulations/torch_potentials/native/expressions/compile.py` (`_tensor` 35–41, its callers
+  `_unary`/`_binary` 44–51 and `_evaluate` 254–269, `_guarded` 289, `CompiledExpression.__call__` 324),
+  `src/md_simulations/torch_potentials/native/expressions/tables.py` (`lookup` 70–87, the scalar argument l. 74),
+  `src/md_simulations/torch_potentials/native/kernels/cmap.py` (`energy` l. 105, `torch.as_tensor(..., device=)`
+  per call), other `native/` files only if the audit finds a per-call host transfer on device data,
+  `tests/torch_potentials/native/test_expressions.py` (`test_discrete_table_clamps_like_openmm` 730–742, new
+  test beside the `select` tests), `docs/potentials.md` (discrete tables, l. 594–600).
+- **Read:** decisions 22, 42 (a), 43; `tests/torch_potentials/native/test_expressions.py` (the P13 sync test and
+  its patching helper, `test_select_runs_under_cuda_sync_debug_mode`).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`; `.venv/bin/python
+  examples/torch_potentials/benchmark_native.py --device cpu --repeats 2` (mixed precision) and the same with
+  `--compile`, before and after, back to back; `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full
+  `.venv/bin/pytest -q` before committing. The CUDA sync-debug test and the full `tests/torch_potentials` run on
+  CUDA are the user's.
+- **Done:** all existing tests pass unchanged apart from the removed `1e30` point; a CPU-side test fails on the old
+  code and passes on the new one: it patches `torch.tensor` (and `torch.as_tensor`) to raise, evaluates a
+  compiled expression with constants (`select(x, 1/x, 0)`, `2*x + 1`, `x^2`, a `min`/`max` with a literal) after
+  one warm-up call, and a discrete-table lookup with a float argument, and none of them calls the patched
+  functions (CPU has no copy to see, so the call itself is the evidence); a constant is created on the input's
+  device (`like.new_full(...)`, `torch.full_like` or a Python scalar where the torch op takes one, optionally cached
+  per (value, dtype, device)); the audit of the per-call paths of `native/` (kernels, geometry, pairs, energy,
+  batch, potential) for `torch.tensor(..., device=...)`, `.item()`, `bool(tensor)`, `.tolist()`, `.cpu()` fixes
+  each that runs per call on device data and the commit message lists what remains and why (for example the
+  batch-time `pair_list`/`chunk_bounds` syncs that a cached plan skips); the clamp test no longer uses `1e30`
+  (the other out-of-range points stay) and its docstring says why; docs/potentials.md (discrete tables) states that
+  an index beyond the int range is undefined in OpenMM and platform-dependent there, while the native lookup
+  clamps; the CPU benchmark before/after (mixed, eager and `--compile`) is recorded in the commit message.
+- **Risks:** a constant of the wrong dtype (a float32 or mixed-precision `like` given a float64 constant promotes
+  the result) -> a test with a float32 and a float64 `like` asserts the result dtype; the gradient of an
+  expression through a constant (`x^2`, `2*x`) and a double backward -> the existing gradient and double-backward
+  tests; a constant cached across `torch.compile` calls, or across devices -> the existing `test_compile.py` cases
+  and a key of (value, dtype, device); a `like` that is an integer tensor (a table index) -> the discrete-table
+  tests.
+- **Stop if:** an existing test needs a changed tolerance or expectation, or the audit finds a per-call sync that
+  needs a change to the `Batch` or `CollatedTerm` structure.
+
+1. `compile.py`: `_tensor(x, like)` returns a 0-dim tensor of `like`'s dtype and device made on the device
+   (`like.new_full((), x)`), not by a host copy; with `like` `None` it stays `torch.tensor(x, dtype=float64)`.
+   Docstring says why. Keep the broadcasting and gradient behaviour of today (a constant has no gradient).
+2. `tables.py`: the float argument of `lookup` becomes a tensor made without a host copy of the device of the other
+   arguments (or of `values` when all are floats); `cmap.py`'s `energy` takes its `coeff` through a per-(dtype,
+   device) cache or `meta`'s tensor `.to(...)`, not `torch.as_tensor(...)` of a host array per call.
+3. Audit: `rg -n 'torch\.(as_)?tensor\(|\.item\(\)|bool\(|\.tolist\(\)|\.cpu\(\)'
+   src/md_simulations/torch_potentials/native` and sort each hit as build-time, per-batch (cached) or per call on
+   device data; fix the last kind.
+4. Tests as Done says: the no-`torch.tensor` test is a helper beside P13's sync helper, not a fixture; the clamp
+   test drops `1e30` from `out_of_range` and says in its docstring that OpenMM's result there is undefined (arm64
+   saturates high, x86_64 low).
+5. docs/potentials.md as Done says; record the CPU benchmark before/after in the commit message.
 
 ## Z. Close
 
