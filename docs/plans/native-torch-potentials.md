@@ -43,6 +43,7 @@ Run a ticket with `/run-ticket docs/plans/native-torch-potentials.md <ID>` in a 
 | 8 | In a mixed CGSchNet batch a prior term empty for the last samples returns fewer than B energies | mlcg `QuarticBonds` scatters without `dim_size` (`prune_empty_terms`, `cgschnet/potential.py` 123) | code | C6 |
 | 9 | `CGSchNetPotential` on several frames of a model with `excluded_order > 1` gets every frame after the first wrong: frames [171.70, 184.14] vs singles [171.70, 184.90] kJ/mol | `_static_batch` (`cgschnet/potential.py` 499–537) offsets the neighbour lists per frame but copies the template's mlcg 0.3.0 `excluded_pairs` once, so every frame excludes frame 0's indices | reproduced (C6 review, mlcg 0.3.0 from uv's cache, `pyg_lib` radius stubbed) | C7 |
 | 10 | The native path is 4–10x slower than ASE (OpenMM CUDA) on a consumer GPU and near OOM at B = 256 in float64; float32 helps less than 2x | every call rebuilds all pairs (`pair_list`, `pairs.py` 30–107: `torch.unique`, `isin`, `argsort`) and materialises them (decision 11); float64 is not the main cost | real data (user's cluster run, decision 37) | P9, P10, P11 |
+| 11 | On CUDA after P9–P11 the native path is still 2–3x slower than ASE at B = 64/256 (mixed 0.063 vs 0.029 s/step at B = 64); gathers and scatters take ~40 % of the float64 B = 64 profile, ~26 % of it the gathers' backward (`index_put` with a sort) and compile stops at `select` | `x[idx]` gathers back-propagate through `index_put_(accumulate=True)`; `_select` syncs (`bool(mask.any())`) and guards with `argmax` per call | real data (user's CUDA run, decision 42) | P13, P14, P15 |
 
 ## Brief
 
@@ -110,9 +111,11 @@ F5 ─ F6 ─ F7 ─┬─ K5   K6   K7 ─ K8                       parallel ke
    P7 ─ P8                                                  after C7 (benchmark options)
    P8 ─ P9 ─ P10 ─ P11                                      serial: all edit the pair kernels (decision 37)
    P11 ─ P12                                                after P11's review: both edit energy.py, potential.py
+   P12 ─ P13 ─ P14 ─ P15                                    serial (decision 42): all edit docs/potentials.md,
+                                                            P14 and P12 energy.py, P15 and P12 build.py
 ```
 
-The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12.
+The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 C6 A4 A5 P6 P7 Z3 C7 P8 P9 P10 P11 P12 P13 P14 P15.
 
 ## Decisions taken; say if you want otherwise
 
@@ -527,6 +530,40 @@ The run order is F5 F6 F7 K5 K6 K7 K8 E5 E6 E7 E8 E9 E10 E11 F8 P5 P5b V5 V6 C5 
     by under 10% either way, measured); the near-clash conformer is held to a relative tolerance (measured 9.1e-7,
     asserted 2e-6); CPU timings of float64 and mixed run back to back and `compile=True` with mixed (agrees with
     eager mixed to 1.5e-5 kJ/mol) are in docs/potentials.md.
+42. **After the CUDA run: a sync-free `select`, `index_select` gathers, `compile=` on `build_potential`** (your
+    decision, after the user's CUDA run of P9–P11), binding on P13–P15. Measured on the RTX 4060 (8 GB), mixed
+    ala2/villin AMBER14+OBC2 (`CutoffNonPeriodic`, 1.0 nm, decision 38), native s/step at B = 64 / 256 (ASE
+    0.029 / 0.112), peak MiB in brackets: float64 0.088 / 0.360 (1463 / 5854); mixed 0.063 / 0.265 (895 / 3569);
+    float32 0.052 / 0.230 (805 / 3215); mixed + compile 0.046 / 0.183 (682 / 2715); float32 + compile 0.037 /
+    0.150 (642 / 2563). The compiled first step takes 11–36 s (B = 1, 64). Max |dE| vs ASE: mixed ~9e-3 kJ/mol,
+    as float64 (ASE itself rounds to float32), float32 ~0.2. Float64 CUDA profile at B = 64 (260 ms over 3
+    steps): elementwise ops (mul 20 %, div, sub, add, neg, pow, vector_norm) over 50 %; the gathers' backward
+    next: `_index_put_impl_` 14 %, `indexing_backward` kernels ~9 %, `index` 7.7 %, `index_add` 5.8 %, and the
+    radix sort (3.3 %) left over is index_put's (the backward of `x[idx]` is `index_put_(accumulate=True)`, which
+    sorts its indices on CUDA); `bincount` ~2 %. `torch.compile` reports a graph break at
+    `expressions/compile.py:296`, `_select`'s `bool(mask.any())` (decision 22's per-call host sync), and the P9
+    review saw the guard's `argmax` (compile.py ~285) take ~6 % of the B = 64 CPU time. Consequences, in this
+    order: (a) **P13:** `select` becomes sync-free: both branches are always evaluated, each with the entries it
+    does not choose replaced by a fixed fallback (1.0) before evaluation and the result picked by `torch.where`,
+    so no `bool()`, `.item()` or `argmax` runs per call. Gradient safety does not rest on the fallback being a
+    regular point: the input-side `where` passes no cotangent to an unchosen entry, so first and second
+    derivatives stay NaN-free even at a singular fallback (reproduced on CPU for `1/x`, `sqrt(x-1)`, `log(x-1)`
+    with fallback 0 and 1). A discarded branch may be non-finite in the forward on its unchosen entries; the
+    only visible cost is that `torch.autograd.detect_anomaly` can flag it. Rejected: keeping "the first chosen
+    entry" without `argmax` (still a gather per variable per call), and a per-branch regular point found at
+    compile time (needs a solver for each expression; not worth it once gradients are safe anyway). This
+    supersedes decision 22's host sync and the sync-free `select` half of 39 (b). (b) **P14:** gathers of
+    positions and per-particle or per-term values by a long index use `index_select` (backward `index_add`, no
+    sort) through one helper, `geometry.take(x, index)`; integer bookkeeping (pair lists, owners,
+    `term_batch[...]`) and `virtual_sites`' non-accumulating `index_put` stay. (c) **P15:** `build_potential(...,
+    compile=False)` passes the flag to `NativePotential` (inside a `MappedPotential` too) and raises
+    `ValueError` on the ASE and CGSchNet routes, as `precision` does; this settles 39 (c). The default stays
+    off: compile helps on CUDA (mixed 0.063 -> 0.046 s/step at B = 64) but costs 11–36 s up front and gives
+    first derivatives only. (d) Out of scope: the single-structure cost (native ~5 ms at B = 1 against OpenMM's
+    0.2–0.3 ms) is launch overhead of many small kernels per group, which only a fused pair kernel or CUDA
+    graphs over a fixed pair count would remove; that is issue #3, and the `pair_list` graph break stays
+    (`torch.compiler.disable`) for the same reason. The defaults (float64, eager) are unchanged; switching the
+    default precision to mixed is the user's call after P13–P15.
 
 ## F. Foundation
 
@@ -1245,6 +1282,135 @@ Lines at `8f0f22f`. Runs after P11's review. No kernel, default or existing resu
    groups (NativePotential.energy_terms(groups=...) selects them)"; the routing stays.
 7. `__init__.py` exports `TermLabel` and `energy_terms`; docs/potentials.md as Done says, with a short example.
 
+### P13. Sync-free `select` (sonnet + review) — real data
+
+Lines at `ff52e5c`; P12 does not touch `expressions/`, but it moves docs/potentials.md lines. Decision 42 (a).
+
+- **Touches:** `src/md_simulations/torch_potentials/native/expressions/compile.py` (module docstring 1–7,
+  `_guarded` 270–287, `_select` 290–299), `tests/torch_potentials/native/test_expressions.py` (`test_select`
+  250–256, `test_select_gradient_finite` 457–472, `test_select_gradient_all_or_none_selected` 474–480; new
+  tests beside them), `tests/torch_potentials/native/test_compile.py` (one graph-break test), `docs/potentials.md`
+  (the `select` sentence of the expressions bullet l. 512–516; the benchmark paragraph l. 126–131 naming the
+  `argmax`; the compile section's "host syncs of the guarded `select`" l. 173–174).
+- **Read:** decisions 22, 39, 42; `tests/torch_potentials/native/test_compile.py` (`_compile_runs` 25–32,
+  `test_villin_kernels_stay_under_the_recompile_limit` 159–173).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`; `.venv/bin/python
+  examples/torch_potentials/benchmark_native.py --device cpu --repeats 2` and the same with `--compile`, before
+  and after; `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before
+  committing.
+- **Done:** every existing expression, parity, double-backward and compile test passes unchanged; a new test
+  evaluates a `select` expression with a vector condition (`OBC2_I` of the test module, and `select(x, 1/x, 0)`)
+  with `torch.Tensor.__bool__`, `torch.Tensor.item` and `torch.argmax` monkeypatched to raise, and passes; where
+  CUDA exists the same runs under `torch.cuda.set_sync_debug_mode("error")` (skipped otherwise, with a reason);
+  a test in `test_compile.py` shows a `CompiledExpression` with a vector `select` compiles with
+  `torch._dynamo.explain(...)` reporting `graph_break_count == 0` (skipped where `torch.compile` cannot run);
+  `test_select_gradient_finite` gains the OBC2/GBn2 `I` expression at points on both sides of
+  `r + sr2 = or1` and at `r = sr2` (first and second derivatives finite); docs/potentials.md states the new
+  rule (both branches evaluated, unchosen entries at 1.0, no host sync) and records the CPU benchmark before/after
+  (eager and `--compile`) with date and machine; the CUDA run is the user's.
+- **Risks:** a singular fallback giving a NaN gradient at second order → the existing `test_select_gradient_finite`
+  cases (`1/x`, `sqrt(x-1)`, `log(x-1)`) at `create_graph=True`, plus one whose fallback point 1.0 is itself
+  singular (`select(step(x-2), 1/(x-1), 0)` at x = 0). A branch reading a variable of another shape than the
+  condition (a per-term parameter beside a per-pair `r`, a scalar global) → replace only variables with more than
+  one element, broadcast against the mask as today; `test_select` and the GB parity cases. A condition that is a
+  Python number (`select(1, x, y)`) → choose in Python, no tensor; `test_select`'s third case.
+- **Stop if:** any existing test needs a changed tolerance or expectation, or a parity case goes NaN.
+
+1. `_guarded(node, mask, ctx)`: keep its signature; for each free name whose value is a tensor with more than one
+   element, `env[name] = torch.where(mask.expand(shape), full, full.new_ones(()))` (shape as today). No
+   `argmax`, no reads of the mask's values. Rewrite its docstring: the input-side `where` gives an unchosen entry
+   a zero cotangent at every order, so the fallback need not be regular; the forward may be non-finite there and
+   is discarded.
+2. `_select(node, ctx)`: evaluate the condition; if it is not a `Tensor`, return the chosen branch's
+   `_evaluate` (Python, no sync). Otherwise always `torch.where(mask, _guarded(a, mask, ctx), _guarded(b, ~mask,
+   ctx))`, broadcast to `torch.broadcast_shapes` of the three; the `numel() == 1` and the `any`/`all` branches
+   go. Docstring: no host sync.
+3. Module docstring and docs: decision 22's "a host sync per `select`" is gone; note that
+   `torch.autograd.detect_anomaly` may flag a discarded branch.
+4. Tests as Done says; the sync test is a helper in `test_expressions.py` (a context manager patching the three
+   names), not a fixture. `test_select_gradient_all_or_none_selected`'s docstring ("evaluates one branch only")
+   may be reworded; its assertions stay.
+5. Record in the commit message how many graph breaks `custom_gb.energy` shows under `torch._dynamo.explain` on
+   the ala2 OBC2 fixture before and after (the `pair_list` break stays, decision 42 (d)).
+
+### P14. `index_select` gathers (sonnet + review) — real data
+
+Lines at `ff52e5c`; P12 moves `energy.py` (the `source` gather, l. 116 here). Decision 42 (b).
+
+- **Touches:** `src/md_simulations/torch_potentials/native/geometry.py` (new `take`; `dihedral` 30–32),
+  `src/md_simulations/torch_potentials/native/kernels/bonded.py` (`energy` 84–102: l. 88, 91),
+  `kernels/custom_bonded.py` (`_geometry` 108–115), `kernels/custom_compound.py` (`energy` 100–112: l. 109),
+  `kernels/custom_gb.py` (`_gather` 153–166: l. 165; `pairs` l. 211), `kernels/custom_hbond.py` (`energy`
+  241–268: l. 258, 261, 262, 264), `kernels/custom_nonbonded.py` (`energy` 171–215: l. 199, 207),
+  `kernels/nonbonded.py` (`energy` 125–151: l. 142, 143, 149), `src/md_simulations/torch_potentials/native/energy.py`
+  (`energy`: `pos[collated.source.clamp(min=0)]`), `src/md_simulations/torch_potentials/native/virtual_sites.py`
+  (`place_virtual_sites` 78–85: the `x[sites["parents"]]` gather), `tests/torch_potentials/native/test_batch.py`
+  (new profiler test beside P9's), `docs/potentials.md` (benchmark paragraph; Kernels bullet).
+- **Read:** decisions 23, 41, 42; P9's section (its profiler helper in `test_batch.py`);
+  `src/md_simulations/torch_potentials/hydrogens.py` l. 43 (the `index_select` precedent).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native -rs`; `.venv/bin/python
+  examples/torch_potentials/benchmark_native.py --device cpu --repeats 2` before and after;
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before committing.
+- **Done:** every parity, double-backward, batch-invariance, precision and compile test passes unchanged; no
+  `pos[`/`x[` advanced-indexing gather of a differentiable tensor is left in `native/` (`rg -n 'pos\['` over
+  `src/md_simulations/torch_potentials/native` lists only no-grad code, i.e. `pairs.py`'s cutoff selection); a new
+  test runs forward and backward of `energy()` under `torch.profiler` (CPU) on the ala2 OBC2 fixture (`nonbonded`
+  + `custom_gb`, cutoff) and on a `custom_nonbonded` fixture, B = 4, and asserts no op name contains `index_put`
+  or `sort` (with P9's cache warm, i.e. on the second pass); docs/potentials.md records the CPU benchmark
+  before/after with date and machine; the CUDA run is the user's.
+- **Risks:** a 2-D index (`(k, M)` atoms, `(V, 3)` parents) passed whole → `take` flattens and reshapes, pinned
+  by a unit test of `take` against `x[index]` for 1-D and 2-D indices and by AWSEM's virtual-site parity. Sums in
+  another order moving a parity case past decision 5's tolerances → none expected (`index_add` of the same terms);
+  stop if one does. A gather of a computed value inside `custom_gb` (differentiable, `(N,)`) → covered by the GB
+  parity and double-backward cases.
+- **Stop if:** the profiler test still sees `index_put` or `sort` from code outside **Touches**, or a gather needs a
+  non-long or non-contiguous index (report it).
+
+1. `geometry.take(x: Tensor, index: Tensor) -> Tensor`: rows of `x` along dim 0 at a long `index` of any shape,
+   `x.index_select(0, index.reshape(-1)).reshape(*index.shape, *x.shape[1:])`; docstring: its backward is
+   `index_add` (no sort), unlike `x[index]`'s `index_put` with accumulate.
+2. Replace each listed gather of positions, parameters and computed values by `take(...)`; `dihedral` uses it.
+   Integer bookkeeping (`term_batch[...]`, `particle_batch[i]`, pair and owner arrays) and the no-grad distance
+   selection in `pairs.py` stay as they are; `virtual_sites`' `index_put` (no accumulate) stays.
+3. The profiler test reuses P9's helper that collects `prof.key_averages()` names.
+4. docs/potentials.md: one sentence in the Kernels bullet (gathers use `index_select`, why) and the benchmark rows.
+
+### P15. `compile=` on `build_potential` (sonnet + review) — real data
+
+Lines at `ff52e5c`; P12 changes only `_native_gap`'s message in `build.py`. Decisions 39 (c) and 42 (c).
+
+- **Touches:** `src/md_simulations/torch_potentials/build.py` (`build_potential` 236–336: signature, docstring,
+  the native call 310–319; `_require_native_precision` 339–345; `_build_native_potential` 391–429, the
+  `NativePotential(...)` call l. 426), `tests/torch_potentials/native/test_compile.py` (new test),
+  `docs/potentials.md` (compile section l. 133–179, "To try it" l. 177–179; `NativePotential` bullet l. 532–546).
+- **Read:** decisions 39, 41, 42; `tests/torch_potentials/native/test_precision.py`
+  (`test_build_potential_takes_precision_on_the_native_route_only` 211–235, the config pattern to copy).
+- **Check:** `.venv/bin/pytest -q tests/torch_potentials/native/test_compile.py
+  tests/torch_potentials/native/test_precision.py tests/torch_potentials/native/test_potential.py -rs`;
+  `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; the full `.venv/bin/pytest -q` before committing.
+- **Done:** `build_potential(..., compile=False)` exists, keyword-only after `precision`; a test builds the ala2
+  OBC2 config with `compile=True` and asserts the returned `NativePotential` evaluates compiled (its `_compile` is
+  true) and, with `hydrogens="virtual"`, that the `MappedPotential`'s `inner` does; `compile=True` with
+  `backend="ase"`, with `"auto"` falling back to ASE (explicit solvent, as `test_potential.py`'s case) and on the
+  CGSchNet route raises `ValueError` naming `compile`; the default builds an eager potential; docs/potentials.md
+  documents the option, the default, that second derivatives raise under it, the first-step cost (11–36 s on the
+  user's RTX 4060) and decision 42's CUDA table, and drops "`build_potential` does not pass it on".
+- **Risks:** the ASE fallback under `"auto"` silently ignoring `compile=True` → the explicit-solvent case above.
+  The flag reaching `NativePotential` but not through `MappedPotential` → the `hydrogens="virtual"` case. A
+  compiled test that compiles for minutes → assert the flag, do not evaluate a batch (the existing compile tests
+  already evaluate).
+- **Stop if:** passing the flag needs a change to `NativePotential` or `MappedPotential` themselves.
+
+1. `build_potential(..., compile: bool = False)`; docstring `:param compile:` as `NativePotential`'s plus "first
+   derivatives only; the first call compiles (seconds to a minute)".
+2. Generalise `_require_native_precision` into `_require_native(route, *, precision, compile)` raising one
+   `ValueError` per offending option (messages keep `precision=...`, new `compile=True is a native-potential
+   option ...`); call it where `_require_native_precision` is called today (CGSchNet and ASE routes).
+3. `_build_native_potential(..., compile: bool = False)` passes it to `NativePotential`; `_map_hydrogens` wraps
+   that instance as today.
+4. docs/potentials.md: the CUDA table of decision 42 (s/step and peak MiB at B = 64/256 for float64, mixed,
+   float32 and both compiled rows, ASE row, max |dE|), the first-step cost, and "the default stays off".
+
 ## Z. Close
 
 ### Z3. Docs and CLAUDE.md (sonnet) — code — **done**
@@ -1283,6 +1449,10 @@ Lines at `8f0f22f`. Runs after P11's review. No kernel, default or existing resu
 - That every kernel's `from_force` returns at most one `TermSpec` per force (read in the code at `8f0f22f`, the
   bonded kernel included; P12 stops if not) and that the AWSEM villin system has at most
   32 forces, so `openmm_terms` can isolate each (P12 checks both first).
+- P13–P15's speed-ups on CUDA (the tickets measure on the Mac CPU; the CUDA run is the user's), and that a
+  sync-free `select` removes `custom_gb`'s `select` graph break under `torch.compile` (P13 counts the breaks).
+- That no other op of the native backward sorts or calls `index_put` once the gathers use `index_select` (P14's
+  profiler test decides).
 
 ## Open questions
 
@@ -1290,3 +1460,5 @@ Lines at `8f0f22f`. Runs after P11's review. No kernel, default or existing resu
   decision 36.
 - After P12: should `build_potential(groups=...)` take the native route instead of falling back to ASE
   (decision 40 keeps today's routing)?
+- After P13–P15 and the user's CUDA run: should `precision="mixed"` (or `compile=True`) become a default
+  (decision 42 keeps float64 and eager)?
