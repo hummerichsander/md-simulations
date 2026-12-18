@@ -11,7 +11,10 @@ Run with::
 
 ``--device cuda`` runs the native path on the GPU and adds a peak-memory column; the ASE path
 always runs on the CPU. ``--dtype float32`` runs the whole native evaluation (positions and
-collated parameters) in single precision, the ASE path stays float64. ``--profile`` runs a few
+collated parameters) in single precision, the ASE path stays float64; ``--dtype mixed`` keeps
+float64 positions and evaluates the four pair kernels in float32 from float64 distances
+(``collate(..., pair_dtype=torch.float32)``, the ``NativePotential(precision="mixed")`` mode).
+``--profile`` runs a few
 native steps of one batch (``--profile-batch``) under ``torch.profiler`` after the table and prints
 the heaviest ops; ``--trace PATH`` also writes a Chrome trace. ``--compile`` evaluates the native
 path through ``torch.compile`` (``energy(..., compile=True)``, an experiment) and adds the first
@@ -160,9 +163,10 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=3, help="timed steps per batch size")
     parser.add_argument(
         "--dtype",
-        choices=("float64", "float32"),
+        choices=("float64", "float32", "mixed"),
         default="float64",
-        help="floating dtype of the native path's positions and parameters",
+        help="floating dtype of the native path's positions and parameters; mixed = float64 "
+        "positions with float32 pair kernels",
     )
     parser.add_argument(
         "--compile",
@@ -185,7 +189,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.trace and not args.profile:
         parser.error("--trace needs --profile")
-    dtype = getattr(torch, args.dtype)
+    mixed = args.dtype == "mixed"
+    dtype = torch.float64 if mixed else getattr(torch, args.dtype)
+    pair_dtype = torch.float32 if mixed else None
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise SystemExit("--device cuda requested but torch sees no CUDA device")
@@ -229,7 +235,9 @@ def main() -> None:
         for size in BATCH_SIZES:
             batch_names = names[:size]
             batch_coords = coords[:size]
-            collated = collate([specs[n] for n in batch_names], device=device, dtype=dtype)
+            collated = collate(
+                [specs[n] for n in batch_names], device=device, dtype=dtype, pair_dtype=pair_dtype
+            )
             flat = torch.as_tensor(np.concatenate(batch_coords), dtype=dtype, device=device)
 
             t_ase, e_ase, _ = _timed(
@@ -253,7 +261,9 @@ def main() -> None:
 
         if args.profile:
             size = args.profile_batch
-            collated = collate([specs[n] for n in names[:size]], device=device, dtype=dtype)
+            collated = collate(
+                [specs[n] for n in names[:size]], device=device, dtype=dtype, pair_dtype=pair_dtype
+            )
             flat = torch.as_tensor(np.concatenate(coords[:size]), dtype=dtype, device=device)
             _profile(flat, collated, device, args.trace, args.compile)
 

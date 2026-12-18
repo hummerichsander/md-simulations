@@ -102,9 +102,9 @@ that. Working examples live in `examples/torch_potentials/`. `benchmark_native.p
 the native path on a mixed ala2/villin AMBER14+OBC2 batch at B = 1, 64 and 256 (forward plus backward,
 per step); it reports the times only, with no threshold. Its options: `--device {cpu,cuda}` runs the
 native path on a GPU (the ASE path stays on the CPU) and adds a peak-memory column; `--repeats N` sets
-the timed steps per batch size; `--dtype {float64,float32}` (default float64) runs the native positions
-and collated parameters in that dtype, the table header states it and `max |dE|` still compares against
-ASE; `--profile` runs three native steps of one batch (`--profile-batch {1,64,256}`, default 64) under
+the timed steps per batch size; `--dtype {float64,float32,mixed}` (default float64) runs the native positions
+and collated parameters in that dtype (`mixed` is float64 positions with the four pair kernels in float32, see
+Mixed precision below), the table header states it and `max |dE|` still compares against ASE; `--profile` runs three native steps of one batch (`--profile-batch {1,64,256}`, default 64) under
 `torch.profiler` after the table and prints the 25 ops with the most self device time (self CPU time on
 cpu), and `--trace PATH` also writes a Chrome trace. Without `--profile` the table is unchanged.
 `--compile` evaluates the native path through `torch.compile` (`energy(..., compile=True)`, below), states it in
@@ -178,6 +178,39 @@ stays off; whether it becomes the default is decided after the CUDA run.
 To try it outside the benchmark, build the native potential directly:
 `NativePotential(build_spec(config, top), top, compile=True)` with an mdtraj `top`; `build_potential` does not take a
 `compile` argument while this is an experiment (decision 39).
+
+#### Mixed precision (P11, decision 37)
+
+`NativePotential(..., precision="mixed")` and `build_potential(..., precision="mixed")` evaluate the four pair
+kernels (`nonbonded`, `custom_nonbonded`, `custom_gb`, `custom_hbond`) in float32 from float64 distances, as
+OpenMM's mixed mode does; every other kernel, the positions and every sum stay float64. The default is
+`"double"` (`build_potential`'s `None` means the same) and changes nothing: every cast below is then a no-op, so
+decision 5's parity tolerances (energies `rtol=1e-7, atol=1e-6`, forces `rtol=1e-6, atol=1e-5`) are a statement
+about `"double"` only. Mixed is an accuracy-for-memory trade, not a parity mode.
+
+- **Mechanism.** `collate(specs, device, dtype, pair_dtype=torch.float32)` casts the floating `particle` and
+  `params` tensors of the groups in `batch.PAIR_KERNELS` to `pair_dtype` (`meta` tables follow the parameters'
+  dtype at evaluation); other groups and the positions keep `dtype`. A pair kernel takes distances in
+  `pos.dtype` (float64) from `pos[i] - pos[j]`, casts them to its parameters' dtype
+  (`CollatedTerm.parameter_dtype`), runs the pair expression in it and casts each pair energy back to `pos.dtype`
+  before the `index_add`, so a large coordinate offset costs no float32 digits and the `(B,)` totals, `custom_gb`'s
+  computed values and, through autograd's gathers, the forces accumulate in float64. `custom_hbond` takes the
+  coordinates of each pair relative to its donor's first particle in float64 before casting (its expression reads
+  only distances, angles and dihedrals). Double backward works: the casts are differentiable.
+- **Constraints.** `precision="mixed"` needs the evaluation dtype float64 (`ValueError` naming the option for
+  float32 positions, `to(dtype=float32)` or `dtype=float32`); `build_potential(precision="mixed")` raises
+  `ValueError` where the route is not native (`backend="ase"`, an `"auto"` fallback to ASE, `cgschnet`, which
+  has no such option). The precision is fixed per `NativePotential`, so it is not in the batch cache key.
+- **Measured error** (`test_precision.py`, Apple M3 CPU, mixed against double on the input and its two 0.02 nm
+  Gaussian perturbations of each fixture; the near-clash conformer is left out, its energies reach 1e9 kJ/mol where
+  float32's relative 6e-8 is no usable absolute error): energies at most 3.2e-3 kJ/mol (villin GBn2; below the 0.02
+  target and an order below float32's 0.2), forces at most 2.4e-2 kJ/mol/nm on forces up to 1e5 (villin). Per
+  system the largest `|dE|` is 3e-5 (ala2 vacuum), 1e-4 (ala2 OBC2, cutoff with switch), 1.1e-3 (villin vacuum, amber19),
+  7.9e-4 (villin charmm36), 2.8e-3 (villin OBC2), 3.2e-3 (villin GBn2) and 4e-6 kJ/mol (AWSEM beads), and a
+  256-sample ala2 batch gives 1e-4. The asserted tolerances are those maxima rounded up: 0.004 kJ/mol on energies
+  and 0.03 kJ/mol/nm on forces.
+- **Cost.** The benchmark's `--dtype mixed` reports the timing (the header says `dtype=mixed`); the CUDA numbers
+  come from the cluster run.
 
 ### The CGSchNet potential
 
@@ -275,7 +308,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   A force class without a kernel, a periodic system or a virtual site that is not an average of
   real particles raises `UnsupportedForceError` naming what is missing. `CMMotionRemover`, the Monte Carlo
   barostats and `AndersenThermostat` compile to no term (`kernels/zero.py`).
-- **Collation.** `collate(specs, device=None, dtype=torch.float64)` lays positions out flat,
+- **Collation.** `collate(specs, device=None, dtype=torch.float64, pair_dtype=None)` (`pair_dtype`: Mixed precision above) lays positions out flat,
   `(ΣN, 3)` with a `Batch(n_atoms, ptr, index)`, and concatenates terms of equal key across
   systems into one `CollatedTerm` per group, offsetting `indices` and `pairs` by each sample's
   `ptr` there and only there. A group's `particle` tensors span the whole batch, zero for
@@ -490,7 +523,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   one case per (system, force class), parity plus double backward; a class whose kernel rejects that
   force's configuration is skipped with the `UnsupportedForceError` message (`pytest -rs` lists it), and
   no fixture case is skipped today.
-- **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None, compile=False)` in
+- **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None, compile=False, precision="double")` in
   `native/potential.py` binds a `SystemSpec` to the mdtraj `Topology` of its input atoms
   (`topology.n_atoms == spec.n_input`, else `ValueError`) and satisfies `PotentialLike`:
   `(N, 3)` in gives a scalar, `(F, N, 3)` an `(F,)` energy in kJ/mol, differentiable twice, and
@@ -501,7 +534,8 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   which also clears the cache; the energy comes back in the input's device and dtype. `forces(x)`
   is `-dU/dx` by autograd. `compile=True` evaluates through `torch.compile` (experiment, see `torch.compile` above):
   forces work, a second derivative raises `RuntimeError` naming `compile=False`, and `build_potential` does not
-  pass it on. `build_potential`'s native route reads its `platform` as the torch device
+  pass it on. `precision="mixed"` is Mixed precision above, and `build_potential` passes `precision` through.
+  `build_potential`'s native route reads its `platform` as the torch device
   (`cpu`, `cuda[:N]`, `mps`; any other name, such as `Reference`, is the CPU; `None`, the default,
   pins nothing, so the potential follows the positions' device).
 - **Specs from a config.** `build_spec(config, topology, positions=None, data_root=None, *, constraints=None, quiet=True)`

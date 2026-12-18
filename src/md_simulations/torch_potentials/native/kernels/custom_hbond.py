@@ -239,8 +239,14 @@ def _donor_acceptor_pairs(
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
-    """Energy of each sample from this group's donor-acceptor pairs, ``(B,)`` in kJ/mol."""
+    """Energy of each sample from this group's donor-acceptor pairs, ``(B,)`` in kJ/mol.
+
+    Each pair's coordinates are taken relative to its donor's first particle in ``pos.dtype`` (the
+    expression sees only distances, angles and dihedrals, which a translation leaves alone) and cast to
+    the parameters' dtype; the expression runs in that dtype and its energy is cast back to ``pos.dtype``
+    before it is summed (mixed precision; every cast is a no-op when both are float64)."""
     meta = term.meta
+    dtype = term.parameter_dtype(pos.dtype)
     expression = compiled(meta, term.key)
     donor, acceptor = _donor_acceptor_pairs(term, batch, pos, meta.get("cutoff"))
     atoms = term.indices["atoms"]
@@ -253,8 +259,9 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
     for name in meta["acceptor_parameters"]:
         if name in wanted:
             variables[name] = term.params[name][acceptor]
+    origin = pos[atoms[0][donor]]
     for p in _used_particles(expression):
-        xyz = pos[atoms[int(p[1]) - 1][donor if p[0] == "d" else acceptor]]
+        xyz = (pos[atoms[int(p[1]) - 1][donor if p[0] == "d" else acceptor]] - origin).to(dtype)
         variables.update({f"x{p}": xyz[:, 0], f"y{p}": xyz[:, 1], f"z{p}": xyz[:, 2]})
     e = expression(variables).to(device=pos.device, dtype=pos.dtype)  # a constant starts on the CPU
     e = e.expand(donor.shape)

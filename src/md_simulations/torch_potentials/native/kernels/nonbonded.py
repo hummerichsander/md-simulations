@@ -123,7 +123,12 @@ def _cutoff_pair_energy(
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
-    """Energy of each sample from this group's pairs and exceptions, ``(B,)`` in kJ/mol."""
+    """Energy of each sample from this group's pairs and exceptions, ``(B,)`` in kJ/mol.
+
+    Distances are taken in ``pos.dtype`` and cast to the parameters' dtype, the pair energy runs in that
+    dtype and is cast back to ``pos.dtype`` before it is summed (mixed precision; every cast is a no-op
+    when both are float64)."""
+    dtype = term.parameter_dtype(pos.dtype)
     q, s, e = (term.particle[name] for name in ("charge", "sigma", "epsilon"))
     cutoff = term.meta.get("cutoff")
     i, j = pair_list(
@@ -134,13 +139,13 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
         pos=pos,
         cache=term.cache,
     )
-    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
+    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1).to(dtype)
     args = (r, q[i] * q[j], 0.5 * (s[i] + s[j]), torch.sqrt(e[i] * e[j]))
     pair_e = _pair_energy(*args) if cutoff is None else _cutoff_pair_energy(*args, term.meta)
-    total = pos.new_zeros(batch.size).index_add(0, term.particle_batch[i], pair_e)
+    total = pos.new_zeros(batch.size).index_add(0, term.particle_batch[i], pair_e.to(pos.dtype))
 
     a, b = term.indices["atoms"]
     p = term.params
-    r = torch.linalg.vector_norm(pos[a] - pos[b], dim=-1)
+    r = torch.linalg.vector_norm(pos[a] - pos[b], dim=-1).to(dtype)
     exc_e = _pair_energy(r, p["charge_prod"], p["sigma"], p["epsilon"])
-    return total.index_add(0, term.term_batch, exc_e)
+    return total.index_add(0, term.term_batch, exc_e.to(pos.dtype))

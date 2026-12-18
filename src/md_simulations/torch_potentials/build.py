@@ -245,6 +245,7 @@ def build_potential(
     constraints: str | None = None,
     hydrogens: Literal["virtual"] | None = None,
     rotors: Literal["staggered"] = "staggered",
+    precision: Literal["double", "mixed"] | None = None,
 ) -> PotentialLike:
     """Build a torch-differentiable potential (nm in, kJ/mol out) from a simulation config.
 
@@ -275,20 +276,28 @@ def build_potential(
         indices that fix the input order. Only for ``engine: amber``.
     :param rotors: How rotatable groups (methyl, hydroxyl, amine) are oriented when
         ``hydrogens="virtual"``; ``"staggered"`` is the only value.
+    :param precision: Passed to :class:`NativePotential`: ``"mixed"`` evaluates its pair kernels in
+        float32 from float64 distances (see ``docs/potentials.md`` for the error). ``None`` and
+        ``"double"`` are the full float64 evaluation and work on every route.
     :raises NotImplementedError: If the config's engine has no potential bridge, or
         ``backend="native"`` is asked for a config the native path does not score as configured.
-    :raises ValueError: On an unknown ``backend``, ``hydrogens`` or ``rotors``, ``constraints``
+    :raises ValueError: On an unknown ``backend``, ``hydrogens``, ``rotors`` or ``precision``,
+        ``precision="mixed"`` where the route is not native (the ASE route, or when ``"auto"`` falls
+        back to it, and ``cgschnet``), ``constraints``
         unknown or not a setting of the config's engine (AWSEM, CGSchNet), or ``hydrogens="virtual"``
         for an engine other than ``amber``."""
     if backend not in ("auto", "native", "ase"):
         raise ValueError(f"backend must be 'auto', 'native' or 'ase', got {backend!r}")
     if hydrogens not in (None, "virtual"):
         raise ValueError(f"hydrogens must be None or 'virtual', got {hydrogens!r}")
+    if precision not in (None, "double", "mixed"):
+        raise ValueError(f"precision must be None, 'double' or 'mixed', got {precision!r}")
     config = load_config(config) if isinstance(config, (str, Path)) else config
     if hydrogens == "virtual":
         _check_virtual_hydrogens(config, rotors)
     config = _with_constraints(config, constraints)
     if config.engine == "cgschnet":
+        _require_native_precision(precision, "the cgschnet potential")
         if backend == "ase":
             build_calculator(config)  # raises the NotImplementedError naming cgschnet
         return _build_cgschnet_potential(topology, config, data_root, platform, groups, quiet)
@@ -306,10 +315,12 @@ def build_potential(
                 quiet,
                 strict=backend == "native",
                 rotors=rotors if hydrogens else None,
+                precision=precision or "double",
             )
             if native is not None:
                 return native
 
+    _require_native_precision(precision, "the ASE route")
     try:
         from md_simulations.torch_potentials.potential import Potential
     except ModuleNotFoundError as exc:  # pragma: no cover - needs a core-only install
@@ -323,6 +334,15 @@ def build_potential(
         return ase
     built, _, scoring_topology = _scoring_system(config, topology, None, data_root, quiet)
     return _map_hydrogens(ase, built.system, scoring_topology, rotors)
+
+
+def _require_native_precision(precision: str | None, route: str) -> None:
+    """Raise ``ValueError`` naming ``precision`` when it asks for ``"mixed"`` on a non-native ``route``."""
+    if precision not in (None, "double"):
+        raise ValueError(
+            f"precision={precision!r} is a native-potential option and does not apply to {route}; "
+            "use backend='native' or leave precision unset"
+        )
 
 
 def _check_virtual_hydrogens(config: SimulationConfig, rotors: str) -> None:
@@ -377,12 +397,14 @@ def _build_native_potential(
     *,
     strict: bool,
     rotors: str | None = None,
+    precision: Literal["double", "mixed"] = "double",
 ) -> PotentialLike | None:
     """Compile the config for ``topology`` into a :class:`NativePotential` on the platform's device.
 
     :param strict: Raise when a force has no native kernel instead of returning ``None``.
     :param rotors: When not ``None``, wrap the potential in a :class:`MappedPotential` whose
         placement is read from the very ``System`` the spec was compiled from.
+    :param precision: The :class:`NativePotential` precision.
     :return: The potential, or ``None`` when ``strict`` is off and a force has no kernel.
     :raises UnsupportedForceError: If ``strict`` and a force of the system has no native kernel."""
     try:
@@ -401,7 +423,7 @@ def _build_native_potential(
             "native backend skipped, using ASE: %s", exc
         )
         return None
-    native = NativePotential(spec, topology, device=_torch_device(platform))
+    native = NativePotential(spec, topology, device=_torch_device(platform), precision=precision)
     if rotors is None:
         return native
     return _map_hydrogens(native, built.system, scoring_topology, rotors)

@@ -75,6 +75,16 @@ class CollatedTerm:
     particle_batch: Tensor
     cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
+    def parameter_dtype(self, default: torch.dtype) -> torch.dtype:
+        """Floating dtype of this group's ``particle`` and ``params`` tensors, ``default`` if it has none.
+
+        A pair kernel casts its distances to it (mixed precision, ``collate(pair_dtype=...)``)."""
+        for tensors in (self.particle, self.params):
+            for tensor in tensors.values():
+                if tensor.is_floating_point():
+                    return tensor.dtype
+        return default
+
 
 @dataclass
 class CollatedSystem:
@@ -93,6 +103,13 @@ class CollatedSystem:
     source: Tensor | None
     groups: dict[str, tuple[str, CollatedTerm]]
     virtual_sites: dict[str, Tensor] | None = field(default=None)
+
+
+PAIR_KERNELS: frozenset[str] = frozenset(
+    {"nonbonded", "custom_nonbonded", "custom_gb", "custom_hbond"}
+)
+"""The kernels whose parameters ``collate(pair_dtype=...)`` casts (the pair-summing ones; the names are
+their modules' ``KERNEL``, spelled here since ``batch`` cannot import the kernels)."""
 
 
 def _cast(tensor: Tensor, device: torch.device | str | None, dtype: torch.dtype) -> Tensor:
@@ -121,13 +138,18 @@ def collate(
     specs: Sequence[SystemSpec],
     device: torch.device | str | None = None,
     dtype: torch.dtype = torch.float64,
+    pair_dtype: torch.dtype | None = None,
 ) -> CollatedSystem:
     """Batch ``specs`` into one ``CollatedSystem``.
 
     Terms with equal ``key`` are concatenated across systems; a key that occurs twice in one
     system gives a second group (``<key>#1``), so per-particle data never collides.
 
-    :param dtype: Floating dtype of every parameter; integer tensors keep theirs."""
+    :param dtype: Floating dtype of every parameter; integer tensors keep theirs.
+    :param pair_dtype: Floating dtype of the ``particle`` and ``params`` tensors of the groups in
+        ``PAIR_KERNELS`` (mixed precision: the pair kernels evaluate in it from distances in the
+        positions' dtype), or ``None`` to give them ``dtype``. ``meta`` tables follow the parameters'
+        dtype at evaluation."""
     if not specs:
         raise ValueError("collate needs at least one SystemSpec")
     inputs = Batch.from_counts([s.n_input for s in specs], device=device)
@@ -163,7 +185,18 @@ def collate(
             members.setdefault(term.key if n == 0 else f"{term.key}#{n}", []).append((b, term))
 
     groups = {
-        name: (entries[0][1].kernel, _collate_group(entries, p_ptr, particles, device, dtype))
+        name: (
+            entries[0][1].kernel,
+            _collate_group(
+                entries,
+                p_ptr,
+                particles,
+                device,
+                pair_dtype
+                if pair_dtype is not None and entries[0][1].kernel in PAIR_KERNELS
+                else dtype,
+            ),
+        )
         for name, entries in members.items()
     }
     return CollatedSystem(

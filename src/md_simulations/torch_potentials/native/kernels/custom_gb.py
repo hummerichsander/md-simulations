@@ -151,15 +151,18 @@ def from_force(force: Any, system: Any) -> list[TermSpec]:
 
 
 def _gather(
-    wanted: set[str], columns: dict[str, Tensor], selections: tuple[tuple[str, Tensor | None], ...]
+    wanted: set[str],
+    columns: dict[str, Tensor],
+    selections: tuple[tuple[str, Tensor | None], ...],
+    dtype: torch.dtype,
 ) -> dict[str, Tensor]:
     """``columns`` read at each ``(suffix, index)`` of ``selections`` (``None`` is every particle),
-    as ``name + suffix``, only for the names in ``wanted``."""
+    as ``name + suffix`` in ``dtype``, only for the names in ``wanted``."""
     out: dict[str, Tensor] = {}
     for name, column in columns.items():
         for suffix, index in selections:
             if name + suffix in wanted:
-                out[name + suffix] = column if index is None else column[index]
+                out[name + suffix] = (column if index is None else column[index]).to(dtype)
     return out
 
 
@@ -171,8 +174,14 @@ def _evaluate(
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
-    """Energy of each sample: the computed values in order, then every energy term, ``(B,)`` in kJ/mol."""
+    """Energy of each sample: the computed values in order, then every energy term, ``(B,)`` in kJ/mol.
+
+    Distances are taken in ``pos.dtype`` and cast to the parameters' dtype; every expression runs in that
+    dtype (a computed value is gathered in it too) and its result is cast back to ``pos.dtype`` before
+    it is summed, so the computed values and the energy accumulate in ``pos.dtype`` (mixed precision;
+    every cast is a no-op when both are float64)."""
     meta = term.meta
+    dtype = term.parameter_dtype(pos.dtype)
     cutoff = meta.get("cutoff")
     n = batch.total
     batch_of = term.particle_batch
@@ -199,7 +208,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
                 cache=term.cache,
                 name="pairs" if exclusions else "pairs:noexcl",
             )
-            r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
+            r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1).to(dtype)
             lists[exclusions] = (i, j, r)
         return lists[exclusions]
 
@@ -213,7 +222,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
         if value["type"] == "SingleParticle":
             variables = {
                 **variables_base,
-                **_gather(wanted, {**columns, **computed}, (("", atoms),)),
+                **_gather(wanted, {**columns, **computed}, (("", atoms),), dtype),
             }
             e = _evaluate(expression, variables, pos, size)
             full = e if atoms is None else pos.new_zeros(n).index_copy(0, atoms, e)
@@ -223,7 +232,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
             variables = {
                 **variables_base,
                 "r": torch.cat([r, r]),
-                **_gather(wanted, {**columns, **computed}, (("1", first), ("2", second))),
+                **_gather(wanted, {**columns, **computed}, (("1", first), ("2", second)), dtype),
             }
             e = _evaluate(expression, variables, pos, first.numel())
             full = pos.new_zeros(n).index_add(0, first, e)
@@ -236,7 +245,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
         if item["type"] == "SingleParticle":
             variables = {
                 **variables_base,
-                **_gather(wanted, {**columns, **computed}, (("", atoms),)),
+                **_gather(wanted, {**columns, **computed}, (("", atoms),), dtype),
             }
             e = _evaluate(expression, variables, pos, size)
             total = total.index_add(0, owner, e)
@@ -247,7 +256,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
             variables = {
                 **variables_base,
                 "r": r,
-                **_gather(wanted, {**columns, **computed}, (("1", i), ("2", j))),
+                **_gather(wanted, {**columns, **computed}, (("1", i), ("2", j)), dtype),
             }
             e = _evaluate(expression, variables, pos, i.numel())
             total = total.index_add(0, batch_of[i], e)

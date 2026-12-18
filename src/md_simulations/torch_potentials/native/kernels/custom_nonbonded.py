@@ -169,8 +169,13 @@ def _group_pairs(term: CollatedTerm, i: Tensor, j: Tensor) -> tuple[Tensor, Tens
 
 
 def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
-    """Energy of each sample from this group's pairs, ``(B,)`` in kJ/mol."""
+    """Energy of each sample from this group's pairs, ``(B,)`` in kJ/mol.
+
+    Distances are taken in ``pos.dtype`` and cast to the parameters' dtype, the expression runs in that
+    dtype and its energy is cast back to ``pos.dtype`` before it is summed (mixed precision; every cast
+    is a no-op when both are float64)."""
     meta = term.meta
+    dtype = term.parameter_dtype(pos.dtype)
     expression = compiled(meta, term.key)
     cutoff = meta.get("cutoff")
     i, j = pair_list(
@@ -191,7 +196,7 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
                 term.cache["grouped"] = (i, j)
     elif cutoff is not None:
         i, j = j, i  # Reference's neighbour list puts the higher index first
-    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1)
+    r = torch.linalg.vector_norm(pos[i] - pos[j], dim=-1).to(dtype)
 
     variables: dict[str, Tensor | float] = dict(meta["globals"])
     variables["r"] = r
@@ -200,10 +205,11 @@ def energy(pos: Tensor, term: CollatedTerm, batch: Batch) -> Tensor:
         for side, atom in (("1", i), ("2", j)):
             if name + side in wanted:
                 variables[name + side] = term.particle[name][atom]
-    e = expression(variables).to(device=pos.device, dtype=pos.dtype)  # a constant starts on the CPU
+    e = expression(variables).to(device=pos.device, dtype=dtype)  # a constant starts on the CPU
     e = e.expand(r.shape)
     switch = meta.get("switch")
     if switch is not None:
         x = ((r - switch) / (cutoff - switch)).clamp(0.0, 1.0)
         e = e * (1.0 + x**3 * (-10.0 + x * (15.0 - 6.0 * x)))
+    e = e.to(pos.dtype)
     return pos.new_zeros(batch.size).index_add(0, term.particle_batch[i], e)

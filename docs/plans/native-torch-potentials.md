@@ -1079,7 +1079,7 @@ The associative-memory term builds since the A4 review (decision 33: `_forces` s
    absorbs the compile time; print it separately (time of the first step).
 5. docs/potentials.md: the option, its default, the double-backward behaviour and the CPU numbers.
 
-### P11. Mixed precision (sonnet + review) — real data
+### P11. Mixed precision (sonnet + review) — real data — **done**
 
 - **Touches:** `src/md_simulations/torch_potentials/native/batch.py` (`collate` 115–170, `_collate_group`
   173–231, `_cast` 93–96), the four pair kernels (`src/md_simulations/torch_potentials/native/kernels/nonbonded.py`,
