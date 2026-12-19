@@ -294,7 +294,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 4. The header names the GPU, the torch version, the bead count and whether a permutation applies. The docstring says to
    run it also on a peptide with an N-terminal and an internal proline, the case issue #5 names.
 
-### T9. Engine benchmark (sonnet) — code
+### T9. Engine benchmark (sonnet) — code — **done**
 
 - **Touches:** new `examples/torch_potentials/benchmark_cgschnet_engine.py`;
   new `tests/torch_potentials/test_cgschnet_engine_benchmark.py`.
