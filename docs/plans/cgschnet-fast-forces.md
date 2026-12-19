@@ -119,7 +119,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 
 ## L. Integrator
 
-### L3. `LangevinBAOAB` in `core/torch_integrators.py` (sonnet + review) — reproduced
+### L3. `LangevinBAOAB` in `core/torch_integrators.py` (sonnet + review) — reproduced — **done**
 
 - **Touches:** new `src/md_simulations/core/torch_integrators.py`, `docs/potentials.md` (new section before "The
   CGSchNet potential", l. 284), `tests/test_packaging.py` (beside

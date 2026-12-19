@@ -177,6 +177,18 @@ def test_core_numpy_submodules_import_without_openmm() -> None:
 
 
 @needs_torch
+def test_torch_integrators_import_without_openmm() -> None:
+    """``core.torch_integrators`` needs torch only: it loads with openmm blocked."""
+    proc = _run(
+        _BLOCK_SIMULATE + "from md_simulations.core.torch_integrators import LangevinBAOAB\n"
+        "assert 'openmm' not in sys.modules\n"
+        "print('ok')\n"
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["ok"]
+
+
+@needs_torch
 def test_native_evaluation_modules_import_without_openmm() -> None:
     """The native spec, batch, pair, geometry, registry, energy, kernel and expression modules load without openmm.
 

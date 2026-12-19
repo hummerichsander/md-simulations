@@ -281,6 +281,31 @@ about `"double"` only. Mixed is an accuracy-for-memory trade, not a parity mode.
   with `precision="mixed"` works and agrees with eager mixed to 1.5e-5 kJ/mol (ala2 OBC2). The CUDA numbers come
   from the cluster run.
 
+### Langevin dynamics on a torch potential
+
+`md_simulations.core.torch_integrators.LangevinBAOAB` runs BAOAB Langevin dynamics on a batch of replicas
+with any `PotentialLike`. It is the class split-flows ships, taken over with its arithmetic and its order of
+random draws unchanged, so one seed gives the same chain (bit-identical in float32). It imports torch and never
+openmm, and it is not re-exported; import it from the module.
+
+```python
+from md_simulations.core.torch_integrators import LangevinBAOAB
+
+chain = LangevinBAOAB(pot, masses, temperature=300.0, timestep=0.002, friction=1.0)
+chain.set_positions(x)   # (B, N, 3) in nm; fresh Maxwell-Boltzmann velocities
+chain.step(1000)         # chain.positions, chain.velocities
+```
+
+Units are nm, ps, amu and kJ/mol; state is `(B, N, 3)` and `masses` is `(N,)`. `set_positions(x,
+randomize_velocities=False)` keeps the velocities and discards the cached force. The forces come from the
+potential's own `forces(x)` where it has a callable one (a `CGSchNetPotential` does), and from autograd on
+`pot(x)` otherwise; `forces` is optional, `PotentialLike` is unchanged and the ASE `Potential` has none. The state
+is detached, so memory does not grow with the chain, and stepping works under `torch.no_grad()`.
+
+Constraints are not enforced. An AMBER potential must be built with `constraints="none"` and stepped with a
+timestep that resolves the X-H bonds: the config default (`constraints: hbonds`) leaves their springs out of the
+potential.
+
 ### The CGSchNet potential
 
 CGSchNet takes the other route: its model is neither TorchScriptable nor an ASE backend,
