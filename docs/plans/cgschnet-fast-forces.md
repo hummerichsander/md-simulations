@@ -239,7 +239,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 
 ## M. MD engine
 
-### M2. `cuda_graph` on the `cgschnet` engine (sonnet + review) — code
+### M2. `cuda_graph` on the `cgschnet` engine (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/config/base.py` (`CGSchNetConfig` 387-421),
   `src/md_simulations/cgschnet/engine.py` (`simulate` 275-292, `_write_summary` 324-346), `docs/engines.md`

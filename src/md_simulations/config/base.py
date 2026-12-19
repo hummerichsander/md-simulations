@@ -413,6 +413,16 @@ class CGSchNetConfig(_Common):
 
     # NN potentials are started from a valid CG frame and run directly.
     minimize_energy: bool = False
+    # mlcg's fused kernels and a CUDA graph of the force evaluation (`optimize` of its
+    # `LangevinSimulation`). Off by default so recorded runs keep the unoptimised model.
+    cuda_graph: bool = False
+
+    @model_validator(mode="after")
+    def _check_cuda_graph(self) -> "CGSchNetConfig":
+        """Require float32 on a CUDA device when ``cuda_graph`` is set."""
+        if self.cuda_graph and (self.dtype != "float32" or not self.device.startswith("cuda")):
+            raise ValueError("`cuda_graph` needs `dtype: float32` and a `cuda` device")
+        return self
 
     def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
         """Add the input row."""

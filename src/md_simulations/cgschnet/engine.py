@@ -281,6 +281,11 @@ class CGSchNetEngine(Engine):
                 save_forces=True,
                 save_energies=True,
                 specialize_priors=True,
+                optimize=(
+                    {"flash": True, "compile": False, "cuda_graph": True}
+                    if cfg.cuda_graph
+                    else None
+                ),
                 device=cfg.device,
                 dtype="double" if cfg.dtype == "float64" else "single",
                 filename=str(raw_dir / prefix),
@@ -333,6 +338,7 @@ class CGSchNetEngine(Engine):
             f"Configurations:   {cfg.configurations_file}",
             f"Replicas:         {cfg.n_replicas} (start index {cfg.replica})",
             "Integrator:       mlcg Langevin (BAOAB), specialized priors",
+            f"CUDA graph:       {'yes (fused kernels)' if cfg.cuda_graph else 'no'}",
             f"Temperature:      {cfg.temperature} K",
             f"Friction:         {cfg.friction} ps^-1",
             f"Timestep:         {cfg.timestep} ps",

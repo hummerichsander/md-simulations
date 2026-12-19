@@ -1,8 +1,11 @@
 import logging
+import sys
+import types
 from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from md_simulations.cgschnet.embeddings import extract_atom_types, residue_type_table
 from md_simulations.cgschnet.map import build_cg_structure, load_mapping
@@ -138,3 +141,87 @@ def test_output_topology_follows_the_checkpoint_bead_topology(
     assert generic.n_atoms == 3
     assert {a.name for a in generic.atoms} == {"CA"}
     assert "synthesizing a generic bead topology" in caplog.text
+
+
+def test_cuda_graph_defaults_to_off() -> None:
+    """An existing config loads unchanged: no CUDA graph, so recorded runs keep the plain model."""
+    assert _config().cuda_graph is False
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"dtype": "float64"}, {"device": "cpu"}, {"dtype": "float64", "device": "cpu"}]
+)
+def test_cuda_graph_needs_float32_on_cuda(overrides: dict) -> None:
+    """``cuda_graph`` is refused with float64 or a non-CUDA device, and accepted with float32 on cuda."""
+    base = _config().model_dump()
+    with pytest.raises(ValidationError, match="cuda_graph"):
+        CGSchNetConfig(**{**base, "cuda_graph": True, **overrides})
+    assert CGSchNetConfig(**{**base, "cuda_graph": False, **overrides}).cuda_graph is False
+    assert CGSchNetConfig(**{**base, "cuda_graph": True, "device": "cuda:1"}).cuda_graph is True
+
+
+def _run_engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **overrides) -> dict:
+    """Run ``simulate`` against a fake mlcg and return the keyword arguments of ``LangevinSimulation``."""
+    from md_simulations.cgschnet import engine as engine_module
+    from md_simulations.cgschnet.potential import CGSchNetCheckpoint
+
+    seen: dict = {}
+
+    class FakeLangevin:
+        def __init__(self, **kwargs) -> None:
+            seen.update(kwargs)
+
+        def attach_model_and_configurations(self, model, configurations, beta) -> None:
+            seen["attached"] = True
+
+        def simulate(self) -> None:
+            seen["simulated"] = True
+
+    simulation = types.ModuleType("mlcg.simulation")
+    simulation.LangevinSimulation = FakeLangevin
+    mlcg = types.ModuleType("mlcg")
+    mlcg.simulation = simulation
+    monkeypatch.setitem(sys.modules, "mlcg", mlcg)
+    monkeypatch.setitem(sys.modules, "mlcg.simulation", simulation)
+
+    bead = types.SimpleNamespace(pos=types.SimpleNamespace(shape=(4, 3)))
+    checkpoint = types.SimpleNamespace(
+        model=object(),
+        energy_unit="kcal/mol",
+        bead_topology=None,
+        initial=lambda n: [bead] * n,
+    )
+    monkeypatch.setattr(CGSchNetCheckpoint, "load", classmethod(lambda cls, *a, **k: checkpoint))
+    monkeypatch.setattr(engine_module, "_preload_nvrtc_libraries", lambda: None)
+    monkeypatch.setattr(engine_module, "_build_output_topology", lambda *a: None)
+    monkeypatch.setattr(engine_module.CGSchNetEngine, "_write_initial_structures", lambda *a: None)
+
+    config = CGSchNetConfig(
+        **{**_config().model_dump(), "num_steps": 10, "output_freq": 5, **overrides}
+    )
+    engine = build_engine(config, tmp_path, logging.getLogger("test"))
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    engine.simulate(tmp_path, [])
+    assert seen["attached"] and seen["simulated"]
+    return seen
+
+
+def test_engine_passes_cuda_graph_to_mlcg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """``optimize`` is None by default and the fused-kernel CUDA-graph dict with ``cuda_graph: true``."""
+    off = _run_engine(monkeypatch, tmp_path / "off")
+    assert off["optimize"] is None
+    assert off["specialize_priors"] is True
+
+    on = _run_engine(monkeypatch, tmp_path / "on", cuda_graph=True)
+    assert on["optimize"] == {"flash": True, "compile": False, "cuda_graph": True}
+    assert on["specialize_priors"] is True
+
+
+@pytest.mark.parametrize("cuda_graph, line", [(False, "no"), (True, "yes (fused kernels)")])
+def test_summary_names_the_cuda_graph(tmp_path: Path, cuda_graph: bool, line: str) -> None:
+    """``simulation_summary.txt`` has a ``CUDA graph:`` line that states the choice."""
+    config = CGSchNetConfig(**{**_config().model_dump(), "cuda_graph": cuda_graph})
+    engine = build_engine(config, tmp_path, logging.getLogger("test"))
+    engine._write_summary(tmp_path, 4)
+    text = next(tmp_path.glob("*summary*.txt")).read_text()
+    assert f"CUDA graph:       {line}\n" in text

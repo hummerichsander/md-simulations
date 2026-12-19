@@ -65,6 +65,17 @@ GPU-hour essentially for free. A good default is the number of starting structur
 reused if you ask for more replicas than there are configurations, with random velocities
 to decorrelate them.
 
+**`cuda_graph: true`** (default `false`) hands mlcg's `LangevinSimulation` the option
+`optimize={"flash": True, "compile": False, "cuda_graph": True}`: its fused kernels for the
+SchNet filters and priors, and one CUDA graph of the force evaluation that is replayed at every
+step instead of launching every kernel again. Without it the model runs as given (`optimize=None`).
+It needs `dtype: float32` and a `cuda` device; the config refuses it otherwise. The forces agree with
+the plain model to float32 accuracy, but individual trajectories diverge from it sooner or later, as
+any float32 reordering does, so it is off by default and a recorded run keeps its plain model. If
+mlcg cannot capture the graph it warns and runs the fused kernels without one. How much it gains is
+unmeasured until the benchmark of the fast-forces plan has run on a GPU. `simulation_summary.txt`
+states the choice on its `CUDA graph:` line.
+
 
 ### Fine-tuning on your own trajectory
 
