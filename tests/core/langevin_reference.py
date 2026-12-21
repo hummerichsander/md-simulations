@@ -1,4 +1,4 @@
-"""Reference copy of split-flows' ``LangevinBAOAB``, for ``tests/test_torch_integrators.py`` only.
+"""Reference copy of split-flows' ``LangevinBAOAB``, for ``tests/core/test_torch_integrators.py`` only.
 
 Verbatim from ``split_flows/utils/sampling.py`` at split-flows commit
 eee71d5b43d4e3aad3c0c407bbe027937b152673, apart from the ``PotentialLike`` import, which is

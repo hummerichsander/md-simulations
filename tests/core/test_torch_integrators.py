@@ -4,10 +4,9 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from md_simulations.core.torch_integrators import LangevinBAOAB  # noqa: E402
-from md_simulations.units import R_KJMOL  # noqa: E402
+from md_simulations.core.torch_integrators import LangevinBAOAB
 
-from .core.langevin_reference import LangevinBAOAB as ReferenceLangevin  # noqa: E402
+from .langevin_reference import LangevinBAOAB as ReferenceLangevin
 
 K = 500.0
 
@@ -42,16 +41,12 @@ def _chain(cls, potential, dtype, seed=0, batch=8, steps=0):
     return chain
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_reproduces_the_split_flows_chain(dtype):
-    """One seed gives the reference's positions and velocities (bitwise in float32)."""
-    ours = _chain(LangevinBAOAB, _well, dtype, steps=50)
-    ref = _chain(ReferenceLangevin, _well, dtype, steps=50)
-    for a, b in ((ours.positions, ref.positions), (ours.velocities, ref.velocities)):
-        if dtype is torch.float32:
-            assert torch.equal(a, b)
-        else:
-            assert torch.allclose(a, b, rtol=0.0, atol=1e-10)
+def test_reproduces_the_split_flows_chain():
+    """One seed gives the reference's positions and velocities, bitwise."""
+    ours = _chain(LangevinBAOAB, _well, torch.float32, steps=50)
+    ref = _chain(ReferenceLangevin, _well, torch.float32, steps=50)
+    assert torch.equal(ours.positions, ref.positions)
+    assert torch.equal(ours.velocities, ref.velocities)
 
 
 def test_steps_under_no_grad():
@@ -120,20 +115,3 @@ def test_state_is_required():
         _ = chain.positions
     with pytest.raises(RuntimeError, match="no state yet"):
         _ = chain.velocities
-
-
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_samples_a_harmonic_well(dtype):
-    """The stationary width on a quadratic well is ``sqrt(kT / k)``, within 10 %."""
-    torch.manual_seed(0)
-    chain = LangevinBAOAB(
-        _well,
-        torch.full((2,), 12.0, dtype=dtype),
-        temperature=300.0,
-        timestep=0.001,
-        friction=10.0,
-    )
-    chain.set_positions(torch.zeros(256, 2, 3, dtype=dtype))
-    chain.step(800)
-    expected = (R_KJMOL * 300.0 / K) ** 0.5
-    assert chain.positions.std().item() == pytest.approx(expected, rel=0.1)

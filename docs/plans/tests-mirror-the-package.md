@@ -192,7 +192,7 @@ the tree a package so the area tickets can move files freely.
 
 ## C. Core
 
-### C20. core/ gets one file per module (sonnet + review) — code
+### C20. core/ gets one file per module (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/core/test_forces.py`, `test_freezing.py`, `test_integrators.py`, `test_logging.py`,
   `test_reporters.py`, `test_runner.py`, `test_summary.py`, `test_system.py`, `test_thermo.py`,

@@ -190,6 +190,7 @@ ignore = ["B905"]
 "tests/test_cgschnet_finetune.py" = ["E402"]
 "tests/test_cgschnet_priors.py" = ["E402"]
 "tests/test_cvs.py" = ["E402"]
+"tests/core/test_torch_integrators.py" = ["E402"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
