@@ -128,7 +128,8 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
 5. **`test_packaging.py` and the entry-point check stay** (proposed): `CLAUDE.md` makes the import boundaries and
    the `md-sim-*` aliases invariants of this package, and `CLAUDE.md` overrides the shared instructions where the
    two disagree. Both are the "exception worth naming": a broken boundary imports fine and only costs a core
-   install later. H20 caps `test_packaging.py` at 10 s by giving each boundary one subprocess instead of several.
+   install later. H20 caps `test_packaging.py` at 15 s by giving each boundary one subprocess instead of several
+   (decision 9).
 6. **The native parity harness stays as it is** (proposed): `parity.py` and the seven fixture systems are the
    defining invariant of every kernel, and `pytest -rs` must keep listing no skip that names a force class. What
    goes is the parametrisation around it, not the comparison.
@@ -136,6 +137,12 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    where the new file is four small tests (`cli/_output.py`, `native/geometry.py`, `core/logging.py`).
 8. **120 s budget** (your decision), measured as the wall time `pytest -q` prints on this machine with every extra
    installed.
+9. **`test_packaging.py` is capped at 15 s, and a test may spawn a boundary's subprocesses concurrently** (your
+   decision, from H20's review): the file measures 11–14 s, and three of its six tests pay for an interpreter that
+   imports torch and mdtraj — the gap is interpreter startup plus that import, not test logic, and the 120 s
+   whole-suite budget is the number that matters. So the ceiling is 15 s, the shape rule is one *boundary* per
+   test rather than one `subprocess.run`, and `test_import_order_is_free` keeps its two concurrent subprocesses.
+   Z20 records the measured wall time against this ceiling; it does not re-tighten it.
 
 ## H. Harness
 
@@ -149,10 +156,10 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
 - **Read:** `../claude-instructions/testing.md` (whole); this plan's Brief and Decisions.
 - **Check:** `.venv/bin/ruff check . && .venv/bin/ruff format --check .`; `.venv/bin/python -m pytest -q` (full
   suite, every existing test still collected and passing); `.venv/bin/python -m pytest -q tests/test_packaging.py`
-  under 10 s.
+  under 15 s (decision 9).
 - **Done:** the full suite passes with `tests/` as a package and no file importing a sibling test file by a bare
   name; `docs/testing.md` states the layout, the three slots, the support-module convention, the 120 s budget and
-  the two layout commands; `test_packaging.py` holds 6 tests and runs in under 10 s.
+  the two layout commands; `test_packaging.py` holds 6 tests and runs in under 15 s.
 - **Risks:** `tests/__init__.py` changes what pytest puts on `sys.path`, so a bare `from traj_util import …` fails
   at collection → run the full suite, not a subset; `test_packaging.py` spawns subprocesses that import
   `md_simulations` from the repo, which must still work from the package tree → `test_import_order_both_ways`;
@@ -174,7 +181,7 @@ the tree a package so the area tickets can move files freely.
 4. `test_packaging.py`: one subprocess per boundary instead of per module — merge `test_import_order_both_ways`'s
    two parametrisations and the three `test_*_imports_before_*` cases into `test_core_install_imports_no_extras`
    and `test_import_order_is_free`; keep `test_annotations_do_not_import_engines` and the `EXTRA_HINT` cases. 6
-   tests, each with one `subprocess.run`.
+   tests, one boundary per test — a test may spawn that boundary's subprocesses concurrently (decision 9).
 5. `pyproject.toml`: `per-file-ignores` keys become the new paths (keep `E402` only where an `importorskip`
    precedes an import); `[tool.pytest.ini_options]` keeps `testpaths = ["tests"]` and gains nothing else.
 6. `docs/testing.md`, about 60 lines: the mirror rule, the three slots, 4–8 tests, the support-module convention,
