@@ -429,6 +429,53 @@ records the divergence, p-value and number of shuffles per observable. `--output
 fails, and a non-finite position raises. The statistics are plain functions over arrays (`compare`, `z_score`,
 `jensen_shannon`, `permutation_test`), tested without mlcg or a GPU.
 
+#### Running the measurements on the A30
+
+The three scripts need a CUDA device, and this repository names no partition, so the commands below are the
+user's to submit by hand from a GPU node (`sbatch` is not available on the workstation). Create the output
+directory once; it lies under the git-ignored `output/` and Slurm does not create a log directory:
+
+```bash
+mkdir -p /remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces
+```
+
+Each command is one line, run from the checkout through `--chdir`, with the inputs found through `MD_DATA_ROOT`
+(the `simulations` repository's `data/`, which holds `models/cgschnet/trpcage_finetuned_330K.pt`,
+`trp-cage/configurations.pt` and `pdbs/2JOF_5B-CG.pdb`). The scripts import their sibling `cgschnet_chain`, so they
+run by path, not through `runpy`.
+
+Force and step-time benchmark (`benchmark_cgschnet_forces.py`, defaults: frame counts 1, 8, 32 and 128, 500 steps
+each, seed 0). It prints its table to the log; about 15 minutes, most of it the checked graph builds and the 128-frame
+autograd steps:
+
+```bash
+sbatch --chdir=/remote/gpu04/hummerich/projects/md-simulations --partition=a30 --exclude=gpu01 --gres=gpu:1 --cpus-per-task=4 --mem=16G --time=0-01:00:00 --job-name=cgschnet-forces --output=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/benchmark_forces.out --error=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/benchmark_forces.err --export=ALL,MD_DATA_ROOT=/remote/gpu04/hummerich/projects/simulations/data --wrap=".venv/bin/python examples/torch_potentials/benchmark_cgschnet_forces.py --config /remote/gpu04/hummerich/projects/simulations/configs/trpcage-cgschnet-330K.yaml"
+```
+
+Engine benchmark (`benchmark_cgschnet_engine.py`, defaults: the config's 10 replicas, 2,000 and 4,000 steps, each
+with and without `cuda_graph`). It prints its table to the log and writes its runs to a temporary directory; about
+10 minutes:
+
+```bash
+sbatch --chdir=/remote/gpu04/hummerich/projects/md-simulations --partition=a30 --exclude=gpu01 --gres=gpu:1 --cpus-per-task=4 --mem=16G --time=0-01:00:00 --job-name=cgschnet-engine --output=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/benchmark_engine.out --error=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/benchmark_engine.err --export=ALL,MD_DATA_ROOT=/remote/gpu04/hummerich/projects/simulations/data --wrap=".venv/bin/python examples/torch_potentials/benchmark_cgschnet_engine.py --config /remote/gpu04/hummerich/projects/simulations/configs/trpcage-cgschnet-330K.yaml"
+```
+
+Sampling comparison (`compare_cgschnet_sampling.py`, defaults: 32 replicas per arm, 500,000 steps, a frame every 500,
+`--discard 0.2`, `--z-limit 4`, `--p-limit 0.01`, 1,000 permutations). It writes `report.json` and `histograms.png`
+to `--output`, the exit code is the verdict, and the log carries the timestamps. This is the long one. On the
+workstation's RTX 4060 the current path takes about 100 ms per step at 32 replicas and the fast path about 5 ms, so
+the two current arms dominate, roughly 14 hours each there; the A30 time is not measured, and the 40 hour limit of
+the queue leaves little margin. If the step time in the log says it will not fit, add `--steps 250000` (half the length,
+so half the frames, and coarser statistics):
+
+```bash
+sbatch --chdir=/remote/gpu04/hummerich/projects/md-simulations --partition=a30 --exclude=gpu01 --gres=gpu:1 --cpus-per-task=4 --mem=16G --time=1-16:00:00 --job-name=cgschnet-sampling --output=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/sampling.out --error=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/sampling.err --export=ALL,MD_DATA_ROOT=/remote/gpu04/hummerich/projects/simulations/data --wrap=".venv/bin/python examples/torch_potentials/compare_cgschnet_sampling.py --config /remote/gpu04/hummerich/projects/simulations/configs/trpcage-cgschnet-330K.yaml --output /remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/sampling"
+```
+
+The results are `benchmark_forces.out`, `benchmark_engine.out` and `sampling/report.json` with
+`sampling/histograms.png`, all in `output/cgschnet-fast-forces/`; the `.err` files carry warnings and, for the
+sampling, the progress log.
+
 
 
 ## The native path

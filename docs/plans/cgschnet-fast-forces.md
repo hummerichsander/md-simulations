@@ -349,7 +349,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 
 ## Z. Close
 
-### Z4. Documentation and CLAUDE.md (sonnet) — code
+### Z4. Documentation and CLAUDE.md (sonnet) — code — **done**
 
 - **Touches:** `CLAUDE.md` (§ Torch potentials, § Project shape), `docs/potentials.md`, `docs/engines.md`,
   `docs/mlcg-0.3.0-upgrade.md` (§ Open questions for the refactor plan, l. 221).

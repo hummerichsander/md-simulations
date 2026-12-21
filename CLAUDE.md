@@ -74,21 +74,25 @@ Applies to `src/md_simulations/torch_potentials/` (and any torch code elsewhere)
   inside `bridge.EnergyFn`; native-torch engines apply the factors as autograd ops at
   their own module boundary, so their force conversion is derived rather than
   hand-written; the native kernels keep to the same rule (`ONE_4PI_EPS0` and the other digits are
-  OpenMM's own, defined in `units.py`)
+  OpenMM's own, defined in `units.py`). The one exception is `cgschnet/fast_forces.py`: a replayed CUDA
+  graph has no autograd to derive the conversion, so `CGSchNetPotential.forces` multiplies by
+  `NM_TO_ANG * energy_to_kjmol` explicitly (factors from `units.py`; the build check against autograd and
+  the tests cover it)
 - Third-party imports stay out of the entry points that run on a core install: `import md_simulations`
   (a docstring plus `__version__`) and `md_simulations.config`, `workspace`, `preflight`, `cli` import
   none of `openmm`, `tqdm`, `mdtraj`, `torch`, `ase`. Below that the packages import
   eagerly and may need their extra: `md_simulations.torch_potentials` imports torch,
   the `md_simulations.core` submodules import openmm (except the numpy-only `core.forces`,
   `core.remd.exchange`, `core.logging`, which `prep/migrate_forces.py` and
-  `cgschnet/dataset.py` rely on), and only `md_simulations.engines` raises
+  `cgschnet/dataset.py` rely on, and `core.torch_integrators`, which imports torch and never openmm), and only `md_simulations.engines` raises
   `ModuleNotFoundError` naming the `simulate` extra (`EXTRA_HINT`). Import them inside the function
   that needs them, never at module scope in `config`, `workspace`, `preflight` or `cli`.
   `core/__init__` is a docstring and `torch_potentials/__init__` an eager re-export; import from the defining submodule (`md_simulations.core.integrators`).
   `md_simulations/_extras.py` (stdlib only) is the one home for the install hints:
   `extra_hint`, `TORCH_POTENTIALS_HINT`, `CGSCHNET_HINT`, `SIMULATE_MODULES` and
   `reraise_missing_extra`. `tests/test_packaging.py` pins the invariant.
-  `torch_potentials/native/`, `hydrogens.py`, `mapped.py` and `cgschnet/native.py` import torch only,
+  `torch_potentials/native/`, `hydrogens.py`, `mapped.py`, `cgschnet/native.py`, `cgschnet/potential.py` and
+  `cgschnet/fast_forces.py` import torch only,
   never openmm: they read OpenMM forces by duck typing, and only `build.py` and the engines, which it
   imports inside functions, touch openmm.
 - **Extras**: `[project.dependencies]` is `numpy`, `pydantic`, `pyyaml` and nothing else. `simulate`
@@ -151,7 +155,9 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
 ## Project shape
 
 - `src/md_simulations/core/` — engine-agnostic building blocks (logging, integrators,
-  reporters, run loop). Engines depend on core, never the reverse. `core/system.py` holds
+  reporters, run loop). Engines depend on core, never the reverse. `core/torch_integrators.py` holds
+  `LangevinBAOAB`, BAOAB Langevin dynamics on a batch of replicas of any `PotentialLike` (torch only, not
+  re-exported, nm/ps/amu/kJ/mol, no constraints), beside the openmm-only `core/integrators.py`. `core/system.py` holds
   `BuiltSystem` (re-exported by `engines.base`), whose `simulation(temperature, *, friction,
   timestep, integrator, seed, platform)` is the one place an OpenMM `Simulation` is made from a
   built system (the umbrella script wraps its solvated system in a `BuiltSystem` too);
@@ -230,10 +236,21 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   `torch.load` at build time, so the module stays importable without the extra. Reading a
   checkpoint (model, configurations, bead topology) is `CGSchNetCheckpoint.load` in the same
   module; the engine and `CGSchNetPotential.from_config` call no `torch.load` themselves, and
-  each passes its own `model_device` (the engine the run device, the potential the CPU). It always runs
-  mlcg eagerly: the cuda-graph and compile paths and the `dim_size` scatter patch were removed
-  once mlcg 0.3.0 made them redundant, and `prune_empty_terms` stays because mlcg's
-  `QuarticBonds` still scatters without `dim_size`.
+  each passes its own `model_device` (the engine the run device, the potential the CPU). `__call__` always
+  runs mlcg eagerly and stays twice differentiable: the old `force_mode` cuda-graph and compile paths and the
+  `dim_size` scatter patch were removed once mlcg 0.3.0 made them redundant, and `prune_empty_terms` stays
+  because mlcg's `QuarticBonds` still scatters without `dim_size`. `forces(x)` is the MD route, first
+  derivatives only: on CUDA in float32 it takes `FastForces` (`cgschnet/fast_forces.py`: mlcg's fused
+  kernels, condensed priors and one CUDA graph per frame count, in the model's own bead order and Angstrom
+  units, checked once against autograd), elsewhere autograd. The `fast_forces: bool | None` switch on
+  `CGSchNetPotential`, `from_config` and `build_potential` is `None` for automatic (a failed build warns once
+  and falls back; at most 4 frame counts), `True` strict (raises on CPU or float64 and on a failed build),
+  `False` off. mlcg is imported only inside functions, never at module level
+  (`test_module_does_not_import_mlcg`). `forces` is optional on a potential and not part of `PotentialLike`:
+  `LangevinBAOAB` uses it where a potential has a callable one, calls it under `torch.enable_grad()` only,
+  and takes autograd on `pot(x)` otherwise. The engine's own option is `CGSchNetConfig.cuda_graph`
+  (default `false`, float32 on CUDA only), mlcg's `optimize={"flash": True, "compile": False,
+  "cuda_graph": True}`, independent of the switch.
 - `src/md_simulations/cgschnet/` — everything CGSchNet, one subpackage whose `__init__` is a docstring
   (importing it imports no torch): `engine.py` (`CGSchNetEngine`), `potential.py` (`CGSchNetPotential`),
   `map.py`, `embeddings.py`, `reexport.py`, `finetune.py`, `dataset.py` (with `write_h5`, `cg_embeddings`
@@ -242,7 +259,11 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   `priors.py` (the fitting), which imports
   `topology.py` (CG molecules, beads, neighbour lists) and `priors_merge.py` (merging and coverage of fitted
   priors); the `cgschnet-priors` mains live in `priors_cli.py`. `torch_potentials` re-exports
-  `CGSchNetPotential` eagerly (`potential.py` takes its factors from `units`, so there is no cycle).
+  `CGSchNetPotential` eagerly (`potential.py` takes its factors from `units`, so there is no cycle);
+  `fast_forces.py` (`FastForces`) is its MD fast path.
+  `examples/torch_potentials/` holds the measurements the user runs on the A30 (`benchmark_cgschnet_forces.py`,
+  `benchmark_cgschnet_engine.py`, `compare_cgschnet_sampling.py`, with `cgschnet_chain.py` shared); the
+  commands are in `docs/potentials.md`.
   `src/md_simulations/prep/` holds the other dataset builders.
   `analysis/basins*.py` and `sampling/*h_bond*.py` are split by concern, each keeping its CLI `main()` where
   its entry point already pointed.

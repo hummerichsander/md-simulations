@@ -140,9 +140,11 @@ upgrade, but the prior-fitting path is on a clock and belongs in the refactor pl
 
 **Done.** `force_mode` (including the `cuda-graph` and `compile` modes), `_patch_scatter_dim_size`
 and its module state are removed from `torch_potentials/cgschnet.py`, along with the seven
-`force_mode` tests; `CGSchNetPotential` always runs mlcg eagerly. `prune_empty_terms` stays, because
-mlcg's `QuarticBonds` still scatters without `dim_size` (see "Still to report upstream"). Whether
-the flash path returns as an opt-in is settled by the `optimize` answer under "Open questions".
+`force_mode` tests; `CGSchNetPotential.__call__` always runs mlcg eagerly. `prune_empty_terms` stays, because
+mlcg's `QuarticBonds` still scatters without `dim_size` (see "Still to report upstream"). The flash path
+has since returned for first derivatives only: `CGSchNetPotential.forces` takes it on CUDA in float32 (the
+`fast_forces` switch) and the `cgschnet` engine takes it with `cuda_graph: true`; see
+`docs/plans/cgschnet-fast-forces.md` and `docs/potentials.md`.
 
 What was predicted before the removal, kept for the record: it degrades gracefully by construction,
 and then should mostly be deleted.
@@ -201,7 +203,7 @@ Status after the upgrade (U1) and the removal (M1) is marked per item.
 ## Suggested staging
 
 Steps 1 and 2 are done (see the status note at the top), and step 3 is covered as described under
-"Not verified". Steps 4 and 5 are open, and are the gate for the `optimize` field.
+"Not verified". Steps 4 and 5 stay open and no longer gate anything: the engine field landed as `cuda_graph` (`docs/plans/cgschnet-fast-forces.md`), measured by `benchmark_cgschnet_engine.py` instead.
 
 1. On a branch, bump the pin to the `0.3.0` tag in all three pyprojects at once, swap
    `torch-cluster` -> `pyg_lib`, and move the pyg index URL to the 2.13 line. Rewrite the pin comment
@@ -221,16 +223,17 @@ Steps 1 and 2 are done (see the status note at the top), and step 3 is covered a
 ## Open questions for the refactor plan
 
 - **Answered:** does `optimize="auto"` belong in the `cgschnet` engine config, or is it always-on?
-  It becomes a `Literal` field on `CGSchNetConfig`, passed through to mlcg's
-  `optimize_for_inference`, defaulting to eager so every existing config and recorded run keeps its
-  numbers, and recorded in Beamtime with the rest of the config (cleanup plan, Decision 11, accepted
-  2026-12-10). Always-on was rejected because it silently changes MD throughput and float32
-  rounding of runs already recorded. The field lands in a follow-up outside the cleanup plan, only after the
-  `optimize="auto"` benchmark (staging step 4) and a twice-differentiability check of the flash
-  path (step 5); it is not in the tree yet.
+  Neither: the field is `cuda_graph: bool = False` on `CGSchNetConfig` (`docs/plans/cgschnet-fast-forces.md`,
+  Decision 7, which replaces the `Literal` `optimize` field of the cleanup plan's Decision 11, accepted
+  2026-12-10). It turns into mlcg's `optimize={"flash": True, "compile": False, "cuda_graph": True}`,
+  defaults to off so every existing config and recorded run keeps its numbers, and is recorded in Beamtime with
+  the rest of the config. `"auto"` was rejected because it picks `torch.compile` by a timing at startup, so the
+  config would not say what ran; always-on, because it silently changes MD throughput and float32 rounding of
+  runs already recorded. The twice-differentiability gate does not apply, as MD needs first derivatives only.
 - **Answered:** does `CGSchNetPotential` adopt the flash path, and does `force_mode` become a thinner
-  wrapper over `optimize_for_inference`? `force_mode` is gone rather than wrapped; adopting the flash
-  path is the `optimize` follow-up above.
+  wrapper over `optimize_for_inference`? `force_mode` is gone rather than wrapped. The flash path is
+  adopted by `CGSchNetPotential.forces` (`fast_forces`, automatic on CUDA in float32) and by the engine's
+  `cuda_graph` option, as the answer above says; `__call__` stays eager and twice differentiable.
 - Is the `mlcg-tk` migration for `compute_statistics` / `fit_baseline_models` in scope for the same
   change, or a separate one? It touches `cgschnet_priors.py`, which is a larger surface than the
   upgrade itself.
