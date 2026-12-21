@@ -1,14 +1,16 @@
-"""The helper the CGSchNet example scripts share hands a chain its inputs in the caller's bead order."""
+"""The CGSchNet example scripts: the shared chain inputs, the benchmark deviations and the sampling statistics."""
 
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from cgschnet_fakes import _FakeAtomicData, _topology
 
 from md_simulations.cgschnet.potential import CGSchNetCheckpoint
 from md_simulations.config import load_config
+from md_simulations.units import R_KJMOL
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLES = REPO / "examples" / "torch_potentials"
@@ -17,6 +19,7 @@ FIXTURE = REPO / "tests" / "fixtures" / "trpcage-cgschnet.yaml"
 sys.path.insert(0, str(EXAMPLES))
 import benchmark_cgschnet_forces as bench  # noqa: E402
 import cgschnet_chain  # noqa: E402
+import compare_cgschnet_sampling as sampling  # noqa: E402
 
 RESIDUES = ["ASP", "ALA", "GLY"]
 MODEL_ORDER = ("N", "CA", "CB", "C", "O")
@@ -90,3 +93,98 @@ def test_deviations_are_relative_to_the_reference():
     rms, largest = bench.deviations(forces, reference)
     assert largest == pytest.approx(0.4 / 4.0)
     assert rms == pytest.approx((0.4**2 / 4) ** 0.5 / (25 / 4) ** 0.5)
+
+
+R, T, K = 32, 100, 3
+
+
+def synthetic(rng, shift=0.0, replica_sd=0.5):
+    """Draw one arm: every observable is a replica offset plus frame noise, ``(R, T)`` or ``(R, T, K)`` for the angles.
+
+    :param shift: Added to the energy, in units of its total standard deviation.
+    :param replica_sd: Spread of the replica offsets, the part of the variance that frames share."""
+    arm = {}
+    for name in sampling.SCALARS:
+        offsets = replica_sd * rng.standard_normal((R, 1))
+        arm[name] = offsets + rng.standard_normal((R, T))
+    arm["energy"] = arm["energy"] + shift * np.hypot(replica_sd, 1.0)
+    for name in sampling.ANGLES:
+        arm[name] = rng.uniform(-np.pi, np.pi, (R, T, K))
+    return arm
+
+
+def test_equal_distributions_pass():
+    """Three arms drawn from one distribution pass every observable."""
+    rng = np.random.default_rng(0)
+    arms = [synthetic(rng) for _ in range(3)]
+    report = sampling.compare(*arms)
+    assert report["passed"], report
+
+
+def test_a_mean_shifted_by_one_standard_deviation_fails():
+    """A fast arm whose energy mean sits one standard deviation off fails the z and the divergence."""
+    rng = np.random.default_rng(0)
+    current_a, current_b = synthetic(rng), synthetic(rng)
+    report = sampling.compare(synthetic(rng, shift=1.0), current_a, current_b)
+    assert not report["passed"]
+    assert not report["z"]["energy"]["passed"]
+    assert not report["jsd"]["energy"]["passed"]
+    assert report["z"]["end_to_end"]["passed"]
+
+
+def test_errors_use_replicas():
+    """Fully correlated frames count once per replica: the error is the spread of the replica means."""
+    values = np.linspace(-1.0, 1.0, R)
+    frozen = np.repeat(values[:, None], T, axis=1)
+    assert sampling.standard_error(sampling.replica_means(frozen)) == pytest.approx(
+        values.std(ddof=1) / np.sqrt(R)
+    )
+
+    rng = np.random.default_rng(1)
+    offsets = rng.standard_normal((R, 1))
+    fast = np.repeat(offsets, T, axis=1) + 0.1
+    current = np.repeat(rng.standard_normal((R, 1)), T, axis=1)
+    assert sampling.z_score(fast, current, current) < 4.0
+
+
+def test_baseline_sets_the_threshold():
+    """The divergence limit is twice what the two current arms differ by, so noisier arms get a looser one."""
+    rng = np.random.default_rng(2)
+    fast = synthetic(rng, shift=0.15)
+
+    limits = {}
+    for offset in (0.0, 0.3):
+        current_a, current_b = synthetic(rng), synthetic(rng, shift=offset)
+        jsd = sampling.compare(fast, current_a, current_b)["jsd"]["energy"]
+        assert jsd["limit"] == pytest.approx(2 * jsd["current_vs_current"])
+        limits[offset] = jsd["limit"]
+
+    assert limits[0.3] > 3 * limits[0.0]
+
+
+def test_a_chain_that_blows_up_raises():
+    """Non-finite positions abort the run and name the replica."""
+    x = torch.zeros(3, 4, 3)
+    sampling.require_finite(x, 10)
+    x[1, 2, 0] = float("inf")
+    with pytest.raises(FloatingPointError, match=r"\[1\]"):
+        sampling.require_finite(x, 10)
+
+
+def test_observer_reads_geometry_and_kinetic_temperature():
+    """A chain along x with every bead at speed 1 nm/ps has a known end-to-end distance and temperature."""
+    topology = _topology(RESIDUES, CALLER_ORDER)
+    n = topology.n_atoms
+    masses = np.full(n, 2.0)
+    x = np.zeros((2, n, 3))
+    x[:, :, 0] = np.arange(n) * 0.1
+    v = np.zeros((2, n, 3))
+    v[:, :, 1] = 1.0
+    observer = sampling.Observer(topology, masses)
+    out = observer(x, v, np.array([1.0, 2.0]))
+
+    ca = [a.index for a in topology.atoms if a.name == "CA"]
+    assert out["end_to_end"] == pytest.approx(0.1 * (ca[-1] - ca[0]))
+    assert out["temperature"] == pytest.approx(2.0 * n / (3 * n * R_KJMOL))
+    assert out["phi"].shape == out["psi"].shape == (2, len(RESIDUES) - 1)
+    assert out["energy"].tolist() == [1.0, 2.0]

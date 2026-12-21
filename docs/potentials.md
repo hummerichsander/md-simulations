@@ -413,6 +413,18 @@ in the model's energy unit times ps^2/A^2 (a carbon is 12 / 418.4 in a kcal/mol 
 scales them by `energy_to_kjmol * NM_TO_ANG**2`; a chain fed the stored values flies apart. Run the benchmark also
 on a peptide with an N-terminal and an internal proline, with `--topology` in a bead order other than the model's.
 
+`examples/torch_potentials/compare_cgschnet_sampling.py` checks that the fast path samples what the current one does.
+Three arms of `--replicas` chains (default 32) start from the same structures: `fast_forces=False` with seeds `--seed`
+and `--seed + 1`, `fast_forces=True` with `--seed + 2`; `--steps` (500,000) steps, a frame every `--stride` (500),
+the first `--discard` (0.2) dropped. Per frame: potential energy, radius of gyration, first-to-last CA distance,
+kinetic temperature, phi and psi. A scalar (and the mean cosine and sine of phi and psi over residues) passes at
+`z < --z-limit` (4), with `z = |mean_fast - mean_current| / sqrt(se_fast^2 + se_current^2)` and the errors taken over
+per-replica means, both current arms pooled. An observable's distribution passes if the Jensen-Shannon divergence
+between the fast arm and the pooled current arms, on shared bins, is at most `--jsd-factor` (2) times that between
+the two current arms. `--output` (required) gets `report.json` and `histograms.png`; the exit code is 1 if anything
+fails, and a non-finite position raises. The statistics are plain functions over arrays (`compare`, `z_score`,
+`jensen_shannon`), tested without mlcg or a GPU.
+
 
 
 ## The native path

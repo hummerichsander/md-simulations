@@ -315,7 +315,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
    `output_freq` so that at least one frame is saved.
 3. Arguments: `--config`, `--data-root`, `--n-replicas` (default the config's), `--steps`. Use the default CSV tracker.
 
-### T10. Sampling comparison (sonnet + review) — code
+### T10. Sampling comparison (sonnet + review) — code — **done**
 
 - **Touches:** new `examples/torch_potentials/compare_cgschnet_sampling.py`;
   `tests/torch_potentials/test_cgschnet_examples.py`.
