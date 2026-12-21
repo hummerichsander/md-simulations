@@ -402,6 +402,9 @@ class CGSchNetConfig(_Common):
     device: str = "cuda"
     dtype: Literal["float32", "float64"] = "float32"
     model_energy_unit: Literal["kcal/mol", "kJ/mol"] = "kcal/mol"
+    # Unit of the masses in `configurations_file`: amu, or the model's energy unit times ps^2/A^2
+    # ("model"). They fix mlcg's time unit; None reads it off their magnitude (cgschnet/masses.py).
+    masses_unit: Literal["amu", "model"] | None = None
     # Starting index into the configurations list for the first replica.
     replica: int = 0
     # Number of replicas to propagate in parallel (batched in one forward each
@@ -425,9 +428,12 @@ class CGSchNetConfig(_Common):
         return self
 
     def summary_sections(self) -> dict[str, list[tuple[str, str | None]]]:
-        """Add the input row."""
+        """Add the input and masses-unit rows."""
         sections = super().summary_sections()
-        sections["System"] = [("Input", self.input_pdb)]
+        sections["System"] = [
+            ("Input", self.input_pdb),
+            ("Masses unit", self.masses_unit or "inferred from the configurations"),
+        ]
         return sections
 
 

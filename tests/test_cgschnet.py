@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from md_simulations.cgschnet.embeddings import extract_atom_types, residue_type_table
 from md_simulations.cgschnet.map import build_cg_structure, load_mapping
+from md_simulations.cgschnet.masses import MassConvention
 from md_simulations.config.base import CGSchNetConfig
 from md_simulations.engines import build_engine
 
@@ -111,16 +112,6 @@ def test_cgschnet_dispatch() -> None:
     assert isinstance(engine, CGSchNetEngine)
 
 
-def test_mlcg_time_units() -> None:
-    """One AKMA time unit is 48.89 fs in kcal/mol and 100 fs in kJ/mol; friction scales inversely."""
-    from md_simulations.cgschnet.engine import mlcg_time_units
-
-    dt, friction = mlcg_time_units(0.04888821, 1.0, "kcal/mol")
-    assert dt == pytest.approx(1.0, rel=1e-6)
-    assert friction == pytest.approx(0.04888821, rel=1e-6)
-    assert mlcg_time_units(0.002, 1.0, "kJ/mol") == pytest.approx((0.02, 0.1))
-
-
 def test_output_topology_follows_the_checkpoint_bead_topology(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -160,8 +151,12 @@ def test_cuda_graph_needs_float32_on_cuda(overrides: dict) -> None:
     assert CGSchNetConfig(**{**base, "cuda_graph": True, "device": "cuda:1"}).cuda_graph is True
 
 
-def _run_engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **overrides) -> dict:
-    """Run ``simulate`` against a fake mlcg and return the keyword arguments of ``LangevinSimulation``."""
+def _run_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, masses: float = 12.0, **overrides
+) -> dict:
+    """Run ``simulate`` against a fake mlcg and return the keyword arguments of ``LangevinSimulation``.
+
+    :param masses: The mass every bead of the fake configurations stores."""
     from md_simulations.cgschnet import engine as engine_module
     from md_simulations.cgschnet.potential import CGSchNetCheckpoint
 
@@ -184,11 +179,16 @@ def _run_engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **overrides) ->
     monkeypatch.setitem(sys.modules, "mlcg", mlcg)
     monkeypatch.setitem(sys.modules, "mlcg.simulation", simulation)
 
-    bead = types.SimpleNamespace(pos=types.SimpleNamespace(shape=(4, 3)))
+    config = CGSchNetConfig(
+        **{**_config().model_dump(), "num_steps": 10, "output_freq": 5, **overrides}
+    )
+    bead = types.SimpleNamespace(pos=types.SimpleNamespace(shape=(4, 3)), masses=np.full(4, masses))
     checkpoint = types.SimpleNamespace(
+        config=config,
         model=object(),
         energy_unit="kcal/mol",
         bead_topology=None,
+        configurations=[bead],
         initial=lambda n: [bead] * n,
     )
     monkeypatch.setattr(CGSchNetCheckpoint, "load", classmethod(lambda cls, *a, **k: checkpoint))
@@ -196,9 +196,6 @@ def _run_engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **overrides) ->
     monkeypatch.setattr(engine_module, "_build_output_topology", lambda *a: None)
     monkeypatch.setattr(engine_module.CGSchNetEngine, "_write_initial_structures", lambda *a: None)
 
-    config = CGSchNetConfig(
-        **{**_config().model_dump(), "num_steps": 10, "output_freq": 5, **overrides}
-    )
     engine = build_engine(config, tmp_path, logging.getLogger("test"))
     tmp_path.mkdir(parents=True, exist_ok=True)
     engine.simulate(tmp_path, [])
@@ -217,11 +214,20 @@ def test_engine_passes_cuda_graph_to_mlcg(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert on["specialize_priors"] is True
 
 
+@pytest.mark.parametrize("masses, dt", [(12.0, 0.002 / 0.0488882), (12.0 / 418.4, 0.002)])
+def test_engine_timestep_follows_the_stored_mass_unit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, masses: float, dt: float
+) -> None:
+    """amu masses put 0.002 ps at 0.041 AKMA units; kcal/mol ps^2/A^2 masses keep it at 0.002 ps."""
+    seen = _run_engine(monkeypatch, tmp_path, masses=masses, timestep=0.002)
+    assert seen["dt"] == pytest.approx(dt, rel=1e-5)
+
+
 @pytest.mark.parametrize("cuda_graph, line", [(False, "no"), (True, "yes (fused kernels)")])
 def test_summary_names_the_cuda_graph(tmp_path: Path, cuda_graph: bool, line: str) -> None:
     """``simulation_summary.txt`` has a ``CUDA graph:`` line that states the choice."""
     config = CGSchNetConfig(**{**_config().model_dump(), "cuda_graph": cuda_graph})
     engine = build_engine(config, tmp_path, logging.getLogger("test"))
-    engine._write_summary(tmp_path, 4)
+    engine._write_summary(tmp_path, 4, MassConvention("amu", "kcal/mol"))
     text = next(tmp_path.glob("*summary*.txt")).read_text()
     assert f"CUDA graph:       {line}\n" in text

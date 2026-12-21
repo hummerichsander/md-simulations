@@ -57,6 +57,20 @@ only place the bead embedding indices and prior neighbour lists come from. `inpu
 the model's bead order: it must exist, and the run's topology is matched to it by residue and
 bead name. All three files load through `CGSchNetCheckpoint`, which names the missing one.
 
+**Masses fix the time unit.** mlcg takes length and energy from the model but leaves one
+of mass and time free, so the stored masses decide what `dt` means. Our datasets
+(`md-sim-cgschnet-priors`) store bead masses in amu, which makes mlcg's time unit
+sqrt(amu Å²/energy): 48.89 fs for kcal/mol (the AKMA time unit), 100 fs for kJ/mol. The transferable
+checkpoint's `trp-cage/configurations.pt` stores them in the model's energy unit times ps²/Å²
+(a carbon is 12/418.4 = 0.0287), mlcg's own recipe for a time unit of exactly 1 ps. The engine
+converts `timestep` (ps) and `friction` (1/ps) by whichever applies; treating trp-cage's masses
+as amu made 0.002 ps act as 0.041 ps and blew the run up within ten steps. Neither mlcg's
+`AtomicData` nor the file records the unit, so `masses_unit: amu | model` in the config states
+it; unset, `MassConvention` (`cgschnet/masses.py`) reads it off the magnitudes, accepting the one
+reading that puts every bead between 0.5 and 1000 amu and refusing, with a pointer to
+`masses_unit`, masses that fit both readings or neither. The summary's `Masses:` line and the
+run log name the unit used.
+
 **Set `n_replicas`.** One CG molecule is ~100 beads, which leaves the GPU almost idle and
 lets per-step overhead dominate. mlcg batches independent replicas into a single forward at
 nearly the same cost per step, so raising `n_replicas` multiplies your sampling per

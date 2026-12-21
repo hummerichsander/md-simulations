@@ -11,6 +11,7 @@ from test_tracking import _config as _md_config
 
 from md_simulations.cgschnet.dataset import _run_constraints, _run_temperature
 from md_simulations.cgschnet.engine import _replica_suffix
+from md_simulations.cgschnet.masses import MassConvention
 from md_simulations.config import CGSchNetConfig
 from md_simulations.core.forces import FORCES_FILE
 from md_simulations.core.summary import write_gromacs_native_summary
@@ -180,7 +181,8 @@ def test_cgschnet_facts(tmp_path: Path) -> None:
         input_pdb="a.pdb",
         temperature=320.0,
     )
-    build_engine(config, tmp_path, logging.getLogger("test"))._write_summary(tmp_path, 7)
+    engine = build_engine(config, tmp_path, logging.getLogger("test"))
+    engine._write_summary(tmp_path, 7, MassConvention("amu", "kcal/mol"))
     assert RunLayout(tmp_path).read_facts() == {
         "engine": "cgschnet",
         "temperature": 320.0,

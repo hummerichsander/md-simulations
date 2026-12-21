@@ -7,30 +7,18 @@ for the current torch-geometric (``md-sim-cgschnet-reexport``), and ``LangevinSi
 ``specialize_priors=True``. Runs in Ångström / kcal·mol⁻¹; output is nm / kJ·mol⁻¹."""
 
 import logging
-import math
 from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
 
+from md_simulations.cgschnet.masses import MassConvention
 from md_simulations.config import CGSchNetConfig
 from md_simulations.core.forces import ForceWriter
 from md_simulations.engines.base import Engine
 from md_simulations.run_layout import RunLayout
 from md_simulations.tracking import TrackedRun, open_runs, record_outputs
-from md_simulations.units import ANG_TO_NM, KCALMOL_TO_KJMOL, energy_to_kjmol, kb
-
-# mlcg integrates in sqrt(amu A^2 / energy unit), in ps: 0.1 for kJ/mol, 48.89 fs for kcal/mol.
-_TIME_UNIT_PS = {"kcal/mol": 0.1 / math.sqrt(KCALMOL_TO_KJMOL), "kJ/mol": 0.1}
-
-
-def mlcg_time_units(timestep: float, friction: float, energy_unit: str) -> tuple[float, float]:
-    """Convert a timestep in ps and a friction in 1/ps to mlcg's internal time unit.
-
-    :param energy_unit: The model's energy unit, which fixes mlcg's time unit.
-    :return: ``(dt, friction)`` in mlcg's units."""
-    unit = _TIME_UNIT_PS[energy_unit]
-    return timestep / unit, friction * unit
+from md_simulations.units import ANG_TO_NM, energy_to_kjmol, kb
 
 
 def _preload_nvrtc_libraries() -> None:
@@ -238,11 +226,13 @@ class CGSchNetEngine(Engine):
         # Write the starting structures and parameter summary up front (before the
         # run) so the folder is populated immediately — as the OpenMM engines do —
         # rather than only once the whole simulation finishes.
+        masses = MassConvention.of_checkpoint(ckpt)
         self._write_initial_structures(output_dir, initial, topology)
-        self._write_summary(output_dir, n_beads)
+        self._write_summary(output_dir, n_beads, masses)
 
         beta = 1.0 / (kb(ckpt.energy_unit) * cfg.temperature)
-        dt, friction = mlcg_time_units(cfg.timestep, cfg.friction, ckpt.energy_unit)
+        # The stored masses fix mlcg's time unit: 48.89 fs for amu, 1 ps for kcal/mol ps^2/A^2.
+        dt, friction = masses.mlcg_time_units(cfg.timestep, cfg.friction)
         n_saved = cfg.num_steps // cfg.output_freq
         raw_dir = output_dir / "_mlcg_raw"
         raw_dir.mkdir(exist_ok=True)
@@ -267,7 +257,7 @@ class CGSchNetEngine(Engine):
         self.logger.info(
             f"Running cgschnet MD (mlcg Langevin) for {cfg.num_steps:,} steps "
             f"(dt={cfg.timestep} ps, T={cfg.temperature} K, {n_beads} beads, "
-            f"{cfg.n_replicas} replica(s), {n_saved} frames each)..."
+            f"{cfg.n_replicas} replica(s), {n_saved} frames each, masses in {masses})..."
         )
         # The writer holds all per-replica output files open for the whole run;
         # close it in a finally so a mid-run failure (e.g. in prior specialization)
@@ -326,7 +316,7 @@ class CGSchNetEngine(Engine):
             pdb = RunLayout(output_dir, _replica_suffix(r, n)).final
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
 
-    def _write_summary(self, output_dir: Path, n_beads: int) -> None:
+    def _write_summary(self, output_dir: Path, n_beads: int, masses: MassConvention) -> None:
         """Write a concise parameter summary and the run facts (CGSchNet has no constraints)."""
         cfg = self.config
         sim_time_ns = cfg.num_steps * cfg.timestep / 1000.0
@@ -341,7 +331,9 @@ class CGSchNetEngine(Engine):
             f"CUDA graph:       {'yes (fused kernels)' if cfg.cuda_graph else 'no'}",
             f"Temperature:      {cfg.temperature} K",
             f"Friction:         {cfg.friction} ps^-1",
-            f"Timestep:         {cfg.timestep} ps",
+            f"Timestep:         {cfg.timestep} ps "
+            f"({cfg.timestep / masses.mlcg_time_unit_ps:g} mlcg time units)",
+            f"Masses:           stored in {masses}",
             f"Steps:            {cfg.num_steps:,}",
             f"Simulated time:   {sim_time_ns:.3f} ns",
             f"Save interval:    every {cfg.output_freq} steps",

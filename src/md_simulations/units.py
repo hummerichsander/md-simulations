@@ -3,6 +3,8 @@
 Stdlib only, so numpy-only code (prep, analysis) and the torch and OpenMM layers share the values.
 The public torch API is nm / kJ mol^-1; mlcg-family models and their datasets are Angstrom / kcal mol^-1."""
 
+import math
+
 KCALMOL_TO_KJMOL: float = 4.184
 NM_TO_ANG: float = 10.0
 ANG_TO_NM: float = 0.1
@@ -30,3 +32,18 @@ def energy_to_kjmol(unit: str) -> float:
 def kb(unit: str) -> float:
     """Boltzmann constant per kelvin in the energy ``unit`` (``"kcal/mol"`` or ``"kJ/mol"``)."""
     return R_KJMOL / energy_to_kjmol(unit)
+
+
+def mlcg_mass_to_amu(unit: str) -> float:
+    """Factor that turns a mass in ``unit`` ps^2/A^2 (mlcg's mass when its time unit is the ps) into amu.
+
+    1 kJ/mol is 1 amu nm^2/ps^2, so 1 kcal/mol ps^2/A^2 is 418.4 amu."""
+    return energy_to_kjmol(unit) * NM_TO_ANG**2
+
+
+def mlcg_time_unit_ps(unit: str, amu_per_mass: float) -> float:
+    """mlcg's time unit, sqrt(mass A^2 / energy), in ps for energies in ``unit``.
+
+    :param amu_per_mass: The mass unit in amu: 1 for amu (48.89 fs for kcal/mol, the AKMA time
+        unit), :func:`mlcg_mass_to_amu` for ``unit`` ps^2/A^2 (exactly 1 ps)."""
+    return ANG_TO_NM * math.sqrt(amu_per_mass / energy_to_kjmol(unit))

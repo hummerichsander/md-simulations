@@ -28,7 +28,7 @@ CALLER_ORDER = ("N", "CA", "C", "O", "CB")
 
 @pytest.fixture
 def checkpoint(monkeypatch):
-    """Serve a three-residue checkpoint, whose bead ``j`` sits at ``10 j`` A and stores the mass ``j + 1`` kcal/mol ps^2/A^2.
+    """Serve a three-residue checkpoint, whose bead ``j`` sits at ``10 j`` A and weighs ``12 + j`` amu, stored in kcal/mol ps^2/A^2.
 
     :return: The model-order bead topology; ``CGSchNetCheckpoint.load`` is replaced to serve it."""
     model_top = _topology(RESIDUES, MODEL_ORDER)
@@ -39,7 +39,7 @@ def checkpoint(monkeypatch):
             atom_types=torch.arange(n),
             n_atoms=torch.tensor([n]),
             neighbor_list={},
-            masses=torch.arange(1, n + 1, dtype=torch.float32),
+            masses=(12.0 + torch.arange(n, dtype=torch.float64)) / 418.4,
         )
         for k in range(2)
     ]
@@ -62,7 +62,7 @@ def test_chain_inputs_follow_the_caller_order(checkpoint):
     for i, atom in enumerate(caller_top.atoms):
         j = model_slot[atom.residue.index, atom.name]
         assert positions[0, i, 0].item() == pytest.approx(0.1 * 10.0 * j)
-        assert masses[i].item() == pytest.approx((j + 1) * 418.4)
+        assert masses[i].item() == pytest.approx(12.0 + j)
     assert masses.tolist() != sorted(masses.tolist())
 
 
