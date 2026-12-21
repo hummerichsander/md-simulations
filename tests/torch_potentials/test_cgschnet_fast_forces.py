@@ -85,8 +85,9 @@ def test_forces_agree_with_the_current_path_and_the_graph_is_captured(
 
 def test_frames_are_independent(potential, coords_ang: torch.Tensor) -> None:
     """Each frame of a batch gets its own prior indices and excluded pairs: frame k matches a single-frame evaluation."""
-    x = coords_ang[:3]
-    fast = build(potential, x)
+    # Evaluated away from the build positions, so a graph that ignored its input would fail.
+    fast = build(potential, coords_ang[:3])
+    x = coords_ang[5:8]
     forces = fast(x)
     for k in range(3):
         reference = current_forces(potential, x[k : k + 1])[0]
