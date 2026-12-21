@@ -31,15 +31,6 @@ def test_both_conventions_give_the_same_physical_mass_and_dynamics(energy_unit: 
     assert friction_amu * dt_amu == pytest.approx(friction_model * dt_model, rel=1e-12)
 
 
-def test_time_units_match_the_analytic_values() -> None:
-    """amu masses give the AKMA unit, 48.89 fs for kcal/mol and 100 fs for kJ/mol; model masses give 1 ps."""
-    assert MassConvention("amu", "kcal/mol").mlcg_time_unit_ps == pytest.approx(
-        0.04888821, rel=1e-6
-    )
-    assert MassConvention("amu", "kJ/mol").mlcg_time_unit_ps == pytest.approx(0.1, rel=1e-12)
-    assert MassConvention("model", "kcal/mol").mlcg_time_unit_ps == pytest.approx(1.0, rel=1e-12)
-
-
 def test_a_declared_unit_overrides_the_magnitudes() -> None:
     """The config's ``masses_unit`` decides even where the magnitudes would say otherwise."""
     assert MassConvention.infer([AMU], "kcal/mol", declared="model").unit == "model"

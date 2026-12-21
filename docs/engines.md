@@ -68,7 +68,9 @@ as amu made 0.002 ps act as 0.041 ps and blew the run up within ten steps. Neith
 `AtomicData` nor the file records the unit, so `masses_unit: amu | model` in the config states
 it; unset, `MassConvention` (`cgschnet/masses.py`) reads it off the magnitudes, accepting the one
 reading that puts every bead between 0.5 and 1000 amu and refusing, with a pointer to
-`masses_unit`, masses that fit both readings or neither. The summary's `Masses:` line and the
+`masses_unit`, masses that fit both readings or neither. A model with beads heavier than
+1000 amu must set `masses_unit`: its masses in model units can fall inside the band as amu and be
+misread without an error. The summary's `Masses:` line and the
 run log name the unit used.
 
 **Set `n_replicas`.** One CG molecule is ~100 beads, which leaves the GPU almost idle and

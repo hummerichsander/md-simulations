@@ -253,7 +253,9 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   "cuda_graph": True}`, independent of the switch.
 - `src/md_simulations/cgschnet/` — everything CGSchNet, one subpackage whose `__init__` is a docstring
   (importing it imports no torch): `engine.py` (`CGSchNetEngine`), `potential.py` (`CGSchNetPotential`),
-  `map.py`, `embeddings.py`, `reexport.py`, `finetune.py`, `dataset.py` (with `write_h5`, `cg_embeddings`
+  `masses.py` (`MassConvention`, stdlib only: the stored masses' unit, amu or the model's energy unit
+  times ps^2/A^2, from the config's `masses_unit` or else their magnitude, and the mlcg time unit it
+  fixes; the engine and `examples/torch_potentials/cgschnet_chain.py` both go through it), `map.py`, `embeddings.py`, `reexport.py`, `finetune.py`, `dataset.py` (with `write_h5`, `cg_embeddings`
   and `prior_forces_from_config` in `dataset_io.py`; both start from `CGSchNetCheckpoint`, and the arrays
   and the `.h5` `energy_unit` attribute are in the model's energy unit, kcal/mol without a config) and
   `priors.py` (the fitting), which imports

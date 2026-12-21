@@ -18,5 +18,16 @@ def test_energy_to_kjmol() -> None:
         units.energy_to_kjmol("eV")
 
 
+def test_mlcg_time_unit_matches_the_analytic_values() -> None:
+    """amu masses give the AKMA unit, 48.89 fs for kcal/mol and 100 fs for kJ/mol; model masses give 1 ps."""
+    assert units.mlcg_mass_to_amu("kcal/mol") == pytest.approx(418.4, rel=1e-12)
+    assert units.mlcg_time_unit_ps("kcal/mol", 1.0) == pytest.approx(0.04888821, rel=1e-6)
+    assert units.mlcg_time_unit_ps("kJ/mol", 1.0) == pytest.approx(0.1, rel=1e-12)
+    for unit in ("kcal/mol", "kJ/mol"):
+        assert units.mlcg_time_unit_ps(unit, units.mlcg_mass_to_amu(unit)) == pytest.approx(
+            1.0, rel=1e-12
+        )
+
+
 def test_length_factors_are_inverse() -> None:
     assert units.NM_TO_ANG * units.ANG_TO_NM == pytest.approx(1.0)

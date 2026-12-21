@@ -14,10 +14,11 @@ Run on a CUDA host (the A30) with::
 
 Both settings run in float32, as ``cuda_graph`` requires it, and on the config's own device,
 which must be CUDA. One frame is saved per run, so the files cost the same for either setting.
-The first run of a setting in the process also pays one-time costs (CUDA initialisation, Triton
-compilation of the fused kernels, file cache), about 10 s on an RTX 4060. They fall on the warm-up;
-without it (``--warmup-steps 0``) they land in the short run alone and the difference, so the ms
-per step comes out too low or even negative."""
+The first run of a setting also pays one-time costs: CUDA initialisation and the file cache on the
+first run in the process, Triton compilation of the fused kernels on the first ``cuda_graph`` run,
+about 10 s on an RTX 4060. They fall on the warm-up;
+without it (``--warmup-steps 0``) they land in the short run alone and shrink the difference, so
+the ms per step comes out too low or even negative."""
 
 import argparse
 import logging

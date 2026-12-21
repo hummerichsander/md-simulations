@@ -18,6 +18,7 @@ from md_simulations.units import mlcg_mass_to_amu, mlcg_time_unit_ps
 MassUnit = Literal["amu", "model"]
 
 # Bead masses in amu that a CG model can carry: a hydrogen up to a bead of several residues.
+# Beads past 1000 amu stored in model units can read as plausible amu, so such a model states its unit.
 PLAUSIBLE_BEAD_AMU: tuple[float, float] = (0.5, 1000.0)
 
 
