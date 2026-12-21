@@ -430,10 +430,59 @@ records the divergence, p-value and number of shuffles per observable. `--output
 fails, and a non-finite position raises. The statistics are plain functions over arrays (`compare`, `z_score`,
 `jensen_shannon`, `permutation_test`), tested without mlcg or a GPU.
 
+#### Measured results
+
+Only the force benchmark has run in full on the A30. The full-size engine benchmark and sampling comparison
+were cancelled (about 27 hours of A30 time) at the user's request, so what is known about them comes from the
+workstation's RTX 4060 and is listed after the table. The system throughout is the trp-cage model (the
+transferable checkpoint fine-tuned at 330 K, 97 beads).
+
+Force benchmark, `benchmark_cgschnet_forces.py`, NVIDIA A30, torch 2.13.0+cu130, 500 steps of a `LangevinBAOAB`
+chain at 330 K, time step 0.002 ps, friction 1/ps, no bead permutation. Time per step and the peak GPU memory
+above the resident model, `fast_forces=False` (current) against `True` (fast); first call is the seconds of the
+first force evaluation, which is the graph build for the fast path:
+
+| Frames | Current [ms/step] | Fast [ms/step] | Speedup | First call, fast [s] | Peak, current / fast [MiB] |
+| -----: | ----------------: | -------------: | ------: | -------------------: | -------------------------: |
+|      1 |              76.4 |          0.622 |    123x |                 30.6 |                93.5 / 278  |
+|      8 |              81.0 |           1.37 |     59x |                  1.3 |               595 / 632    |
+|     32 |              95.7 |           3.80 |     25x |                  3.1 |              2468 / 2508   |
+|    128 |               213 |           13.8 |     15x |                  3.0 |              9939 / 9992   |
+
+The forces of both paths deviate from the float64 `fast_forces=False` reference by relative RMS 3.7e-5 to
+5.2e-5 and relative largest deviation 4.4e-5 to 1.0e-4, so the fast path is as close to the reference as the
+current float32 path. The first call of the one-frame fast row, 30.6 s, is far above the 1 to 3 s of the later
+builds, probably because it carries one-time costs (CUDA initialisation, the fused kernels); that split was
+not isolated. The `.err` log shows two out-of-memory warnings from the caching allocator at 128 frames (a 1 GiB
+request with 0.5 and 1.1 GiB free of 24 GiB); the run completed. The peak memory of a fast build is only
+slightly above the current path's. How much memory a cached graph keeps after its build, and so whether a limit
+of 4 frame counts is right, is not measured.
+
+Measured on the RTX 4060 only (the A30 runs were cancelled):
+
+- **Engine benchmark** (`benchmark_cgschnet_engine.py`, trp-cage, 10 replicas, `--steps 500` after a 100-step
+  warm-up, the engine after the mass-unit fix of `docs/engines.md`): `cuda_graph: false` 25.6 ms per step,
+  `cuda_graph: true` 1.59 ms per step, about 16 times faster. mlcg's own progress bars agreed: about 38
+  iterations per second against about 600. With real mlcg 0.3.0, the initial forces with the graph and the
+  eager ones differ by 3.9e-6 relative; the peak GPU memory is 1.19 GB eager against 0.77 GB graphed. There
+  is no A30 number for the engine.
+- **Sampling comparison** (`compare_cgschnet_sampling.py`): only short runs, 4 replicas per arm and 1000 to
+  2000 steps. All z-scores stayed below 4 and all permutation p-values were between 0.16 and 0.71, so the
+  verdict was PASSED. With that few replicas and steps this shows that the pipeline runs and that nothing
+  is grossly wrong; it is not evidence that the fast path samples the same distribution.
+- **Chain check** (`LangevinBAOAB` on `CGSchNetPotential`, trp-cage, 10 replicas, 400 steps): the fast path
+  automatic and off gave the same temperatures (mean 326 K against 330 K) and energies, and the initial forces
+  agreed to 3.8e-6 relative.
+
+The automatic default of `fast_forces` (`None`: on for CUDA in float32) remains the user's decision. The A30
+speedup is large and the force agreement is good, but equivalence of long-run sampling is not demonstrated.
+
 #### Running the measurements on the A30
 
 The three scripts need a CUDA device, and this repository names no partition, so the commands below are the
-user's to submit by hand from a GPU node (`sbatch` is not available on the workstation). Create the output
+user's to submit by hand from a GPU node (`sbatch` is not available on the workstation). Only the force
+benchmark has run in full on the A30 (see Measured results); the other two are the commands to use when the
+full-size numbers are wanted. Create the output
 directory once; it lies under the git-ignored `output/` and Slurm does not create a log directory:
 
 ```bash

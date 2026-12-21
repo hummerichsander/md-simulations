@@ -64,7 +64,10 @@ sqrt(amu Å²/energy): 48.89 fs for kcal/mol (the AKMA time unit), 100 fs for kJ
 checkpoint's `trp-cage/configurations.pt` stores them in the model's energy unit times ps²/Å²
 (a carbon is 12/418.4 = 0.0287), mlcg's own recipe for a time unit of exactly 1 ps. The engine
 converts `timestep` (ps) and `friction` (1/ps) by whichever applies; treating trp-cage's masses
-as amu made 0.002 ps act as 0.041 ps and blew the run up within ten steps. Neither mlcg's
+as amu made 0.002 ps act as 0.041 ps and blew the run up within ten steps. The engine did exactly that
+for trp-cage from commit 9b15f84 (5 November 2026) until the fix in 4bd1ec4 (a timestep 20.45 times too
+large); a trp-cage run made in that window has the wrong dynamics, whereas runs on our own datasets
+(masses in amu) were unaffected. Neither mlcg's
 `AtomicData` nor the file records the unit, so `masses_unit: amu | model` in the config states
 it; unset, `MassConvention` (`cgschnet/masses.py`) reads it off the magnitudes, accepting the one
 reading that puts every bead between 0.5 and 1000 amu and refusing, with a pointer to
@@ -88,11 +91,19 @@ step instead of launching every kernel again. Without it the model runs as given
 It needs `dtype: float32` and a `cuda` device; the config refuses it otherwise. The forces agree with
 the plain model to float32 accuracy, but individual trajectories diverge from it sooner or later, as
 any float32 reordering does, so it is off by default and a recorded run keeps its plain model. If
-mlcg cannot capture the graph it warns and runs the fused kernels without one. How much it gains is
-unmeasured until `examples/torch_potentials/benchmark_cgschnet_engine.py` has run on a GPU (the A30 command is in `docs/potentials.md`): it times a
-config with and without `cuda_graph` (an untimed warm-up that takes the one-time CUDA and Triton costs,
-then two run lengths, so startup is not counted as step time),
-writing into a temporary directory and not into the data root. `simulation_summary.txt`
+mlcg cannot capture the graph it warns and runs the fused kernels without one.
+
+How much it gains: on the workstation's RTX 4060, trp-cage with 10 replicas ran at 25.6 ms per step
+without and 1.59 ms per step with `cuda_graph` (500 timed steps after a 100-step warm-up), about 16 times
+faster; mlcg's progress bars showed about 38 against about 600 iterations per second. The initial forces
+with and without the graph differ by 3.9e-6 relative, and the peak GPU memory is 1.19 GB without and
+0.77 GB with it (real mlcg 0.3.0). There is no A30 number: the A30 run of the benchmark was cancelled because of its
+duration, after a first attempt that hit the mass-unit defect described above. The measurement is
+`examples/torch_potentials/benchmark_cgschnet_engine.py` (the A30 command is in `docs/potentials.md`): it
+times a config with and without `cuda_graph` (an untimed warm-up that takes the one-time CUDA and Triton
+costs, then two run lengths, so startup is not counted as step time), writing into a temporary directory
+and not into the data root. Whether the gain holds over long runs, and that the sampled distributions are
+unchanged, is not verified (see `docs/potentials.md`, Measured results). `simulation_summary.txt`
 states the choice on its `CUDA graph:` line.
 
 

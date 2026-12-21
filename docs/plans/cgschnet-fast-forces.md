@@ -363,7 +363,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 2. Upgrade note: both answered questions about `optimize` point to this plan, and say the field is now `cuda_graph`.
 3. Docs: the three commands the user wraps in a job (T8, T9, T10), with their defaults and expected run time.
 
-### Z5. Record the A30 results (sonnet) — code
+### Z5. Record the A30 results (sonnet) — code — **done**
 
 - **Touches:** `docs/potentials.md` § The CGSchNet potential, `docs/engines.md` § The CGSchNet engine, this plan's
   "Not verified" section.
@@ -385,10 +385,27 @@ only then, because its copy differentiates the energy itself.
 
 ## Not verified
 
-- The new fast path on any GPU. Issue #5's numbers come from a separate script on an RTX 4060 (G3, T8, Z5).
-- GPU memory per cached frame count, and so whether a limit of 4 is right (T8 prints it).
-- Long-run sampling with the fast path (T10, Z5).
-- The engine's gain: it already condenses its priors, so it is probably smaller than issue #5's table (T9, Z5).
-- mlcg's fused kernels with torch 2.9.1+cu128, which split-flows pins. This repo tests torch 2.13.0+cu130 only. If they
-  fail there, automatic mode falls back with a warning (decision 3).
-- Whether a released checkpoint triggers finding 5. The check of decision 4 covers it either way.
+Recorded by Z5. The full A30 runs of T9 and T10 were cancelled at the user's request (about 27 hours); only the
+force benchmark (T8) ran in full on the A30. Results are in `docs/potentials.md` § Measured results.
+
+- Settled: the fast path on a GPU. On the A30 (torch 2.13.0+cu130, trp-cage, 97 beads) it is 15 to 123 times faster
+  per step than the current path at 128 to 1 frames, with forces 4e-5 to 1e-4 from the float64 reference (T8).
+- Open: GPU memory per cached frame count, and so whether a limit of 4 is right. T8 gives the peak of one build per
+  count (278 MiB at 1 frame to 9.99 GiB at 128), not what a cached graph keeps afterwards; the 128-frame run logged
+  two transient out-of-memory warnings from the caching allocator on the 24 GiB card and completed.
+- Open: long-run sampling with the fast path. No full-size comparison (T10) ran. Only short RTX 4060 runs (4 replicas,
+  1000 to 2000 steps; all z below 4, permutation p-values 0.16 to 0.71) and L3's chain check (10 replicas, 400
+  steps, same temperatures and energies, initial forces 3.8e-6 relative) exist; they show that the pipeline runs.
+- Partly settled: the engine's gain. No A30 number (T9 cancelled; its first attempt hit the mass-unit defect). On the
+  RTX 4060 after the fix, trp-cage with 10 replicas ran 25.6 ms per step without and 1.59 ms with `cuda_graph`
+  (about 16 times), initial forces 3.9e-6 relative apart, peak memory 1.19 GB against 0.77 GB (M2). The A30 gain and the
+  long-run equivalence of the engine's sampling remain open.
+- Open: mlcg's fused kernels with torch 2.9.1+cu128, which split-flows pins. This repo tests torch 2.13.0+cu130 only.
+  If they fail there, automatic mode falls back with a warning (decision 3).
+- Open: whether a released checkpoint triggers finding 5. The check of decision 4 covers it either way.
+- Open: whether the automatic default of `fast_forces` stays. It is the user's decision; the evidence for it is the
+  T8 table, and the sampling equivalence is not demonstrated.
+- Settled, found on the way: the engine integrated trp-cage with a timestep 20.45 times too large from 9b15f84 (5
+  November 2026) until 4bd1ec4, because it treated the masses of the transferable checkpoint's configurations as amu.
+  Fixed in 4bd1ec4 (reviewed in 6beb331) with `MassConvention` and the `masses_unit` field. The T8 chain helper was
+  not affected for trp-cage (it assumed the energy unit, which is right there).
