@@ -16,11 +16,12 @@ from openmm import (
     VerletIntegrator,
     unit,
 )
-from traj_util import make_traj
 
 from md_simulations.torch_potentials import Potential
 from md_simulations.torch_potentials.bridge import FORCE_EV_ANG_TO_KJMOL_NM
 from md_simulations.torch_potentials.calculators.openmm import OpenMMCalculator
+
+from .traj_util import make_traj
 
 DIATOMIC_POS_NM = np.array([[0.0, 0.0, 0.0], [0.17, 0.01, 0.0]])
 

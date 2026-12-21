@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import openmm.unit as unit
 import pytest
-from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig
 from md_simulations.core.system import BuiltSystem
@@ -24,9 +23,9 @@ from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
 _LOG = logging.getLogger("test")
 
 
-def _config(tmp_path: Path, constraints: str = "none") -> AmberConfig:
+def _config(tmp_path: Path, ala3_pdb: str, constraints: str = "none") -> AmberConfig:
     """Write the test tripeptide and return a config for it."""
-    (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
+    (tmp_path / "ala3.pdb").write_text(ala3_pdb)
     return AmberConfig(
         system="ala3",
         output_subdir="ala3",
@@ -40,14 +39,14 @@ def _config(tmp_path: Path, constraints: str = "none") -> AmberConfig:
 
 
 @pytest.fixture
-def built(tmp_path: Path):
+def built(tmp_path: Path, ala3_pdb: str):
     """Build the frozen ala3 system and the bond selection it conditions on.
 
     The engine adds hydrogens at build time, so the coordinates come from the *build*, not from
     the input PDB -- which has 16 atoms where the built system has 42.
 
     :return: ``(config, system, topology, movers, anchors, r0, positions)``."""
-    config = _config(tmp_path)
+    config = _config(tmp_path, ala3_pdb)
     try:
         movers, anchors, r0, _sigma = constrained_bond_parameters(config, tmp_path, "hbonds", _LOG)
         built = build_frozen_system(config, tmp_path, movers, _LOG)
@@ -73,9 +72,9 @@ class TestFrozenSystem:
         assert mobile == set(int(i) for i in movers)
         assert len(mobile) < system.getNumParticles()
 
-    def test_a_constrained_config_is_refused(self, tmp_path: Path) -> None:
+    def test_a_constrained_config_is_refused(self, tmp_path: Path, ala3_pdb: str) -> None:
         """A build that still carries constraints cannot be frozen or equilibrated."""
-        config = _config(tmp_path, constraints="hbonds")
+        config = _config(tmp_path, ala3_pdb, constraints="hbonds")
         with pytest.raises(ValueError, match="constraints"):
             constrained_bond_parameters(config, tmp_path, "hbonds", _LOG)
 

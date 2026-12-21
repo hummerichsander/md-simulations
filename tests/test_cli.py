@@ -310,7 +310,7 @@ def test_run_invalid_workspace_fails(run_config: Path, tmp_path: Path, capsys) -
 def test_run_csv_tracker_writes_tracking_dir(tmp_path: Path, monkeypatch) -> None:
     """``md-sim run --tracker csv`` on the argon pair leaves ``tracking/`` in the output dir."""
     pytest.importorskip("openmm")
-    from test_tracking import ArgonEngine
+    from .test_tracking import ArgonEngine
 
     monkeypatch.delenv("MD_WORKSPACE", raising=False)
     monkeypatch.chdir(tmp_path)

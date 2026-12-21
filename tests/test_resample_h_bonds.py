@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig
 from md_simulations.sampling.resample_h_bonds import (
@@ -119,10 +118,12 @@ class TestResampleBondLengths:
 class TestConstrainedBondParameters:
     """Tests for the derivation of the constrained bond set from a config."""
 
-    def test_derives_every_constrained_bond_of_a_peptide(self, tmp_path: Path) -> None:
+    def test_derives_every_constrained_bond_of_a_peptide(
+        self, tmp_path: Path, ala3_pdb: str
+    ) -> None:
         """Test that the hbonds set is found, with one hydrogen mover per bond."""
         # written outside the guard below, so a filesystem failure cannot pass for a missing XML
-        (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
+        (tmp_path / "ala3.pdb").write_text(ala3_pdb)
 
         config = AmberConfig(
             system="ala3",

@@ -102,16 +102,16 @@ class TestResampledBondPotential:
 class TestBuild:
     """Tests for building the potential from the config the resampler used."""
 
-    def test_matches_the_force_field_at_equilibrium_lengths(self, tmp_path: Path, write_yaml):
+    def test_matches_the_force_field_at_equilibrium_lengths(
+        self, tmp_path: Path, write_yaml, ala3_pdb: str
+    ):
         """At ``d = r0`` the energy is the unconstrained force field's plus a constant."""
-        from test_engines import _ALA3_PDB
-
         from md_simulations.torch_potentials import (
             build_potential,
             build_resampled_bond_potential,
         )
 
-        (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
+        (tmp_path / "ala3.pdb").write_text(ala3_pdb)
         config = AmberConfig(
             system="ala3",
             output_subdir="ala3",

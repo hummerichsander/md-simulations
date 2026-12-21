@@ -4,10 +4,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_replica_exchange import _config as _remd_config
-from test_replica_exchange import _engine as _remd_engine
-from test_tracking import ArgonEngine
-from test_tracking import _config as _md_config
 
 from md_simulations.cgschnet.dataset import _run_constraints, _run_temperature
 from md_simulations.cgschnet.engine import _replica_suffix
@@ -17,6 +13,11 @@ from md_simulations.core.forces import FORCES_FILE
 from md_simulations.core.summary import write_gromacs_native_summary
 from md_simulations.engines import build_engine
 from md_simulations.run_layout import RunLayout
+
+from .test_replica_exchange import _config as _remd_config
+from .test_replica_exchange import _engine as _remd_engine
+from .test_tracking import ArgonEngine
+from .test_tracking import _config as _md_config
 
 
 def _artifacts(run_dir: Path) -> list[Path]:

@@ -9,10 +9,11 @@ import numpy as np
 import torch
 from ase.build import bulk
 from ase.calculators.emt import EMT
-from traj_util import make_traj
 
 from md_simulations.torch_potentials import Potential
 from md_simulations.torch_potentials.bridge import EV_TO_KJMOL, FORCE_EV_ANG_TO_KJMOL_NM
+
+from .traj_util import make_traj
 
 
 def test_gradcheck_single_frame(cu_traj: md.Trajectory) -> None:

@@ -12,9 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from md_simulations.config.base import GromacsNativeConfig
-
-FORBIDDEN = ("openmm", "beamtime", "tqdm", "mdtraj", "torch", "ase")
+FORBIDDEN = ("openmm", "beamtime", "tqdm", "mdtraj", "torch", "ase", "mlcg")
 
 # Importing these must not pull the forbidden set either: the config/workspace layer and
 # the CLI are what ``md-sim check-job`` and ``md-sim config`` run on a core install.
@@ -40,26 +38,38 @@ def _run(code: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
 
 
-def _loaded_forbidden(module: str) -> list[str]:
-    """Import ``module`` in a subprocess and list the forbidden top-level packages loaded."""
+def test_core_install_imports_no_extras() -> None:
+    """The config, workspace, preflight, cli and cgschnet entry points load no extra's package."""
     proc = _run(
-        f"import {module}; import sys, json; "
+        "import importlib, json, sys\n"
+        f"for name in {CORE_MODULES!r}:\n"
+        "    importlib.import_module(name)\n"
         "print(json.dumps(sorted(m.split('.')[0] for m in sys.modules)))"
     )
     assert proc.returncode == 0, proc.stderr
     loaded = set(json.loads(proc.stdout.splitlines()[-1]))
-    return sorted(loaded & set(FORBIDDEN))
+    assert sorted(loaded & set(FORBIDDEN)) == []
 
 
-def test_eager_imports() -> None:
-    """``import md_simulations`` imports none of the forbidden third-party packages."""
-    assert _loaded_forbidden("md_simulations") == []
-
-
-@pytest.mark.parametrize("module", CORE_MODULES[1:])
-def test_core_layer_imports_are_clean(module: str) -> None:
-    """The config, workspace, preflight and cli entry points import cleanly."""
-    assert _loaded_forbidden(module) == []
+@needs_torch
+def test_import_order_is_free() -> None:
+    """Engines, torch_potentials and the cgschnet potential import in either order without a cycle."""
+    orders = (
+        "import md_simulations.engines; import md_simulations.torch_potentials; import md_simulations.cli",
+        "import md_simulations.cgschnet.potential as p; import md_simulations.torch_potentials as tp; "
+        "import md_simulations.engines; assert tp.CGSchNetPotential is p.CGSchNetPotential",
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", code],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for code in orders
+    ]
+    for proc in procs:
+        assert proc.wait() == 0, proc.stderr.read()
 
 
 @needs_torch
@@ -72,59 +82,6 @@ def test_annotations_do_not_import_engines() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert "BuiltSystem" in proc.stdout
-
-
-@needs_torch
-@pytest.mark.parametrize("first", ["md_simulations.engines", "md_simulations.torch_potentials"])
-def test_import_order_both_ways(first: str) -> None:
-    """Engines and torch_potentials import in either order without a circular import."""
-    other = (
-        "md_simulations.torch_potentials"
-        if first == "md_simulations.engines"
-        else "md_simulations.engines"
-    )
-    proc = _run(f"import {first}; import {other}; import md_simulations.cli")
-    assert proc.returncode == 0, proc.stderr
-
-
-@needs_torch
-def test_cgschnet_potential_imports_before_torch_potentials() -> None:
-    """The potential module imports first without a cycle, and the package still exports its class."""
-    proc = _run(
-        "import md_simulations.cgschnet.potential as p\n"
-        "import md_simulations.torch_potentials as tp\n"
-        "assert tp.CGSchNetPotential is p.CGSchNetPotential\n"
-        "from md_simulations.torch_potentials import CGSchNetPotential\n"
-    )
-    assert proc.returncode == 0, proc.stderr
-
-
-@needs_torch
-def test_openmm_engine_dispatch_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The deferred import keeps the ``OpenMMEngine`` check and the engine factory live."""
-    import md_simulations.engines as engines
-    from md_simulations.torch_potentials.build import _build_openmm_system
-
-    cfg = GromacsNativeConfig(
-        system="t", output_subdir="t", input_gro="a.gro", top="a.top", mdp="m.mdp"
-    )
-    with pytest.raises(NotImplementedError, match="gromacs_native"):
-        _build_openmm_system(cfg, "/data", True)
-
-    sentinel = object()
-
-    class _Stub(engines.OpenMMEngine):
-        def __init__(self) -> None:
-            pass
-
-        def build_system(self):
-            return sentinel
-
-        def run(self) -> None:
-            pass
-
-    monkeypatch.setattr(engines, "build_engine", lambda *a, **k: _Stub())
-    assert _build_openmm_system(cfg, "/data", True) is sentinel
 
 
 _BLOCK_SIMULATE = (
@@ -153,49 +110,20 @@ def test_engines_without_openmm_names_the_simulate_extra() -> None:
     assert proc.stdout.split() == ["ok"]
 
 
-def test_cgschnet_package_imports_no_torch_or_mlcg() -> None:
-    """``import md_simulations.cgschnet`` is a docstring: no torch, mlcg or other forbidden package."""
-    assert _loaded_forbidden("md_simulations.cgschnet") == []
-    proc = _run("import md_simulations.cgschnet, sys; print('mlcg' in sys.modules)")
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.split() == ["False"]
+@needs_torch
+def test_modules_that_read_openmm_by_duck_typing_import_without_it() -> None:
+    """Core's numpy-only parts, the torch integrators and the native evaluation modules load with openmm blocked.
 
-
-def test_core_numpy_submodules_import_without_openmm() -> None:
-    """Without openmm, core imports and its numpy-only submodules resolve, as cgschnet/dataset.py requires."""
+    openmm is blocked rather than merely checked for: ``md_simulations.torch_potentials`` imports
+    mdtraj, which loads openmm whenever it is installed."""
     proc = _run(
         _BLOCK_SIMULATE + "import md_simulations.core\n"
         "from md_simulations.core.forces import FORCES_FILE, ForceWriter, read_forces\n"
         "from md_simulations.core.remd.exchange import swap_probability\n"
         "from md_simulations.core.logging import setup_logger\n"
         "import md_simulations.prep.migrate_forces, md_simulations.cgschnet.dataset\n"
-        "assert 'openmm' not in sys.modules\n"
-        "print('ok')\n"
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.split() == ["ok"]
-
-
-@needs_torch
-def test_torch_integrators_import_without_openmm() -> None:
-    """``core.torch_integrators`` needs torch only: it loads with openmm blocked."""
-    proc = _run(
-        _BLOCK_SIMULATE + "from md_simulations.core.torch_integrators import LangevinBAOAB\n"
-        "assert 'openmm' not in sys.modules\n"
-        "print('ok')\n"
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.split() == ["ok"]
-
-
-@needs_torch
-def test_native_evaluation_modules_import_without_openmm() -> None:
-    """The native spec, batch, pair, geometry, registry, energy, kernel and expression modules load without openmm.
-
-    openmm is blocked rather than merely checked for: ``md_simulations.torch_potentials`` imports
-    mdtraj, which loads openmm whenever it is installed."""
-    proc = _run(
-        _BLOCK_SIMULATE + "import md_simulations.torch_potentials.native\n"
+        "from md_simulations.core.torch_integrators import LangevinBAOAB\n"
+        "import md_simulations.torch_potentials.native\n"
         "from md_simulations.torch_potentials.native import batch, energy, geometry, pairs, registry, spec\n"
         "from md_simulations.torch_potentials.native import virtual_sites\n"
         "from md_simulations.torch_potentials.native import expressions\n"

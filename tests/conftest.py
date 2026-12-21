@@ -97,3 +97,28 @@ def data_root() -> Path:
     if env := os.environ.get("MD_DATA_ROOT"):
         return Path(env).expanduser()
     pytest.skip("needs MD_DATA_ROOT")
+
+
+@pytest.fixture
+def ala3_pdb() -> str:
+    """The ALA tripeptide, heavy atoms only; ``addHydrogens`` fills in the rest.
+
+    :return: PDB text, written out because the repo keeps no PDB files."""
+    return """ATOM      1  N   ALA A   1      -0.677   1.230  -0.491  1.00  0.00           N
+ATOM      2  CA  ALA A   1      -0.001   0.000   0.000  1.00  0.00           C
+ATOM      3  CB  ALA A   1      -0.523  -1.239  -0.503  1.00  0.00           C
+ATOM      4  C   ALA A   1       1.499   0.000   0.000  1.00  0.00           C
+ATOM      5  O   ALA A   1       2.100   1.055   0.000  1.00  0.00           O
+ATOM      6  N   ALA A   2       2.130  -1.171   0.000  1.00  0.00           N
+ATOM      7  CA  ALA A   2       3.570  -1.322   0.000  1.00  0.00           C
+ATOM      8  CB  ALA A   2       4.077  -2.128  -1.190  1.00  0.00           C
+ATOM      9  C   ALA A   2       3.983  -2.007   1.295  1.00  0.00           C
+ATOM     10  O   ALA A   2       3.184  -2.740   1.884  1.00  0.00           O
+ATOM     11  N   ALA A   3       5.207  -1.782   1.752  1.00  0.00           N
+ATOM     12  CA  ALA A   3       5.755  -2.365   2.965  1.00  0.00           C
+ATOM     13  CB  ALA A   3       7.185  -1.899   3.212  1.00  0.00           C
+ATOM     14  C   ALA A   3       5.694  -3.888   2.905  1.00  0.00           C
+ATOM     15  O   ALA A   3       6.048  -4.491   1.891  1.00  0.00           O
+ATOM     16  OXT ALA A   3       5.262  -4.492   3.899  1.00  0.00           O
+END
+"""

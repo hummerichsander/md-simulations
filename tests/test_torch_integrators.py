@@ -4,10 +4,10 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from langevin_reference import LangevinBAOAB as ReferenceLangevin  # noqa: E402
-
 from md_simulations.core.torch_integrators import LangevinBAOAB  # noqa: E402
 from md_simulations.units import R_KJMOL  # noqa: E402
+
+from .core.langevin_reference import LangevinBAOAB as ReferenceLangevin  # noqa: E402
 
 K = 500.0
 

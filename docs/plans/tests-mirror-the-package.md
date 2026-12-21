@@ -139,7 +139,7 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
 
 ## H. Harness
 
-### H20. The test tree becomes a mirrored package (sonnet + review) — reproduced
+### H20. The test tree becomes a mirrored package (sonnet + review) — reproduced — **done**
 
 - **Touches:** new `tests/__init__.py` and one per subdirectory; `tests/conftest.py` (99 lines, add `ala3_pdb`);
   `tests/torch_potentials/conftest.py` (63); `tests/torch_potentials/native/conftest.py` (17);

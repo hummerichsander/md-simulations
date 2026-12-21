@@ -9,7 +9,6 @@ import openmm
 import openmm.app as app
 import openmm.unit as unit
 import pytest
-from conftest import SAMPLE_CONFIGS
 from openmm import Vec3
 from pydantic import TypeAdapter, ValidationError
 
@@ -28,6 +27,8 @@ from md_simulations.core.remd.exchange import (
 from md_simulations.core.thermo import state_metrics
 from md_simulations.engines.base import BuiltSystem, OpenMMEngine
 from md_simulations.tracking import CsvTracker
+
+from .conftest import SAMPLE_CONFIGS
 
 TEMPERATURES = [300.0, 400.0, 550.0]
 HEADER = '#"Step","Potential Energy (kJ/mole)"'

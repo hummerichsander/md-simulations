@@ -6,11 +6,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-from cgschnet_fakes import _FakeAtomicData, _topology
 
 from md_simulations.cgschnet.potential import CGSchNetCheckpoint
 from md_simulations.config import load_config
 from md_simulations.units import R_KJMOL
+
+from ..cgschnet.fakes import _FakeAtomicData, _topology
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLES = REPO / "examples" / "torch_potentials"

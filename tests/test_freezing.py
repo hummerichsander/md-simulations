@@ -2,7 +2,6 @@ import logging
 from pathlib import Path
 
 import pytest
-from test_engines import _ALA3_PDB
 
 from md_simulations.config.base import AmberConfig, FrozenAtomsConfig
 from md_simulations.core.freezing import freeze_atoms, resolve_frozen_atoms
@@ -14,9 +13,9 @@ _LOG = logging.getLogger("test")
 _SLOW_NAMES = ["N", "CA", "CB", "C", "O"]
 
 
-def _engine(tmp_path: Path, constraints: str, **extra) -> AmberEngine:
+def _engine(tmp_path: Path, constraints: str, ala3_pdb: str, **extra) -> AmberEngine:
     """The AMBER engine of the implicit-solvent test tripeptide."""
-    (tmp_path / "ala3.pdb").write_text(_ALA3_PDB)
+    (tmp_path / "ala3.pdb").write_text(ala3_pdb)
     config = AmberConfig(
         system="ala3",
         output_subdir="ala3",
@@ -30,10 +29,10 @@ def _engine(tmp_path: Path, constraints: str, **extra) -> AmberEngine:
     return AmberEngine(config, tmp_path, _LOG)
 
 
-def _build(tmp_path: Path, constraints: str):
+def _build(tmp_path: Path, constraints: str, ala3_pdb: str):
     """Build the implicit-solvent AMBER system of the test tripeptide."""
     try:
-        return _engine(tmp_path, constraints).build_system()
+        return _engine(tmp_path, constraints, ala3_pdb).build_system()
     except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
         pytest.skip(f"amber14 force field unavailable: {exc}")
 
@@ -49,9 +48,9 @@ def test_exactly_one_selection_form() -> None:
     assert FrozenAtomsConfig(names=["CA"]).names == ["CA"]
 
 
-def test_names_resolve_against_the_built_topology(tmp_path: Path) -> None:
+def test_names_resolve_against_the_built_topology(tmp_path: Path, ala3_pdb: str) -> None:
     """A name selection picks exactly the atoms carrying those names, hydrogens excluded."""
-    built = _build(tmp_path, "none")
+    built = _build(tmp_path, "none", ala3_pdb)
     indices = resolve_frozen_atoms(built.topology, FrozenAtomsConfig(names=_SLOW_NAMES))
     atoms = list(built.topology.atoms())
 
@@ -62,37 +61,39 @@ def test_names_resolve_against_the_built_topology(tmp_path: Path) -> None:
     assert len(indices) == 15
 
 
-def test_expect_count_guards_the_wrong_topology(tmp_path: Path) -> None:
+def test_expect_count_guards_the_wrong_topology(tmp_path: Path, ala3_pdb: str) -> None:
     """``expect_count`` catches a selection resolved against a topology it was not written for."""
-    built = _build(tmp_path, "none")
+    built = _build(tmp_path, "none", ala3_pdb)
     spec = FrozenAtomsConfig(names=_SLOW_NAMES, expect_count=47)
     with pytest.raises(ValueError, match="expect_count"):
         resolve_frozen_atoms(built.topology, spec)
 
 
-def test_unmatched_names_and_out_of_range_indices_raise(tmp_path: Path) -> None:
+def test_unmatched_names_and_out_of_range_indices_raise(tmp_path: Path, ala3_pdb: str) -> None:
     """A selection that matches nothing, or points past the topology, is an error."""
-    built = _build(tmp_path, "none")
+    built = _build(tmp_path, "none", ala3_pdb)
     with pytest.raises(ValueError, match="matched no atom"):
         resolve_frozen_atoms(built.topology, FrozenAtomsConfig(names=["ZZ"]))
     with pytest.raises(ValueError, match="out of range"):
         resolve_frozen_atoms(built.topology, FrozenAtomsConfig(indices=[10**6]))
 
 
-def test_freezing_rejects_constraints_touching_a_frozen_atom(tmp_path: Path) -> None:
+def test_freezing_rejects_constraints_touching_a_frozen_atom(tmp_path: Path, ala3_pdb: str) -> None:
     """Freezing a build whose constraints reach a frozen atom fails here with the fix named, not later at GPU context creation."""
-    built = _build(tmp_path, "hbonds")
+    built = _build(tmp_path, "hbonds", ala3_pdb)
     assert built.system.getNumConstraints() > 0
     with pytest.raises(ValueError, match="constraints: none"):
         freeze_atoms(built.system, built.topology, FrozenAtomsConfig(names=_SLOW_NAMES), _LOG)
 
 
-def test_freezing_zeroes_masses_and_the_degree_of_freedom_count(tmp_path: Path) -> None:
+def test_freezing_zeroes_masses_and_the_degree_of_freedom_count(
+    tmp_path: Path, ala3_pdb: str
+) -> None:
     """Frozen atoms lose their mass, the COM remover goes, and the dof count is three per mover."""
     import openmm
     import openmm.unit as unit
 
-    built = _build(tmp_path, "none")
+    built = _build(tmp_path, "none", ala3_pdb)
     n_atoms = built.system.getNumParticles()
     indices = freeze_atoms(built.system, built.topology, FrozenAtomsConfig(names=_SLOW_NAMES), _LOG)
 
@@ -103,13 +104,13 @@ def test_freezing_zeroes_masses_and_the_degree_of_freedom_count(tmp_path: Path) 
     assert degrees_of_freedom(built.system) == 3 * (n_atoms - len(indices))
 
 
-def test_engine_build_freezes_and_build_system_does_not(tmp_path: Path) -> None:
+def test_engine_build_freezes_and_build_system_does_not(tmp_path: Path, ala3_pdb: str) -> None:
     """``build()`` applies ``config.frozen_atoms`` to the built system; ``build_system()`` leaves it."""
     import openmm.unit as unit
 
     frozen = {"frozen_atoms": FrozenAtomsConfig(names=_SLOW_NAMES)}
     try:
-        engine = _engine(tmp_path, "none", **frozen)
+        engine = _engine(tmp_path, "none", ala3_pdb, **frozen)
         plain = engine.build_system()
         built = engine.build()
     except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
@@ -123,12 +124,12 @@ def test_engine_build_freezes_and_build_system_does_not(tmp_path: Path) -> None:
     assert n_massless(built.system) > 0
 
 
-def test_frozen_atoms_do_not_move(tmp_path: Path) -> None:
+def test_frozen_atoms_do_not_move(tmp_path: Path, ala3_pdb: str) -> None:
     """A few steps of dynamics leave the frozen atoms exactly where they started."""
     import numpy as np
     import openmm.unit as unit
 
-    built = _build(tmp_path, "none")
+    built = _build(tmp_path, "none", ala3_pdb)
     indices = freeze_atoms(built.system, built.topology, FrozenAtomsConfig(names=_SLOW_NAMES), _LOG)
 
     simulation = built.simulation(330.0, friction=1.0, timestep=0.0005, platform="Reference")
@@ -143,11 +144,11 @@ def test_frozen_atoms_do_not_move(tmp_path: Path) -> None:
     assert not np.array_equal(after[mobile], before[mobile])
 
 
-def test_hydrogen_resampling_never_moves_a_frozen_atom(tmp_path: Path) -> None:
+def test_hydrogen_resampling_never_moves_a_frozen_atom(tmp_path: Path, ala3_pdb: str) -> None:
     """The X-H resampler never moves a frozen slow atom, so post-processed fibers keep their conditioning coordinates."""
     from md_simulations.sampling.resample_h_bonds import constrained_bond_parameters
 
-    built = _build(tmp_path, "none")
+    built = _build(tmp_path, "none", ala3_pdb)
     slow = set(resolve_frozen_atoms(built.topology, FrozenAtomsConfig(names=_SLOW_NAMES)))
     config = AmberConfig(
         system="ala3",

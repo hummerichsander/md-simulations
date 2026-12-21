@@ -6,14 +6,6 @@ replaced by a stub in the one test that compiles from an all-atom topology."""
 import mdtraj as md
 import pytest
 import torch
-from cgschnet_fakes import (
-    _FakeAtomicData,
-    _FakeBondPrior,
-    _FakeExcludingSchNet,
-    _FakeSchNet,
-    _FakeSumOut,
-    _topology,
-)
 from torch import Tensor, nn
 
 from md_simulations.cgschnet import native as cgnative
@@ -28,6 +20,15 @@ from md_simulations.torch_potentials.native.batch import collate
 from md_simulations.torch_potentials.native.energy import energy, energy_terms
 from md_simulations.torch_potentials.native.registry import kernel
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError
+
+from ...cgschnet.fakes import (
+    _FakeAtomicData,
+    _FakeBondPrior,
+    _FakeExcludingSchNet,
+    _FakeSchNet,
+    _FakeSumOut,
+    _topology,
+)
 
 
 def _models() -> dict[str, nn.Module]:

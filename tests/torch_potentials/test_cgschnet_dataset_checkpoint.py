@@ -8,12 +8,13 @@ import numpy as np
 import pytest
 import torch
 import yaml
-from test_cgschnet_potential import _bead_types, _checkpoint_config, _write_checkpoint
 
 from md_simulations.cgschnet.dataset_io import (
     cg_embeddings,
     prior_forces_from_config,
 )
+
+from .test_cgschnet_potential import _bead_types, _checkpoint_config, _write_checkpoint
 
 
 def _config_file(directory: Path, **overrides) -> Path:

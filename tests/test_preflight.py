@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import SAMPLE_CONFIGS
 from pydantic import TypeAdapter
 
 from md_simulations.cli import main
@@ -11,6 +10,8 @@ from md_simulations.cli.main import run_cli
 from md_simulations.config import SimulationConfig
 from md_simulations.preflight import Check, check_job, format_checks, parse_script
 from md_simulations.workspace import Workspace
+
+from .conftest import SAMPLE_CONFIGS
 
 HEADER = """#!/bin/bash
 #SBATCH --job-name=t

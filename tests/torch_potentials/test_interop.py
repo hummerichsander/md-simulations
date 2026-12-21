@@ -1,9 +1,10 @@
 """Tests for the mdtraj -> ASE topology converter."""
 
 import numpy as np
-from traj_util import make_traj
 
 from md_simulations.torch_potentials.interop import atoms_from_topology
+
+from .traj_util import make_traj
 
 
 def test_symbols_and_count_preserved() -> None:

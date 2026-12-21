@@ -20,15 +20,6 @@ from types import SimpleNamespace
 import mdtraj as md
 import pytest
 import torch
-from cgschnet_fakes import (
-    _FakeBondPrior,
-    _FakeExcludingSchNet,
-    _FakeGradientsOut,
-    _FakeSchNet,
-    _FakeSumOut,
-    _system,
-    _topology,
-)
 from torch import Tensor, nn
 
 import md_simulations.cgschnet.potential as potential_module
@@ -42,6 +33,16 @@ from md_simulations.cgschnet.potential import (
 )
 from md_simulations.config.base import CGSchNetConfig
 from md_simulations.torch_potentials.protocol import PotentialLike
+
+from ..cgschnet.fakes import (
+    _FakeBondPrior,
+    _FakeExcludingSchNet,
+    _FakeGradientsOut,
+    _FakeSchNet,
+    _FakeSumOut,
+    _system,
+    _topology,
+)
 
 MODEL_ORDER = ("N", "CA", "CB", "C", "O")
 CALLER_ORDER = ("N", "CA", "C", "O", "CB")
