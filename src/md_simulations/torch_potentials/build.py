@@ -247,6 +247,7 @@ def build_potential(
     rotors: Literal["staggered"] = "staggered",
     precision: Literal["double", "mixed"] | None = None,
     compile: bool = False,
+    fast_forces: bool | None = None,
 ) -> PotentialLike:
     """Build a torch-differentiable potential (nm in, kJ/mol out) from a simulation config.
 
@@ -284,11 +285,15 @@ def build_potential(
     :param compile: Passed to :class:`NativePotential` (inside a :class:`MappedPotential` too):
         evaluate through ``torch.compile``; first derivatives only (a second one raises); the first
         call compiles (seconds to a minute). Off by default; a native-potential option.
+    :param fast_forces: A cgschnet option, passed to :class:`CGSchNetPotential`: ``None`` takes mlcg's
+        fused kernels and a CUDA graph for ``forces`` on CUDA in float32, ``True`` requires them,
+        ``False`` always uses autograd.
     :raises NotImplementedError: If the config's engine has no potential bridge, or
         ``backend="native"`` is asked for a config the native path does not score as configured.
     :raises ValueError: On an unknown ``backend``, ``hydrogens``, ``rotors`` or ``precision``,
         ``precision="mixed"`` or ``compile=True`` where the route is not native (the ASE route, or
-        when ``"auto"`` falls back to it, and ``cgschnet``), ``constraints``
+        when ``"auto"`` falls back to it, and ``cgschnet``), ``fast_forces`` other than ``None`` on a
+        route other than cgschnet, ``fast_forces=True`` where the fast path cannot run, ``constraints``
         unknown or not a setting of the config's engine (AWSEM, CGSchNet), or ``hydrogens="virtual"``
         for an engine other than ``amber``."""
     if backend not in ("auto", "native", "ase"):
@@ -305,7 +310,14 @@ def build_potential(
         _require_native("the cgschnet potential", precision=precision, compile=compile)
         if backend == "ase":
             build_calculator(config)  # raises the NotImplementedError naming cgschnet
-        return _build_cgschnet_potential(topology, config, data_root, platform, groups, quiet)
+        return _build_cgschnet_potential(
+            topology, config, data_root, platform, groups, quiet, fast_forces
+        )
+    if fast_forces is not None:
+        raise ValueError(
+            f"fast_forces={fast_forces!r} is a cgschnet option and does not apply to the "
+            f"{config.engine!r} engine; leave fast_forces unset"
+        )
 
     if backend != "ase":
         reason = _native_gap(config, groups)
@@ -465,12 +477,14 @@ def _build_cgschnet_potential(
     platform: str | None,
     groups: int | set[int],
     quiet: bool,
+    fast_forces: bool | None,
 ) -> PotentialLike:
     """Build the native cgschnet potential, bypassing the ASE/engine path entirely.
 
     :param platform: An OpenMM-style platform name or a torch device; ``None`` defers
         to ``config.device``.
     :param groups: Must be the default ``-1``.
+    :param fast_forces: See :func:`build_potential`.
     :raises ValueError: If ``groups`` selects a force-group subset.
     :raises ModuleNotFoundError: If the mlcg stack is unavailable."""
     if groups != -1:
@@ -496,6 +510,7 @@ def _build_cgschnet_potential(
                 root,
                 topology,
                 device=None if platform is None else platform.lower(),
+                fast_forces=fast_forces,
             )
         except ModuleNotFoundError as exc:
             # torch.load unpickles mlcg classes, so a missing mlcg surfaces here as a

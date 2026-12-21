@@ -15,6 +15,7 @@ import logging
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import mdtraj as md
 import pytest
@@ -30,6 +31,7 @@ from cgschnet_fakes import (
 )
 from torch import Tensor, nn
 
+import md_simulations.cgschnet.potential as potential_module
 from md_simulations.cgschnet.potential import (
     CGSchNetCheckpoint,
     CGSchNetPotential,
@@ -418,6 +420,180 @@ def test_forces_match_manual_autograd(potential: CGSchNetPotential, coords: Tens
 def test_forces_accept_a_single_frame(potential: CGSchNetPotential, coords: Tensor) -> None:
     """A ``(N, 3)`` input gives ``(N, 3)`` forces, like ``__call__`` gives a scalar."""
     assert potential.forces(coords[0]).shape == coords[0].shape
+
+
+@pytest.fixture
+def fast(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Make the CPU potentials eligible for the fast path, with a recording fake in place of ``FastForces``.
+
+    :return: ``counts`` (frame counts built), ``error`` (raised by a build) and ``scale`` (forces are
+        multiplied by it, so ``2.0`` fails the check)."""
+    log = SimpleNamespace(counts=[], error=None, scale=1.0)
+
+    class FakeFastForces:
+        """Model-order forces by autograd through the fake terms."""
+
+        def __init__(self, models, template, positions, *, device, dtype) -> None:
+            if log.error is not None:
+                raise log.error
+            log.counts.append(positions.shape[0])
+            topology = SimpleNamespace(n_atoms=positions.shape[1])
+            self._terms = CGSchNetPotential(
+                models, template, topology, dtype=dtype, energy_to_kjmol=1.0
+            )
+            self._positions = positions
+
+        def __call__(self, positions: Tensor) -> Tensor:
+            x = positions.detach().clone().requires_grad_(True)
+            with torch.enable_grad():
+                return -log.scale * torch.autograd.grad(self._terms._energy(x).sum(), x)[0]
+
+        def check(self, reference: Tensor) -> None:
+            if not torch.allclose(self(self._positions), reference):
+                raise RuntimeError("the fast forces deviate")
+
+    monkeypatch.setattr(potential_module, "unsupported_reason", lambda device, dtype: None)
+    monkeypatch.setattr(potential_module, "FastForces", FakeFastForces)
+    return log
+
+
+def _autograd_forces(potential: CGSchNetPotential, x: Tensor) -> Tensor:
+    """``-dU/dx`` through ``__call__``, the reference for every fast-force test."""
+    x = x.detach().requires_grad_(True)
+    return -torch.autograd.grad(potential(x).sum(), x)[0]
+
+
+def _reordered_potential(**kwargs) -> CGSchNetPotential:
+    """A 15-bead potential on a reordered topology, with model energy in kcal/mol."""
+    residues = ["ASP", "ALA", "GLY"]
+    model_top, caller_top = _topology(residues, MODEL_ORDER), _topology(residues, CALLER_ORDER)
+    models, template = _system(model_top.n_atoms)
+    permutation = bead_permutation(model_top, caller_top)
+    return CGSchNetPotential(
+        models,
+        template,
+        caller_top,
+        permutation,
+        **{"dtype": torch.float64, "energy_to_kjmol": 4.184, **kwargs},
+    )
+
+
+def test_fast_forces_undo_the_permutation(fast: SimpleNamespace) -> None:
+    """On a reordered topology the fast forces equal autograd's, in the caller's bead order and units."""
+    potential = _reordered_potential()
+    x = torch.randn(3, potential.n_atoms, 3, dtype=torch.float64)
+
+    torch.testing.assert_close(potential.forces(x), _autograd_forces(potential, x))
+    assert fast.counts == [3]
+
+
+def test_fast_forces_chunk_by_frame_count(fast: SimpleNamespace) -> None:
+    """Seven frames at ``max_batch_frames=3`` use the graphs of 3 and 1 frames, each built once."""
+    potential = _reordered_potential(max_batch_frames=3)
+    x = torch.randn(7, potential.n_atoms, 3, dtype=torch.float64)
+
+    torch.testing.assert_close(potential.forces(x), _autograd_forces(potential, x))
+    torch.testing.assert_close(potential.forces(x), _autograd_forces(potential, x))
+    assert sorted(fast.counts) == [1, 3]
+
+    single = potential.forces(x[0].float())
+    assert single.shape == x[0].shape and single.dtype == torch.float32
+
+
+def test_fast_forces_keep_the_fast_path_off_when_asked(fast: SimpleNamespace) -> None:
+    """``fast_forces=False`` builds nothing and is plain autograd."""
+    potential = _reordered_potential(fast_forces=False)
+    x = torch.randn(2, potential.n_atoms, 3, dtype=torch.float64)
+
+    torch.testing.assert_close(potential.forces(x), _autograd_forces(potential, x))
+    assert fast.counts == []
+
+
+@pytest.mark.parametrize("failure", ["build", "check"])
+def test_automatic_falls_back_once(
+    fast: SimpleNamespace, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    """A failed build or check warns once and uses autograd until ``to()``, which tries the fast path again."""
+    potential = _reordered_potential()
+    x = torch.randn(2, potential.n_atoms, 3, dtype=torch.float64)
+    expected = _autograd_forces(potential, x)
+    if failure == "build":
+        fast.error = RuntimeError("no graph")
+    else:
+        fast.scale = 2.0
+
+    with caplog.at_level(logging.WARNING, logger=potential_module.logger.name):
+        for _ in range(2):
+            torch.testing.assert_close(potential.forces(x), expected)
+    assert len([r for r in caplog.records if "fast forces" in r.message]) == 1
+
+    built = len(fast.counts)
+    fast.error, fast.scale = None, 1.0
+    potential.to(dtype=torch.float64)
+    torch.testing.assert_close(potential.forces(x), expected)
+    assert fast.counts[built:] == [2]
+
+
+def test_automatic_builds_at_most_four_frame_counts(
+    fast: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A fifth frame count uses autograd and logs once; the built counts stay fast."""
+    potential = _reordered_potential()
+    xs = [torch.randn(n, potential.n_atoms, 3, dtype=torch.float64) for n in range(1, 6)]
+
+    with caplog.at_level(logging.WARNING, logger=potential_module.logger.name):
+        for x in xs + xs:
+            torch.testing.assert_close(potential.forces(x), _autograd_forces(potential, x))
+    assert fast.counts == [1, 2, 3, 4]
+    assert len([r for r in caplog.records if "at most 4" in r.message]) == 1
+
+
+def test_required_fast_forces_have_no_frame_count_limit_and_raise_on_failure(
+    fast: SimpleNamespace,
+) -> None:
+    """``fast_forces=True`` builds a fifth count and lets a failed build propagate."""
+    potential = _reordered_potential(fast_forces=True)
+    for n in range(1, 6):
+        potential.forces(torch.randn(n, potential.n_atoms, 3, dtype=torch.float64))
+    assert fast.counts == [1, 2, 3, 4, 5]
+
+    fast.error = RuntimeError("no graph")
+    with pytest.raises(RuntimeError, match="no graph"):
+        potential.forces(torch.randn(6, potential.n_atoms, 3, dtype=torch.float64))
+
+
+def test_required_fast_forces_raise_on_cpu() -> None:
+    """``fast_forces=True`` names why the fast path cannot run on the CPU, at construction."""
+    with pytest.raises(ValueError, match="not CUDA"):
+        _reordered_potential(fast_forces=True)
+
+
+def test_required_fast_forces_raise_in_to_before_moving(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``to()`` onto a target the fast path cannot serve raises and leaves the potential as it was."""
+    monkeypatch.setattr(
+        potential_module,
+        "unsupported_reason",
+        lambda device, dtype: None if dtype == torch.float32 else f"the dtype is {dtype}",
+    )
+    potential = _reordered_potential(fast_forces=True, dtype=torch.float32)
+
+    with pytest.raises(ValueError, match="float64"):
+        potential.to(dtype=torch.float64)
+    assert potential._dtype == torch.float32
+    assert potential._models["SchNet"].scale.dtype == torch.float32
+
+
+def test_to_drops_the_fast_path(fast: SimpleNamespace) -> None:
+    """``to()`` discards the built graphs, which pin the old device and dtype."""
+    potential = _reordered_potential()
+    x = torch.randn(2, potential.n_atoms, 3, dtype=torch.float64)
+    potential.forces(x)
+    assert potential._fast
+
+    potential.to(dtype=torch.float64)
+    assert not potential._fast
+    potential.forces(x)
+    assert fast.counts == [2, 2]
 
 
 def _excluding_potential(**kwargs) -> CGSchNetPotential:

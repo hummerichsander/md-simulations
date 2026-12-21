@@ -378,8 +378,28 @@ deep-copies what it changes, so the potential's modules stay as they were, and b
 `torch.inference_mode(False), torch.enable_grad()`. `graphed` says whether a graph was captured (mlcg falls
 back to the fused model with a warning if capture fails); `check(reference)` raises `RuntimeError` if the
 forces at the build positions deviate from `reference` by more than `1e-3 * max|reference|` or are not
-finite; `unsupported_reason(device, dtype)` names what rules the path out (not CUDA, not float32). Nothing
-calls it from `CGSchNetPotential` yet: a trp-cage test checks 1, 3 and 8 frames against the current path.
+finite; `unsupported_reason(device, dtype)` names what rules the path out (not CUDA, not float32).
+
+`CGSchNetPotential.forces` takes this path **automatically on CUDA in float32**, and `__call__` is untouched
+(twice differentiable, autograd). The potential applies the bead permutation (the inverse one on the way
+out), the nm to Angstrom factor, the chunking at `max_batch_frames` and the conversion back to kJ/mol/nm
+(`NM_TO_ANG * energy_to_kjmol`, written out because a replayed graph has no autograd to derive it), and returns
+detached forces in the caller's dtype, device and shape. A `FastForces` is built per frame count on first use and
+kept; each build costs seconds and GPU memory, and is checked once against autograd forces at its own build
+positions (`check`, `1e-3 * max|F|`), so a build that lost a term fails instead of returning wrong forces. The
+switch is `fast_forces` on `CGSchNetPotential`, `from_config` and `build_potential(..., fast_forces=)`:
+
+- `None` (the default) is automatic. If a build raises, `check` included, one warning names the cause and
+  `forces` uses autograd until `to(...)`. At most 4 frame counts are built; a call that would need a fifth uses
+  autograd and logs once. Set `max_batch_frames` to at least the replica count, so a replica batch is one
+  count, not a full chunk plus a remainder.
+- `True` requires it: `ValueError` naming the reason at construction and in `to(...)` (before anything is
+  moved) where it cannot run (CPU, float64), and a failed build or check propagates. No limit on frame counts.
+- `False` always takes the autograd path. Any other route of `build_potential` raises `ValueError` for a value
+  other than `None`.
+
+`to(...)` drops the built graphs and a fall-back along with the batch cache. The `cgschnet` MD engine has its
+own, independent option, `cuda_graph` (see `docs/engines.md`).
 
 
 

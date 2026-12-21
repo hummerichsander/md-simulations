@@ -155,6 +155,37 @@ def test_build_potential_matches_manual_composition(monkeypatch, tmp_path: Path)
     assert x.grad is not None
 
 
+def test_build_potential_takes_fast_forces_for_cgschnet_only(monkeypatch, tmp_path: Path) -> None:
+    """``fast_forces`` reaches the cgschnet potential, and any other route raises for a value other than ``None``."""
+    import mdtraj as md
+
+    from md_simulations.cgschnet.potential import CGSchNetPotential
+    from md_simulations.config.base import CGSchNetConfig
+
+    seen = {}
+    monkeypatch.setattr(
+        CGSchNetPotential,
+        "from_config",
+        classmethod(lambda cls, *args, **kwargs: seen.update(kwargs) or "potential"),
+    )
+    cg = CGSchNetConfig(
+        system="t",
+        output_subdir="t",
+        input_pdb="a.pdb",
+        model_file="m.pt",
+        configurations_file="c.pt",
+    )
+    assert build.build_potential(None, cg, tmp_path, fast_forces=False) == "potential"
+    assert seen["fast_forces"] is False
+    build.build_potential(None, cg, tmp_path)
+    assert seen["fast_forces"] is None
+
+    top = md.Topology.from_openmm(_diatomic_system()[0])
+    amber = AmberConfig(system="t", output_subdir="t", input_pdb="a.pdb")
+    with pytest.raises(ValueError, match="fast_forces=True"):
+        build.build_potential(top, amber, tmp_path, fast_forces=True)
+
+
 def test_build_potential_accepts_a_path(monkeypatch, tmp_path: Path, write_yaml) -> None:
     """``build_potential`` given a path loads the YAML and binds the topology."""
     import mdtraj as md

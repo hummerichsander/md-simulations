@@ -1,4 +1,4 @@
-"""``FastForces``: condensed priors, fused kernels and a CUDA graph agree with the current autograd path.
+"""``FastForces`` and ``CGSchNetPotential.forces``: condensed priors, fused kernels and a CUDA graph agree with autograd.
 
 Needs mlcg, a CUDA device and a data root (``MD_DATA_ROOT``); only ``test_unsupported_reason`` runs
 without them."""
@@ -38,13 +38,25 @@ from md_simulations.torch_potentials import build_potential  # noqa: E402
 
 @pytest.fixture(scope="module")
 def potential(data_root: Path):
-    """The trp-cage potential on CUDA in float32, in the model's own bead order."""
+    """The trp-cage potential on CUDA in float32, in the model's own bead order, forces by autograd."""
+    return _build(data_root, md.load_topology(str(BEAD_PDB)), fast_forces=False)
+
+
+@pytest.fixture(scope="module")
+def reversed_order() -> list[int]:
+    """The model bead index of each bead of the reordered topology: every residue's beads reversed."""
+    top = md.load_topology(str(BEAD_PDB))
+    return [atom.index for residue in top.residues for atom in reversed(list(residue.atoms))]
+
+
+def _build(data_root: Path, topology: "md.Topology", **kwargs):
+    """The trp-cage potential for ``topology``, skipping where CUDA or the data are missing."""
     if not torch.cuda.is_available():
         pytest.skip("needs a CUDA device")
     for path in (CONFIG, BEAD_PDB, data_root / COORDS):
         if not path.exists():
             pytest.skip(f"{path} not present (the data root is not part of the repo)")
-    return build_potential(md.load_topology(str(BEAD_PDB)), CONFIG, data_root=data_root)
+    return build_potential(topology, CONFIG, data_root=data_root, **kwargs)
 
 
 @pytest.fixture(scope="module")
@@ -156,3 +168,42 @@ def test_call_rejects_another_shape(potential, coords_ang: torch.Tensor) -> None
     fast = build(potential, coords_ang[:2])
     with pytest.raises(ValueError, match="like the build"):
         fast(coords_ang[:3])
+
+
+@pytest.mark.parametrize("n_frames", [1, 3, 8])
+@pytest.mark.parametrize("reordered", [False, True])
+def test_forces_take_the_fast_path_unasked(
+    data_root: Path,
+    potential,
+    reversed_order: list[int],
+    coords_ang: torch.Tensor,
+    n_frames: int,
+    reordered: bool,
+) -> None:
+    """Without asking, ``forces`` replays a graph and agrees with autograd in the caller's bead order."""
+    topology = md.load_topology(str(BEAD_PDB))
+    order = reversed_order if reordered else list(range(potential.n_atoms))
+    if reordered:
+        topology = _reversed_topology(topology)
+    fast = _build(data_root, topology)
+    assert fast._fast_forces is None
+
+    x_model = coords_ang[:n_frames].cuda() / NM_TO_ANG
+    for x in (x_model, x_model.flip(0)):
+        reference = potential.forces(x)[:, order]
+        forces = fast.forces(x[:, order])
+        assert forces.shape == reference.shape and forces.dtype == torch.float32
+        assert (forces - reference).abs().max() <= FORCE_RTOL * reference.abs().max()
+    assert fast._fast[n_frames].graphed
+    assert not potential._fast
+
+
+def _reversed_topology(topology: "md.Topology") -> "md.Topology":
+    """A copy of ``topology`` whose residues list their beads in reverse."""
+    out = md.Topology()
+    chain = out.add_chain()
+    for residue in topology.residues:
+        new = out.add_residue(residue.name, chain, resSeq=residue.resSeq)
+        for atom in reversed(list(residue.atoms)):
+            out.add_atom(atom.name, atom.element, new)
+    return out

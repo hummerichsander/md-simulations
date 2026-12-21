@@ -198,7 +198,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 6. Tests use the trp-cage potential from the regression fixtures, and skip without mlcg, CUDA or the data root.
    `test_unsupported_reason` is hermetic: put it before the `importorskip` or in `test_cgschnet_potential.py`.
 
-### G4. `fast_forces` on `CGSchNetPotential` and `build_potential` (sonnet + review) — code
+### G4. `fast_forces` on `CGSchNetPotential` and `build_potential` (sonnet + review) — code — **done**
 
 - **Touches:** `src/md_simulations/cgschnet/potential.py` (module docstring 1-25, `__init__` 270-320, `from_config`
   323-382, `to` 404-419, `forces` 468-474), `src/md_simulations/torch_potentials/build.py` (`build_potential` 236-342,
