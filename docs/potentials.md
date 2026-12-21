@@ -401,6 +401,18 @@ switch is `fast_forces` on `CGSchNetPotential`, `from_config` and `build_potenti
 `to(...)` drops the built graphs and a fall-back along with the batch cache. The `cgschnet` MD engine has its
 own, independent option, `cuda_graph` (see `docs/engines.md`).
 
+`examples/torch_potentials/benchmark_cgschnet_forces.py` times a `LangevinBAOAB` chain on a cgschnet config with
+`fast_forces=False` and `True`, per frame count (`--frames`, default `1 8 32 128`; `--steps`, default 500; CUDA
+only). One row per path gives ms per step, speedup, the seconds of the first call (the graph build for the fast
+path), the peak GPU memory above the resident model, and the relative RMS and largest deviation of its forces from
+a float64 `fast_forces=False` reference at the run's final positions. The potentials are built with
+`max_batch_frames` of the largest count, so no count is chunked. The starting positions and masses come from
+`examples/torch_potentials/cgschnet_chain.py` (`chain_inputs(config, data_root, topology, n_frames)`: `(F, N, 3)`
+in nm and `(N,)` in amu, in the order of the caller's topology). The checkpoint's configurations store the masses
+in the model's energy unit times ps^2/A^2 (a carbon is 12 / 418.4 in a kcal/mol model, not 12), so `chain_inputs`
+scales them by `energy_to_kjmol * NM_TO_ANG**2`; a chain fed the stored values flies apart. Run the benchmark also
+on a peptide with an N-terminal and an internal proline, with `--topology` in a bead order other than the model's.
+
 
 
 ## The native path

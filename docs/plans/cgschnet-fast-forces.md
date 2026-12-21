@@ -268,7 +268,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 
 ## T. Measurement scripts
 
-### T8. Force and step-time benchmark (sonnet) — code
+### T8. Force and step-time benchmark (sonnet) — code — **done**
 
 - **Touches:** new `examples/torch_potentials/benchmark_cgschnet_forces.py`, new
   `examples/torch_potentials/cgschnet_chain.py`; new `tests/torch_potentials/test_cgschnet_examples.py`.
