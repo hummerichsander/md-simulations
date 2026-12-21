@@ -248,9 +248,11 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   `False` off. mlcg is imported only inside functions, never at module level
   (`test_module_does_not_import_mlcg`). `forces` is optional on a potential and not part of `PotentialLike`:
   `LangevinBAOAB` uses it where a potential has a callable one, calls it under `torch.enable_grad()` only,
-  and takes autograd on `pot(x)` otherwise. The engine's own option is `CGSchNetConfig.cuda_graph`
-  (default `false`, float32 on CUDA only), mlcg's `optimize={"flash": True, "compile": False,
-  "cuda_graph": True}`, independent of the switch.
+  and takes autograd on `pot(x)` otherwise. The engine's own option is `CGSchNetConfig.cuda_graph: bool | None`,
+  independent of the switch: `None` (default) is automatic, mlcg's `optimize={"flash": True,
+  "compile": False, "cuda_graph": True}` where it can run (CUDA, float32) and the plain model with one log
+  line elsewhere; `True` requires it (the config refuses float64 or a non-`cuda` device, the engine raises
+  without CUDA); `False` keeps the plain model. The engine's `CUDA graph:` summary line states what ran.
 - `src/md_simulations/cgschnet/` — everything CGSchNet, one subpackage whose `__init__` is a docstring
   (importing it imports no torch): `engine.py` (`CGSchNetEngine`), `potential.py` (`CGSchNetPotential`),
   `masses.py` (`MassConvention`, stdlib only: the stored masses' unit, amu or the model's energy unit

@@ -84,14 +84,23 @@ GPU-hour essentially for free. A good default is the number of starting structur
 reused if you ask for more replicas than there are configurations, with random velocities
 to decorrelate them.
 
-**`cuda_graph: true`** (default `false`) hands mlcg's `LangevinSimulation` the option
+**`cuda_graph`** (default unset, meaning automatic) hands mlcg's `LangevinSimulation` the option
 `optimize={"flash": True, "compile": False, "cuda_graph": True}`: its fused kernels for the
 SchNet filters and priors, and one CUDA graph of the force evaluation that is replayed at every
-step instead of launching every kernel again. Without it the model runs as given (`optimize=None`).
-It needs `dtype: float32` and a `cuda` device; the config refuses it otherwise. The forces agree with
-the plain model to float32 accuracy, but individual trajectories diverge from it sooner or later, as
-any float32 reordering does, so it is off by default and a recorded run keeps its plain model. If
-mlcg cannot capture the graph it warns and runs the fused kernels without one.
+step instead of launching every kernel again. Unset, it is on where it can run, which is a CUDA
+device and `dtype: float32`; on a CPU device or with `dtype: float64` the engine logs one line
+saying why and mlcg runs the model as given (`optimize=None`), so an unset field never fails a run.
+`cuda_graph: true` requires it: the config refuses it for float64 or a non-`cuda` device, and the
+engine raises if torch sees no CUDA device. `cuda_graph: false` keeps the plain model, for instance
+to reproduce a run recorded before the default changed. The forces agree with the plain model to
+float32 accuracy, but individual trajectories diverge from it sooner or later, as any float32
+reordering does. If mlcg cannot capture the graph it warns in the log and runs the fused kernels
+without one; the summary then still says `yes (fused kernels)`.
+
+The default was off until 2026-12-21, when the user turned it on after the RTX 4060 engine benchmark
+and the A30 force benchmark (`docs/plans/cgschnet-fast-forces.md`, Decision 7). A config that never set
+the field records `cuda_graph: null` in its tracker run; what was used is on the `CUDA graph:` line of
+`simulation_summary.txt`.
 
 How much it gains: on the workstation's RTX 4060, trp-cage with 10 replicas ran at 25.6 ms per step
 without and 1.59 ms per step with `cuda_graph` (500 timed steps after a 100-step warm-up), about 16 times
@@ -103,8 +112,9 @@ duration, after a first attempt that hit the mass-unit defect described above. T
 times a config with and without `cuda_graph` (an untimed warm-up that takes the one-time CUDA and Triton
 costs, then two run lengths, so startup is not counted as step time), writing into a temporary directory
 and not into the data root. Whether the gain holds over long runs, and that the sampled distributions are
-unchanged, is not verified (see `docs/potentials.md`, Measured results). `simulation_summary.txt`
-states the choice on its `CUDA graph:` line.
+unchanged, is not verified (see `docs/potentials.md`, Measured results). The `CUDA graph:` line of
+`simulation_summary.txt` states what ran: `yes (fused kernels)`, or `no (` and the reason `)`, such as the
+device being a CPU or the field being false.
 
 
 ### Fine-tuning on your own trajectory

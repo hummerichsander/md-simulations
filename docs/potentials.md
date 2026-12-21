@@ -399,7 +399,7 @@ switch is `fast_forces` on `CGSchNetPotential`, `from_config` and `build_potenti
   other than `None`.
 
 `to(...)` drops the built graphs and a fall-back along with the batch cache. The `cgschnet` MD engine has its
-own, independent option, `cuda_graph` (see `docs/engines.md`).
+own, independent option, `cuda_graph`, which is also automatic by default (see `docs/engines.md`).
 
 `examples/torch_potentials/benchmark_cgschnet_forces.py` times a `LangevinBAOAB` chain on a cgschnet config with
 `fast_forces=False` and `True`, per frame count (`--frames`, default `1 8 32 128`; `--steps`, default 500; CUDA

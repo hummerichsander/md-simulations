@@ -223,10 +223,11 @@ Steps 1 and 2 are done (see the status note at the top), and step 3 is covered a
 ## Open questions for the refactor plan
 
 - **Answered:** does `optimize="auto"` belong in the `cgschnet` engine config, or is it always-on?
-  Neither: the field is `cuda_graph: bool = False` on `CGSchNetConfig` (`docs/plans/cgschnet-fast-forces.md`,
+  Neither: the field is `cuda_graph: bool | None` on `CGSchNetConfig` (`docs/plans/cgschnet-fast-forces.md`,
   Decision 7, which replaces the `Literal` `optimize` field of the cleanup plan's Decision 11, accepted
-  2026-12-10). It turns into mlcg's `optimize={"flash": True, "compile": False, "cuda_graph": True}`,
-  defaults to off so every existing config and recorded run keeps its numbers, and is recorded in Beamtime with
+  2026-12-10). It turns into mlcg's `optimize={"flash": True, "compile": False, "cuda_graph": True}`, was off by
+  default so that existing configs and recorded runs kept their numbers until the user turned it on, automatic
+  where it can run, on 2026-12-21 (`false` keeps the plain model), and is recorded in Beamtime with
   the rest of the config. `"auto"` was rejected because it picks `torch.compile` by a timing at startup, so the
   config would not say what ran; always-on, because it silently changes MD throughput and float32 rounding of
   runs already recorded. The twice-differentiability gate does not apply, as MD needs first derivatives only.

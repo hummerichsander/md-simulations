@@ -215,6 +215,8 @@ class CGSchNetEngine(Engine):
         from md_simulations.cgschnet.potential import CGSchNetCheckpoint
 
         cfg = self.config
+        graph_off = self._cuda_graph_off_reason()
+
         # mlcg batches the replicas into one forward per step, the throughput lever.
         ckpt = CGSchNetCheckpoint.load(
             cfg, self.data_root, model_device=cfg.device, logger=self.logger
@@ -228,7 +230,7 @@ class CGSchNetEngine(Engine):
         # rather than only once the whole simulation finishes.
         masses = MassConvention.of_checkpoint(ckpt)
         self._write_initial_structures(output_dir, initial, topology)
-        self._write_summary(output_dir, n_beads, masses)
+        self._write_summary(output_dir, n_beads, masses, graph_off)
 
         beta = 1.0 / (kb(ckpt.energy_unit) * cfg.temperature)
         # The stored masses fix mlcg's time unit: 48.89 fs for amu, 1 ps for kcal/mol ps^2/A^2.
@@ -272,9 +274,7 @@ class CGSchNetEngine(Engine):
                 save_energies=True,
                 specialize_priors=True,
                 optimize=(
-                    {"flash": True, "compile": False, "cuda_graph": True}
-                    if cfg.cuda_graph
-                    else None
+                    None if graph_off else {"flash": True, "compile": False, "cuda_graph": True}
                 ),
                 device=cfg.device,
                 dtype="double" if cfg.dtype == "float64" else "single",
@@ -292,6 +292,31 @@ class CGSchNetEngine(Engine):
         self.logger.info(f"Trajectory output → {output_dir}")
         self.logger.info("Simulation completed successfully!")
         self.logger.info(f"Output files: {output_dir}")
+
+    def _cuda_graph_off_reason(self) -> str | None:
+        """Say why mlcg runs the plain model, or ``None`` if it takes the fused kernels and a CUDA graph.
+
+        ``cuda_graph: null`` falls back to the plain model with one log line where the graph cannot
+        run (not CUDA, not float32); ``true`` raises there.
+
+        :raises ValueError: If ``cuda_graph`` is true and the run cannot use a CUDA graph."""
+        import torch
+
+        from md_simulations.cgschnet.fast_forces import unsupported_reason
+
+        cfg = self.config
+        if cfg.cuda_graph is False:
+            return "cuda_graph is false"
+        dtype = torch.float32 if cfg.dtype == "float32" else torch.float64
+        reason = unsupported_reason(torch.device(cfg.device), dtype)
+        if reason is None and not torch.cuda.is_available():
+            reason = "CUDA is not available"
+        if reason is None:
+            return None
+        if cfg.cuda_graph:
+            raise ValueError(f"cuda_graph=true is not possible: {reason}.")
+        self.logger.info(f"No CUDA graph, mlcg runs the plain model: {reason}.")
+        return reason
 
     def _write_initial_structures(self, output_dir: Path, initial: list, topology) -> None:
         """Write each replica's starting frame (step 0) as ``initial_structure*.pdb``."""
@@ -316,10 +341,15 @@ class CGSchNetEngine(Engine):
             pdb = RunLayout(output_dir, _replica_suffix(r, n)).final
             md.Trajectory(xyz_nm, topology).save_pdb(str(pdb))
 
-    def _write_summary(self, output_dir: Path, n_beads: int, masses: MassConvention) -> None:
-        """Write a concise parameter summary and the run facts (CGSchNet has no constraints)."""
+    def _write_summary(
+        self, output_dir: Path, n_beads: int, masses: MassConvention, graph_off: str | None
+    ) -> None:
+        """Write a concise parameter summary and the run facts (CGSchNet has no constraints).
+
+        :param graph_off: Why the run takes no CUDA graph (:meth:`_cuda_graph_off_reason`), or ``None``."""
         cfg = self.config
         sim_time_ns = cfg.num_steps * cfg.timestep / 1000.0
+        graph = "yes (fused kernels)" if graph_off is None else f"no ({graph_off})"
         lines = [
             "CGSchNet / mlcg coarse-grained MD",
             "=" * 40,
@@ -328,7 +358,7 @@ class CGSchNetEngine(Engine):
             f"Configurations:   {cfg.configurations_file}",
             f"Replicas:         {cfg.n_replicas} (start index {cfg.replica})",
             "Integrator:       mlcg Langevin (BAOAB), specialized priors",
-            f"CUDA graph:       {'yes (fused kernels)' if cfg.cuda_graph else 'no'}",
+            f"CUDA graph:       {graph}",
             f"Temperature:      {cfg.temperature} K",
             f"Friction:         {cfg.friction} ps^-1",
             f"Timestep:         {cfg.timestep} ps "

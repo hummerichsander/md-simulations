@@ -182,7 +182,7 @@ def test_cgschnet_facts(tmp_path: Path) -> None:
         temperature=320.0,
     )
     engine = build_engine(config, tmp_path, logging.getLogger("test"))
-    engine._write_summary(tmp_path, 7, MassConvention("amu", "kcal/mol"))
+    engine._write_summary(tmp_path, 7, MassConvention("amu", "kcal/mol"), None)
     assert RunLayout(tmp_path).read_facts() == {
         "engine": "cgschnet",
         "temperature": 320.0,

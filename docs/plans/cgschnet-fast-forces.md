@@ -15,14 +15,14 @@ what's done and what's next.
     split-flows class does, and uses a potential's own `forces` where it has one.
   - `CGSchNetPotential.forces` takes mlcg's fused kernels and a CUDA graph automatically on CUDA in float32, and the
     current path everywhere else. `__call__` is unchanged and stays twice differentiable.
-  - The `cgschnet` MD engine can opt in to the same optimisation with `cuda_graph: true`, off by default.
+  - The `cgschnet` MD engine takes the same optimisation through `cuda_graph`, automatic by default (reversed from off on 2026-12-21, Decision 7).
 - **Confirmed by:**
   - The same seed gives the split-flows trajectory on the autograd route (bit-identical in float32).
   - Fast and current forces agree within `1e-3 * max|F|`, also with a bead permutation and at several batch sizes.
   - The user's A30 runs of the benchmark and sampling scripts: step time, and the same sampled distributions.
   - `import md_simulations` and the core layer still load without torch (`tests/test_packaging.py`).
 - **Out of scope:** any change in split-flows; the exchange move; fused kernels inside `__call__`; `torch.compile`
-  for the potential; optimising `forces` of the other potentials; making the engine option the default.
+  for the potential; optimising `forces` of the other potentials; making the engine option the default (done later, on 2026-12-21, see Decision 7).
 
 ## Findings
 
@@ -49,7 +49,7 @@ Evidence: **reproduced** (run), **real data** (measured on the user's system, is
 - **Switch** (G4): `fast_forces: bool | None = None` on `CGSchNetPotential`, `from_config` and `build_potential`.
   `None` is automatic, `True` requires the fast path, `False` disables it. The potential applies the permutation, the
   units and the chunking around `FastForces`.
-- **Engine** (M2): `CGSchNetConfig.cuda_graph: bool = False`, turned into mlcg's `LangevinSimulation(optimize=...)`. Independent of the switch above.
+- **Engine** (M2): `CGSchNetConfig.cuda_graph: bool | None = None` (first `bool = False`, see Decision 7), turned into mlcg's `LangevinSimulation(optimize=...)`. Independent of the switch above.
 - **Measurement** (T8 T9 T10): scripts under `examples/torch_potentials/`; the user runs them on the A30.
 - **Invariant:** `core/torch_integrators.py` imports torch and never openmm. mlcg is imported only inside functions. `cgschnet/potential.py` and `cgschnet/fast_forces.py` import
   torch only at module level (`test_module_does_not_import_mlcg`).
@@ -107,8 +107,13 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
    when counts cycle.
 6. **No `torch.compile` in the potential** (proposed): 4-13 % more speed for 8-25 s more startup, and it hit the
    recompile limit in issue #5.
-7. **The engine gets an on/off field, `cuda_graph: bool = False`, on `CGSchNetConfig`** (your decision). It stays off by
-   default because recorded runs go through the engine. This replaces the `optimize` field of Decision 11 in
+7. **The engine gets a field, `cuda_graph`, on `CGSchNetConfig`** (your decision). It was `bool = False`, off by
+   default because recorded runs go through the engine. **Reversed on 2026-12-21:** the user turned it on by default,
+   after the RTX 4060 engine benchmark (25.6 against 1.59 ms per step, initial forces 3.9e-6 relative apart) and the
+   A30 force benchmark recorded in Z5. It is now `bool | None = None`, mirroring `fast_forces`: unset is automatic
+   (on where it can run, CUDA with float32; elsewhere the plain model and one log line), `true` requires it and
+   raises where it cannot run, `false` keeps the plain model. A config that never set the field now takes the graph
+   on CUDA in float32, so such recorded runs are not reproduced bit for bit; `false` reproduces them. This replaces the `optimize` field of Decision 11 in
    `docs/plans/cleanup-lean-scientific-code.md`. Rejected: mlcg's `"auto"`, which picks `torch.compile` by a timing at
    startup, so the config wouldn't say what ran. Decision 11's second-derivative gate doesn't apply: MD needs first
    derivatives only.

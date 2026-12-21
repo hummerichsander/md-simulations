@@ -9,7 +9,6 @@ from pydantic import ValidationError
 
 from md_simulations.cgschnet.embeddings import extract_atom_types, residue_type_table
 from md_simulations.cgschnet.map import build_cg_structure, load_mapping
-from md_simulations.cgschnet.masses import MassConvention
 from md_simulations.config.base import CGSchNetConfig
 from md_simulations.engines import build_engine
 
@@ -134,20 +133,23 @@ def test_output_topology_follows_the_checkpoint_bead_topology(
     assert "synthesizing a generic bead topology" in caplog.text
 
 
-def test_cuda_graph_defaults_to_off() -> None:
-    """An existing config loads unchanged: no CUDA graph, so recorded runs keep the plain model."""
-    assert _config().cuda_graph is False
+def test_cuda_graph_defaults_to_automatic() -> None:
+    """An unset ``cuda_graph`` is None, which the engine resolves by what the run can do."""
+    config = _config()
+    assert config.cuda_graph is None
+    assert dict(config.summary_sections()["Ensemble & integrator"])["CUDA graph"] == "automatic"
 
 
 @pytest.mark.parametrize(
     "overrides", [{"dtype": "float64"}, {"device": "cpu"}, {"dtype": "float64", "device": "cpu"}]
 )
-def test_cuda_graph_needs_float32_on_cuda(overrides: dict) -> None:
-    """``cuda_graph`` is refused with float64 or a non-CUDA device, and accepted with float32 on cuda."""
+def test_cuda_graph_true_needs_float32_on_cuda(overrides: dict) -> None:
+    """``cuda_graph: true`` is refused with float64 or a non-CUDA device; automatic and false are not."""
     base = _config().model_dump()
     with pytest.raises(ValidationError, match="cuda_graph"):
         CGSchNetConfig(**{**base, "cuda_graph": True, **overrides})
-    assert CGSchNetConfig(**{**base, "cuda_graph": False, **overrides}).cuda_graph is False
+    for value in (None, False):
+        assert CGSchNetConfig(**{**base, "cuda_graph": value, **overrides}).cuda_graph is value
     assert CGSchNetConfig(**{**base, "cuda_graph": True, "device": "cuda:1"}).cuda_graph is True
 
 
@@ -203,15 +205,57 @@ def _run_engine(
     return seen
 
 
-def test_engine_passes_cuda_graph_to_mlcg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """``optimize`` is None by default and the fused-kernel CUDA-graph dict with ``cuda_graph: true``."""
-    off = _run_engine(monkeypatch, tmp_path / "off")
-    assert off["optimize"] is None
-    assert off["specialize_priors"] is True
+GRAPH = {"flash": True, "compile": False, "cuda_graph": True}
 
-    on = _run_engine(monkeypatch, tmp_path / "on", cuda_graph=True)
-    assert on["optimize"] == {"flash": True, "compile": False, "cuda_graph": True}
-    assert on["specialize_priors"] is True
+
+def test_engine_takes_the_cuda_graph_on_cuda_float32_by_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With ``cuda_graph`` unset or true on CUDA in float32, mlcg gets the fused-kernel CUDA-graph options."""
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    default = _run_engine(monkeypatch, tmp_path / "default")
+    assert default["optimize"] == GRAPH
+    assert default["specialize_priors"] is True
+    assert (
+        "CUDA graph:       yes (fused kernels)\n"
+        in (tmp_path / "default/simulation_summary.txt").read_text()
+    )
+
+    assert _run_engine(monkeypatch, tmp_path / "on", cuda_graph=True)["optimize"] == GRAPH
+
+
+def test_engine_falls_back_to_the_plain_model_where_the_graph_cannot_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Automatic ``cuda_graph`` on a CPU device logs one line and passes no options; false does so silently."""
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    with caplog.at_level(logging.INFO):
+        cpu = _run_engine(monkeypatch, tmp_path / "cpu", device="cpu")
+    assert cpu["optimize"] is None
+    assert [r.message for r in caplog.records if "No CUDA graph" in r.message] == [
+        "No CUDA graph, mlcg runs the plain model: the device is cpu, not CUDA."
+    ]
+    summary = (tmp_path / "cpu/simulation_summary.txt").read_text()
+    assert "CUDA graph:       no (the device is cpu, not CUDA)\n" in summary
+
+    caplog.clear()
+    assert _run_engine(monkeypatch, tmp_path / "off", cuda_graph=False)["optimize"] is None
+    assert "No CUDA graph" not in caplog.text
+
+
+def test_engine_refuses_cuda_graph_true_without_cuda(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``cuda_graph: true`` raises when torch sees no CUDA device, before the checkpoint is read."""
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(ValueError, match="CUDA is not available"):
+        _run_engine(monkeypatch, tmp_path, cuda_graph=True)
 
 
 @pytest.mark.parametrize("masses, dt", [(12.0, 0.002 / 0.0488882), (12.0 / 418.4, 0.002)])
@@ -221,13 +265,3 @@ def test_engine_timestep_follows_the_stored_mass_unit(
     """amu masses put 0.002 ps at 0.041 AKMA units; kcal/mol ps^2/A^2 masses keep it at 0.002 ps."""
     seen = _run_engine(monkeypatch, tmp_path, masses=masses, timestep=0.002)
     assert seen["dt"] == pytest.approx(dt, rel=1e-5)
-
-
-@pytest.mark.parametrize("cuda_graph, line", [(False, "no"), (True, "yes (fused kernels)")])
-def test_summary_names_the_cuda_graph(tmp_path: Path, cuda_graph: bool, line: str) -> None:
-    """``simulation_summary.txt`` has a ``CUDA graph:`` line that states the choice."""
-    config = CGSchNetConfig(**{**_config().model_dump(), "cuda_graph": cuda_graph})
-    engine = build_engine(config, tmp_path, logging.getLogger("test"))
-    engine._write_summary(tmp_path, 4, MassConvention("amu", "kcal/mol"))
-    text = next(tmp_path.glob("*summary*.txt")).read_text()
-    assert f"CUDA graph:       {line}\n" in text
