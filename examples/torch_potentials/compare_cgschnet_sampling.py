@@ -78,7 +78,9 @@ def z_score(fast: NDArray, current_a: NDArray, current_b: NDArray) -> float:
     return float(difference / error)
 
 
-def shared_edges(arrays: list[NDArray], bins: int, value_range: tuple[float, float] | None = None):
+def shared_edges(
+    arrays: list[NDArray], bins: int, value_range: tuple[float, float] | None = None
+) -> NDArray:
     """Return ``bins + 1`` histogram edges that span all *arrays*, or *value_range* if given."""
     if value_range is None:
         flat = np.concatenate([a.ravel() for a in arrays])
@@ -357,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         z_limit=args.z_limit,
         jsd_factor=args.jsd_factor,
     )
-    report["arguments"] = {k: v for k, v in vars(args).items()}
+    report["arguments"] = vars(args)
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
