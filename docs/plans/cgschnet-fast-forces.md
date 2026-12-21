@@ -158,7 +158,7 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 
 ## G. Fast CGSchNet forces
 
-### G3. `FastForces`: condensed priors, fused kernels, CUDA graph (sonnet + review) — code
+### G3. `FastForces`: condensed priors, fused kernels, CUDA graph (sonnet + review) — code — **done**
 
 - **Touches:** new `src/md_simulations/cgschnet/fast_forces.py`; new
   `tests/torch_potentials/test_cgschnet_fast_forces.py`.

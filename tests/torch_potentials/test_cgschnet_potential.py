@@ -476,6 +476,7 @@ def test_module_does_not_import_mlcg() -> None:
     code = (
         "import sys, importlib;"
         "importlib.import_module('md_simulations.cgschnet.potential');"
+        "importlib.import_module('md_simulations.cgschnet.fast_forces');"
         "assert 'mlcg' not in sys.modules, 'mlcg imported';"
         "assert 'torch_geometric' not in sys.modules, 'torch_geometric imported';"
         "print('ok')"

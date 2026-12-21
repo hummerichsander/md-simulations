@@ -365,6 +365,22 @@ so every frame excludes its own pairs, not only the first. Against mlcg's own si
 energies and ~1e-4 relative on forces at float32
 (`tests/torch_potentials/test_cgschnet_regression.py`).
 
+#### Fast forces for MD
+
+MD needs first derivatives only, so `md_simulations.cgschnet.fast_forces.FastForces` evaluates forces
+without the autograd path through ~34 terms: it condenses the prior terms of one type into one static term
+(mlcg's `condense_all_priors_for_simulation`), runs mlcg's fused kernels (`optimize_for_inference` with
+`flash` on, `compile` off) and replays the whole force evaluation as a CUDA graph. It is bound to one
+frame count, because a graph's input buffers are fixed, and works in the model's own bead order and units:
+`FastForces(models, template, positions, *, device, dtype)` takes `(F, N, 3)` positions in Angstrom, and
+`ff(positions)` returns model energy per Angstrom, a fresh tensor the next replay does not overwrite. It
+deep-copies what it changes, so the potential's modules stay as they were, and builds under
+`torch.inference_mode(False), torch.enable_grad()`. `graphed` says whether a graph was captured (mlcg falls
+back to the fused model with a warning if capture fails); `check(reference)` raises `RuntimeError` if the
+forces at the build positions deviate from `reference` by more than `1e-3 * max|reference|` or are not
+finite; `unsupported_reason(device, dtype)` names what rules the path out (not CUDA, not float32). Nothing
+calls it from `CGSchNetPotential` yet: a trp-cage test checks 1, 3 and 8 frames against the current path.
+
 
 
 ## The native path
