@@ -25,6 +25,7 @@ CORE_MODULES = (
     "md_simulations.tracking",
     "md_simulations.run_layout",
     "md_simulations.units",
+    "md_simulations.cgschnet",
 )
 
 # ``md_simulations.torch_potentials`` imports torch eagerly now, so its tests need the extra.
@@ -69,7 +70,9 @@ def test_import_order_is_free() -> None:
         for code in orders
     ]
     for proc in procs:
-        assert proc.wait() == 0, proc.stderr.read()
+        # communicate, not wait: a failing import can fill the stderr pipe and deadlock wait()
+        _, stderr = proc.communicate()
+        assert proc.returncode == 0, stderr
 
 
 @needs_torch
