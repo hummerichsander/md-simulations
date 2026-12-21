@@ -150,6 +150,11 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    right — but neither is asserted anywhere in the suite until its owner lands, and a zero is a defect
    (decision 7). K20 owns the first in `tests/config/test_base.py`, E20 the second in
    `tests/engines/test_base.py`; both Done lines name them, and neither ticket is done without them.
+11. **K20 deletes what C21 left of `tests/test_replica_exchange.py`** (your decision, from C21's review): C21's
+   own Done line lets it keep the four `replica_exchange` config-validation tests in place until K20 moves them,
+   and K20 is not yet in, so the file survives as an 81-line remainder. It is the last thematic file at the top
+   level, and the Goal is not met while it stands: K20's Touches now names its deletion, together with the
+   cases moving into `tests/config/test_base.py`.
 
 ## H. Harness
 
@@ -274,7 +279,8 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
   `tests/test_workspace.py` (175), `tests/test_preflight.py` (472), `tests/test_mcp_server.py` (353),
   `tests/test_units.py` (22), new `tests/test_extras.py`, new new `tests/config/test_base.py`,
   new `tests/config/test_load.py`, new `tests/config/conftest.py`, new `tests/forcefields/test_init.py`; deletes
-  `tests/test_csv_tracker.py`, `tests/test_config.py` (158).
+  `tests/test_csv_tracker.py`, `tests/test_config.py` (158), `tests/test_replica_exchange.py` (the 84-line
+  config-validation remainder C21 left, decision 11).
 - **Read:** `../claude-instructions/testing.md`; `CLAUDE.md` § Project shape (`tracking.py`, `run_layout.py`,
   `workspace.py`, `preflight.py`, `mcp_server.py`).
 - **Check:** `.venv/bin/python -m pytest -q tests/test_tracking.py tests/test_run_layout.py
