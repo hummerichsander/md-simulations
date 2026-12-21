@@ -155,6 +155,30 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    and K20 is not yet in, so the file survives as an 81-line remainder. It is the last thematic file at the top
    level, and the Goal is not met while it stands: K20's Touches now names its deletion, together with the
    cases moving into `tests/config/test_base.py`.
+12. **Six invariants K20 deleted are owed to E20, G20 and K21** (your decision, from K20's review): K20 deleted,
+   rather than moved, the tests of the old `tests/test_tracking.py`, `tests/test_run_layout.py` and
+   `tests/test_preflight.py` that belong to modules other tickets own. Deleting them from K20's files was right
+   under the mirror rule, but none is asserted anywhere in the suite until its owner lands, and a zero is a
+   defect (decision 7), so each is named in the Done line of the ticket that owns it, as in decision 10:
+   E20 owes `test_openmm_engine_logs_one_run` and `test_failed_simulation_marks_run_failed`, G20 owes
+   `test_cgschnet_writer_logs_each_replica`, `test_replica_suffix_layout` and `test_cgschnet_facts`, K21 owes
+   `check-job`'s exit codes and `--json` envelope (`test_cli_exit_codes_and_json`, with the `--require-gpu`
+   half of `test_require_gpu`). All are recoverable with `git show 262329f^:<path>`. What K20 cut outright was
+   cut rightly: `test_degrees_of_freedom` and the two speed cases live in `tests/core/test_thermo.py`,
+   `test_tracking_location_defaults` and the per-engine `input_paths` cases moved into
+   `tests/config/test_base.py`, and `config describe`'s input listing stays in the CLI file K21 rewrites.
+13. **A private module drops its leading underscore in its test file's name** (your decision, from K20's
+   review): `_extras.py` is tested by `tests/test_extras.py`, and `cli/_output.py` by `tests/cli/test_output.py`
+   — the names K21's Touches already uses. `docs/testing.md` states the rule and its first layout command
+   allows the underscore (`s|^\./(.*/)?_?([^/]+)\.py$|\1test_\2.py|`), so plan, docs and the check agree.
+14. **`resolve_forcefield_files` raises nothing** (your decision, from K20's review): the plan's K20 step 5 said
+   it "raises on an unknown one", but `forcefields/__init__.py` rewrites a name that is a file in
+   `forcefields/` and passes every other entry — an OpenMM built-in, a caller's path, an unknown name — through
+   unchanged, as its docstring says; OpenMM is what reports an unknown force field. K20 wrote the test to the
+   source and left `src/` alone, which is right (the Goal puts `src/` out of scope); the plan's step was the
+   inaccuracy and is corrected. With no `raise` to cover, the third slot is empty and
+   `tests/forcefields/test_init.py` holds two tests rather than four: the module has one function and two
+   behaviours, and a third test would restate one of them. Z20 does not pad it.
 
 ## H. Harness
 
@@ -315,7 +339,8 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
    `test_load.py`: YAML load, a syntax error, a data-root override.
 5. `test_extras.py`: `extra_hint` names the extra; `reraise_missing_extra` turns a `ModuleNotFoundError` for a
    listed module into the hint and leaves anything else alone. `tests/forcefields/test_init.py`:
-   `resolve_forcefield_files` resolves a shipped name, passes a path through, raises on an unknown one.
+   `resolve_forcefield_files` resolves a shipped name and passes everything else — an OpenMM built-in, a
+   caller's path, an unknown name — through unchanged (it has no `raise`; decision 14).
 6. `test_mcp_server.py` and `test_workspace.py`: cut to 8 each, keeping the envelope contract, `new_config`
    refusing an output outside `config_dir`, and `McpUnavailable`; drop the per-tool repetition.
 
@@ -326,7 +351,11 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 - **Read:** `docs/agents.md` § the CLI contract; `CLAUDE.md` § Project shape (`cli/`).
 - **Check:** `.venv/bin/python -m pytest -q tests/cli` (under 5 s).
 - **Done:** four files, 4–8 tests each; the alias/dispatch-table check lives in `test_dispatch.py` (decision 5);
-  `src/md_simulations/cli/_output.py` has a file for the first time.
+  `src/md_simulations/cli/_output.py` has a file for the first time (decision 13 names it `test_output.py`).
+  `test_main.py` **must** assert `check-job`'s exit codes — 0 for a passing script, 1 for a failing one, 2 for a
+  missing one, and 1 for `--require-gpu` on a script with no GPU request — and that `--json` prints the envelope
+  with one entry per check; K20 deleted those assertions with the old `tests/test_preflight.py` and nothing else
+  asserts them (decision 12). They are not optional and the ticket is not done without them.
 - **Risks:** `--json` on failure must still exit 1 with the envelope → `test_failure_envelope`; a passthrough verb
   must keep `sys.argv[0]` as `md-sim-<verb>` → `test_passthrough_sets_argv0`; help must import no torch →
   `test_help_imports_no_torch` (one subprocess, kept).
@@ -358,7 +387,10 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
   `test_init.py`. `tests/engines/test_base.py` **must** assert that `Engine.build()` applies
   `config.frozen_atoms` (`engines/base.py:62-65`) while `build_system()` leaves the masses alone — the assertion
   C20 deleted with the old `tests/test_freezing.py` (decision 10). It is not optional and the ticket is not done
-  without it.
+  without it. The same file also owes the two run-level invariants K20 deleted (decision 12): an OpenMM engine's
+  `run()` is **one finished tracked run** with its energies, tags and artifacts
+  (`test_openmm_engine_logs_one_run`), and an exception during the simulation ends that run as `failed` and
+  propagates (`test_failed_simulation_marks_run_failed`); both are at zero in the suite until they land.
 - **Risks:** an engine that needs a force field or a `.gro`/`.top` on disk → build the smallest input in
   `tests/engines/conftest.py` from `ala3_pdb`, and skip (never pass) where a file is genuinely unavailable;
   `scoring_system` must build a non-periodic system with no added atoms → one test per engine that implements it,
@@ -400,7 +432,12 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 - **Check:** `.venv/bin/python -m pytest -q tests/cgschnet` (G20's files under 10 s); then the full suite.
 - **Done:** `cgschnet/potential.py` is tested in one file of at most 8 tests, not ~70 across five; no test imports
   an `examples/` script; `fast_forces`, `native`, `map`, `embeddings`, `reexport` each have their own file;
-  `test_module_does_not_import_mlcg` survives, in `test_potential.py`.
+  `test_module_does_not_import_mlcg` survives, in `test_potential.py`. `test_engine.py` also owes the three
+  invariants K20 deleted (decision 12), all at zero until they land: the incremental trajectory writer logs every
+  saved frame to its own replica's run, in that replica's units
+  (`test_cgschnet_writer_logs_each_replica`); `_replica_suffix` is `""` for one replica and `_NN` for several
+  (`test_replica_suffix_layout`); and a CGSchNet run's `run_facts.json` records 0 constraints — not a missing
+  value — with its bead count and target temperature (`test_cgschnet_facts`).
 - **Risks:** the fast path falls back silently on failure → `test_required_fast_forces_raise_rather_than_fall_back`;
   a bead permutation applied in the wrong direction gives plausible forces →
   `test_forces_undo_the_permutation`; an empty prior term collapses to a length-0 energy instead of raising →
