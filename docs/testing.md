@@ -54,9 +54,11 @@ with behaviour does get one, named `test_init.py`: `engines`, `forcefields` and 
 
 ## Kept against the rules, on purpose
 
-`tests/test_packaging.py` (the import boundaries, checked in subprocesses) and the entry-point check in
-`tests/cli/test_main.py` break the "no scripts" rule. `CLAUDE.md` makes the import boundaries and the `md-sim-*`
-aliases invariants of this package, and both fail by returning a plausible working import rather than by raising.
+`tests/test_packaging.py` (the import boundaries, checked in subprocesses), the entry-point check in
+`tests/cli/test_dispatch.py` (the `md-sim-*` aliases in `pyproject.toml` against the dispatch table) and the
+no-torch-on-help check in `tests/cli/test_main.py` (one subprocess) break the "no scripts" rule. `CLAUDE.md` makes the
+import boundaries and the `md-sim-*` aliases invariants of this package, and all fail by returning a plausible working
+import rather than by raising.
 `test_packaging.py` runs in under 15 s, one boundary per test; three of its six tests pay for a subprocess that
 imports torch and mdtraj, which is interpreter startup rather than test logic.
 

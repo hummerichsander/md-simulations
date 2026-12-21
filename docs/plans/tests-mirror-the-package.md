@@ -344,7 +344,7 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 6. `test_mcp_server.py` and `test_workspace.py`: cut to 8 each, keeping the envelope contract, `new_config`
    refusing an output outside `config_dir`, and `McpUnavailable`; drop the per-tool repetition.
 
-### K21. cli/ gets one file per module (sonnet) — code
+### K21. cli/ gets one file per module (sonnet) — code — **done**
 
 - **Touches:** new `tests/cli/test_main.py`, `test_config_cmds.py`, `test_dispatch.py`, `test_output.py`,
   new `tests/cli/conftest.py`, new `tests/cli/__init__.py`; deletes `tests/test_cli.py` (577, 37 tests).

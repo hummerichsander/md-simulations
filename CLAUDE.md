@@ -208,7 +208,7 @@ periodic system raises `UnsupportedForceError` naming the class; nothing is drop
   `md-sim-<verb>` so usage lines match the alias. `_output.py` is the shared
   `--json` envelope (`{"ok": true, ...}` / `{"ok": false, "error": {"type", "message"}}`; exit
   0 ok, 1 failure, 2 usage). The 15 `md-sim-*` entry points in `pyproject.toml` stay as aliases of
-  the same mains, and `tests/test_cli.py` pins them against the dispatch table. A new script gets
+  the same mains, and `tests/cli/test_dispatch.py` pins them against the dispatch table. A new script gets
   an alias and a `VERBS` row.
 - `src/md_simulations/preflight.py` — `md-sim check-job`: `parse_script` reads `#SBATCH` and
   `md-sim run` out of a shell script, `check_job` checks them against the workspace, site and configs.
