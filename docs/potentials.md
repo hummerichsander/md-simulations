@@ -453,7 +453,7 @@ autograd steps:
 sbatch --chdir=/remote/gpu04/hummerich/projects/md-simulations --partition=a30 --exclude=gpu01 --gres=gpu:1 --cpus-per-task=4 --mem=16G --time=0-01:00:00 --job-name=cgschnet-forces --output=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/benchmark_forces.out --error=/remote/gpu04/hummerich/projects/md-simulations/output/cgschnet-fast-forces/benchmark_forces.err --export=ALL,MD_DATA_ROOT=/remote/gpu04/hummerich/projects/simulations/data --wrap=".venv/bin/python examples/torch_potentials/benchmark_cgschnet_forces.py --config /remote/gpu04/hummerich/projects/simulations/configs/trpcage-cgschnet-330K.yaml"
 ```
 
-Engine benchmark (`benchmark_cgschnet_engine.py`, defaults: the config's 10 replicas, 2,000 and 4,000 steps, each
+Engine benchmark (`benchmark_cgschnet_engine.py`, defaults: the config's 10 replicas, an untimed 100-step warm-up, then 2,000 and 4,000 steps, each
 with and without `cuda_graph`). It prints its table to the log and writes its runs to a temporary directory; about
 10 minutes:
 

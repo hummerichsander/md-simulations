@@ -1,10 +1,11 @@
 """Time the ``cgschnet`` MD engine with and without ``cuda_graph``.
 
-For each setting the engine runs a config for ``--steps`` and again for ``2 * --steps`` (default
-2000). The difference of the two wall times is the cost of ``--steps`` steps, so it is reported as
-ms per step, and what is left of the shorter run is the startup (model load, prior
-specialisation, graph capture) in seconds. Every run writes into a temporary directory, never
-into the data root, and logs through the default CSV tracker.
+For each setting the engine first runs an untimed warm-up of ``--warmup-steps`` (default 100),
+then a config for ``--steps`` and again for ``2 * --steps`` (default 2000). The difference of the
+two wall times is the cost of ``--steps`` steps, so it is reported as ms per step, and what is
+left of the shorter run is the startup every run pays (model load, prior specialisation, graph
+capture) in seconds. Every run writes into a temporary directory, never into the data root, and
+logs through the default CSV tracker.
 
 Run on a CUDA host (the A30) with::
 
@@ -13,8 +14,10 @@ Run on a CUDA host (the A30) with::
 
 Both settings run in float32, as ``cuda_graph`` requires it, and on the config's own device,
 which must be CUDA. One frame is saved per run, so the files cost the same for either setting.
-The first run of the first setting also pays one-time costs (CUDA context, file cache), which
-show up in its startup column and not in its ms per step."""
+The first run of a setting in the process also pays one-time costs (CUDA initialisation, Triton
+compilation of the fused kernels, file cache), about 10 s on an RTX 4060. They fall on the warm-up;
+without it (``--warmup-steps 0``) they land in the short run alone and the difference, so the ms
+per step comes out too low or even negative."""
 
 import argparse
 import logging
@@ -84,27 +87,33 @@ def measure(
     steps: int,
     n_replicas: int | None = None,
     timer: Callable[[CGSchNetConfig, Path], float] = run_once,
+    warmup_steps: int = 100,
 ) -> list[Timing]:
     """Time both ``cuda_graph`` settings from a run of *steps* and one of ``2 * steps``.
 
     Every config is derived before the first run, so a config that cannot run fails at once.
     ``(t2 - t1) / steps`` is the step time and ``t1 - (t2 - t1)`` the startup, so a startup that
-    differs between the settings does not leak into the step time.
+    differs between the settings does not leak into the step time. That holds only if both runs pay
+    the same startup, so an untimed warm-up run per setting takes the one-time costs first.
 
-    :param timer: Runs a config and returns its seconds; replaced by a fake in the tests."""
+    :param timer: Runs a config and returns its seconds; replaced by a fake in the tests.
+    :param warmup_steps: Steps of the untimed warm-up run per setting; 0 skips it."""
+    factors = (0, 1, 2) if warmup_steps > 0 else (1, 2)
     plan = {
         (graph, factor): derived_config(
             config,
             scratch / f"graph-{graph}-x{factor}",
             cuda_graph=graph,
-            steps=factor * steps,
+            steps=factor * steps if factor else warmup_steps,
             n_replicas=n_replicas,
         )
         for graph in SETTINGS
-        for factor in (1, 2)
+        for factor in factors
     }
     timings = []
     for graph in SETTINGS:
+        if warmup_steps > 0:
+            timer(plan[graph, 0], data_root)
         t1 = timer(plan[graph, 1], data_root)
         t2 = timer(plan[graph, 2], data_root)
         timings.append(Timing(graph, 1000.0 * (t2 - t1) / steps, t1 - (t2 - t1)))
@@ -131,6 +140,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--steps", type=int, default=2000, help="Steps of the short run; the long one has twice."
     )
+    parser.add_argument(
+        "--warmup-steps",
+        type=int,
+        default=100,
+        help="Steps of the untimed warm-up run per setting (default 100; 0 skips it).",
+    )
     return parser.parse_args(argv)
 
 
@@ -144,7 +159,14 @@ def main(argv: list[str] | None = None) -> None:
     print(f"config {args.config}  data root {data_root}  steps {args.steps}  (output in scratch)")
     with tempfile.TemporaryDirectory(prefix="benchmark_cgschnet_engine_") as tmp:
         try:
-            timings = measure(config, data_root, Path(tmp), args.steps, args.n_replicas)
+            timings = measure(
+                config,
+                data_root,
+                Path(tmp),
+                args.steps,
+                args.n_replicas,
+                warmup_steps=args.warmup_steps,
+            )
         except ValueError as exc:
             raise SystemExit(f"cannot benchmark this config: {exc}") from exc
     print(f"{'cuda_graph':>10} {'ms/step':>10} {'startup s':>10}")

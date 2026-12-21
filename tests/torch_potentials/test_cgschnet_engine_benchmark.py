@@ -1,4 +1,6 @@
-"""The engine benchmark derives its configs into a scratch directory and times steps, not startup."""
+"""The engine benchmark derives its configs into a scratch directory and times steps, not startup.
+
+The fake timers stand in for the engine; what they test is the arithmetic and the run order."""
 
 import importlib.util
 from pathlib import Path
@@ -52,8 +54,8 @@ def test_runs_write_to_scratch(tmp_path, monkeypatch):
     config = load_config(FIXTURE)
     bench.measure(config, data_root, scratch, STEPS)
 
-    assert len(written) == 4
-    assert len(set(written)) == 4
+    assert len(written) == 6  # a warm-up, a short and a long run per setting
+    assert len(set(written)) == 6
     assert all(_inside(out, scratch) for out in written)
     assert list(data_root.iterdir()) == []
 
@@ -104,3 +106,30 @@ def test_step_time_excludes_startup(tmp_path):
     for t in timings:
         assert t.ms_per_step == pytest.approx(1000 * per_step[t.cuda_graph])
         assert t.startup_s == pytest.approx(startup[t.cuda_graph])
+
+
+@pytest.mark.parametrize("warmup_steps, positive", [(100, True), (0, False)])
+def test_one_time_cost_falls_on_the_warm_up(tmp_path, warmup_steps, positive):
+    """A first-run cost per setting lands on the warm-up; without one it drives the step time negative."""
+    per_step, first_run = 0.002, 10.0
+    seen: set[bool] = set()
+    steps: list[int] = []
+
+    def timer(config, data_root):
+        steps.append(config.num_steps)
+        once = 0.0 if config.cuda_graph in seen else first_run
+        seen.add(config.cuda_graph)
+        return once + 3.0 + per_step * config.num_steps
+
+    timings = bench.measure(
+        load_config(FIXTURE),
+        tmp_path,
+        tmp_path / "s",
+        STEPS,
+        timer=timer,
+        warmup_steps=warmup_steps,
+    )
+    assert (steps[0] == warmup_steps) is positive
+    for t in timings:
+        assert (t.ms_per_step == pytest.approx(1000 * per_step)) is positive
+        assert (t.ms_per_step > 0) is positive

@@ -88,7 +88,8 @@ the plain model to float32 accuracy, but individual trajectories diverge from it
 any float32 reordering does, so it is off by default and a recorded run keeps its plain model. If
 mlcg cannot capture the graph it warns and runs the fused kernels without one. How much it gains is
 unmeasured until `examples/torch_potentials/benchmark_cgschnet_engine.py` has run on a GPU (the A30 command is in `docs/potentials.md`): it times a
-config with and without `cuda_graph` (two run lengths each, so startup is not counted as step time),
+config with and without `cuda_graph` (an untimed warm-up that takes the one-time CUDA and Triton costs,
+then two run lengths, so startup is not counted as step time),
 writing into a temporary directory and not into the data root. `simulation_summary.txt`
 states the choice on its `CUDA graph:` line.
 
