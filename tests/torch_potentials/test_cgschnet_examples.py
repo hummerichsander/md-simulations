@@ -128,7 +128,7 @@ def test_a_mean_shifted_by_one_standard_deviation_fails():
     report = sampling.compare(synthetic(rng, shift=1.0), current_a, current_b)
     assert not report["passed"]
     assert not report["z"]["energy"]["passed"]
-    assert not report["jsd"]["energy"]["passed"]
+    assert not report["divergence"]["energy"]["passed"]
     assert report["z"]["end_to_end"]["passed"]
 
 
@@ -147,19 +147,24 @@ def test_errors_use_replicas():
     assert sampling.z_score(fast, current, current) < 4.0
 
 
-def test_baseline_sets_the_threshold():
-    """The divergence limit is twice what the two current arms differ by, so noisier arms get a looser one."""
+def test_divergence_is_judged_against_replica_shuffles():
+    """Frozen chains from one distribution pass, though their frames make a large divergence; a shift fails."""
     rng = np.random.default_rng(2)
-    fast = synthetic(rng, shift=0.15)
+    edges = sampling.shared_edges([np.array([-4.0, 4.0])], 50)
 
-    limits = {}
-    for offset in (0.0, 0.3):
-        current_a, current_b = synthetic(rng), synthetic(rng, shift=offset)
-        jsd = sampling.compare(fast, current_a, current_b)["jsd"]["energy"]
-        assert jsd["limit"] == pytest.approx(2 * jsd["current_vs_current"])
-        limits[offset] = jsd["limit"]
+    def frozen(shift=0.0):
+        return np.repeat(rng.standard_normal((R, 1)) + shift, T, axis=1)
 
-    assert limits[0.3] > 3 * limits[0.0]
+    divergence, p = sampling.permutation_test(
+        frozen(), frozen(), frozen(), edges, permutations=200, rng=rng
+    )
+    assert divergence > 0.1
+    assert p > 0.01
+
+    _, p = sampling.permutation_test(
+        frozen(shift=2.0), frozen(), frozen(), edges, permutations=200, rng=rng
+    )
+    assert p < 0.01
 
 
 def test_a_chain_that_blows_up_raises():

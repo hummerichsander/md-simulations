@@ -13,9 +13,12 @@ Two checks decide the exit code (1 if any observable fails, else 0):
   the scalars and on the mean cosine and sine of phi and psi over residues. A standard error comes
   from the per-replica means, never from the frames, which one chain makes correlated; both current
   arms are pooled.
-* Jensen-Shannon divergence on shared bins between the fast arm and the pooled current arms, at
-  most ``--jsd-factor`` (2) times the divergence between the two current arms. The threshold is
-  what two current-path runs differ by, so it tightens with the sample size.
+* Jensen-Shannon divergence on shared bins between the fast arm and the pooled current arms,
+  judged by a replica permutation test: whole replicas are shuffled among the three arms
+  ``--permutations`` (1000) times, and the observable passes if the share of shuffles that diverge
+  at least as much, the p-value, exceeds ``--p-limit`` (0.01). Shuffling replicas rather than
+  frames keeps the correlation of a chain's frames in the null distribution, so a slowly mixing
+  observable is not failed for its noise.
 
 ``--output`` receives ``report.json`` and ``histograms.png``. A chain that goes non-finite aborts
 the run. The statistics are functions over arrays; the sampling needs a CUDA host (the A30 for the
@@ -88,14 +91,48 @@ def shared_edges(
     return np.linspace(*value_range, bins + 1)
 
 
-def jensen_shannon(a: NDArray, b: NDArray, edges: NDArray) -> float:
-    """Return the Jensen-Shannon divergence in nats between the histograms of *a* and *b* on *edges*."""
-    p = np.histogram(a, edges)[0].astype(float)
-    q = np.histogram(b, edges)[0].astype(float)
-    p, q = p / p.sum(), q / q.sum()
+def jensen_shannon(p: NDArray, q: NDArray) -> NDArray:
+    """Return the Jensen-Shannon divergence in nats between histogram counts *p* and *q*.
+
+    :param p: Counts over bins on the last axis; leading axes are batched.
+    :return: One divergence per leading index, a 0-d array for 1-d counts."""
+    p = p / p.sum(-1, keepdims=True)
+    q = q / q.sum(-1, keepdims=True)
     m = 0.5 * (p + q)
-    divergence = sum(float(np.sum(x[x > 0] * np.log(x[x > 0] / m[x > 0]))) for x in (p, q))
-    return 0.5 * divergence
+
+    def kl(x: NDArray) -> NDArray:
+        ratio = np.divide(x, m, out=np.ones_like(x), where=x > 0)
+        return (x * np.log(ratio)).sum(-1)
+
+    return 0.5 * (kl(p) + kl(q))
+
+
+def permutation_test(
+    fast: NDArray,
+    current_a: NDArray,
+    current_b: NDArray,
+    edges: NDArray,
+    *,
+    permutations: int,
+    rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Return the fast-against-current divergence and its p-value under replica shuffles.
+
+    Each arm is ``(R, ...)``; every replica is histogrammed once on *edges*, and a shuffle deals
+    whole replicas to a fast-sized arm and the rest.
+
+    :return: ``(divergence, p)``, with ``p = (1 + #{shuffled >= observed}) / (1 + permutations)``."""
+    counts = np.stack([np.histogram(x, edges)[0] for x in (*fast, *current_a, *current_b)]).astype(
+        float
+    )
+    n = len(fast)
+    observed = float(jensen_shannon(counts[:n].sum(0), counts[n:].sum(0)))
+
+    order = np.argsort(rng.random((permutations, len(counts))), axis=1)
+    null = jensen_shannon(counts[order[:, :n]].sum(1), counts[order[:, n:]].sum(1))
+    # a tolerance, as a shuffle that reproduces the observed split must count as at least as large.
+    exceeded = int(np.sum(null >= observed - 1e-12))
+    return observed, (1 + exceeded) / (1 + permutations)
 
 
 def discard(samples: dict[str, NDArray], fraction: float) -> dict[str, NDArray]:
@@ -109,16 +146,21 @@ def compare(
     current_b: dict[str, NDArray],
     *,
     z_limit: float = 4.0,
-    jsd_factor: float = 2.0,
+    p_limit: float = 0.01,
+    permutations: int = 1000,
+    seed: int = 0,
     bins: int = 50,
 ) -> dict[str, Any]:
     """Compare the fast arm with the two current arms observable by observable.
 
     Each arm maps an observable to ``(R, T)`` (or ``(R, T, K)`` for phi and psi) after burn-in.
 
+    :param p_limit: A divergence passes if its permutation p-value exceeds this.
+    :param seed: Seed of the replica shuffles, so a report can be reproduced.
     :param bins: Histogram bins of the divergences; the angles use their own range, -pi to pi.
-    :return: ``{"z": {view: {...}}, "jsd": {observable: {...}}, "passed": bool}``."""
-    z_report, jsd_report = {}, {}
+    :return: ``{"z": {view: {...}}, "divergence": {observable: {...}}, "passed": bool}``."""
+    rng = np.random.default_rng(seed)
+    z_report, divergence_report = {}, {}
     for name in [*SCALARS, *ANGLES]:
         arms = [fast[name], current_a[name], current_b[name]]
         if name in ANGLES:
@@ -133,20 +175,19 @@ def compare(
             z = z_score(f, a, b)
             z_report[view] = {"z": z, "limit": z_limit, "passed": bool(z < z_limit)}
 
-        pooled = np.concatenate([arms[1].ravel(), arms[2].ravel()])
-        divergence = jensen_shannon(arms[0].ravel(), pooled, edges)
-        baseline = jensen_shannon(arms[1].ravel(), arms[2].ravel(), edges)
-        jsd_report[name] = {
+        divergence, p = permutation_test(*arms, edges, permutations=permutations, rng=rng)
+        divergence_report[name] = {
             "fast_vs_current": divergence,
-            "current_vs_current": baseline,
-            "limit": jsd_factor * baseline,
-            "passed": bool(divergence <= jsd_factor * baseline),
+            "p": p,
+            "permutations": permutations,
+            "limit": p_limit,
+            "passed": bool(p > p_limit),
         }
 
     passed = all(r["passed"] for r in z_report.values()) and all(
-        r["passed"] for r in jsd_report.values()
+        r["passed"] for r in divergence_report.values()
     )
-    return {"z": z_report, "jsd": jsd_report, "passed": passed}
+    return {"z": z_report, "divergence": divergence_report, "passed": passed}
 
 
 def require_finite(positions: torch.Tensor, step: int) -> None:
@@ -258,7 +299,7 @@ def plot_histograms(
         ax.text(
             0.04,
             0.96,
-            f"JSD = {report['jsd'][name]['fast_vs_current']:.1e}",
+            f"$p = {report['divergence'][name]['p']:.3f}$",
             transform=ax.transAxes,
             va="top",
             ha="left",
@@ -297,10 +338,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--device", default="cuda", help="A CUDA device; the fast path needs one.")
     parser.add_argument("--z-limit", type=float, default=4.0, help="Largest z of a scalar.")
     parser.add_argument(
-        "--jsd-factor",
+        "--p-limit",
         type=float,
-        default=2.0,
-        help="Divergence limit in current-vs-current divergences.",
+        default=0.01,
+        help="A divergence passes if its replica-permutation p-value exceeds this.",
+    )
+    parser.add_argument(
+        "--permutations", type=int, default=1000, help="Replica shuffles per observable."
     )
     return parser.parse_args(argv)
 
@@ -357,7 +401,9 @@ def main(argv: list[str] | None = None) -> int:
         arms["Current A"],
         arms["Current B"],
         z_limit=args.z_limit,
-        jsd_factor=args.jsd_factor,
+        p_limit=args.p_limit,
+        permutations=args.permutations,
+        seed=args.seed,
     )
     report["arguments"] = vars(args)
 
@@ -368,9 +414,9 @@ def main(argv: list[str] | None = None) -> int:
 
     for view, r in report["z"].items():
         print(f"z   {view:<24} {r['z']:>7.2f}  {'pass' if r['passed'] else 'FAIL'}")
-    for name, r in report["jsd"].items():
+    for name, r in report["divergence"].items():
         print(
-            f"JSD {name:<24} {r['fast_vs_current']:.2e} vs limit {r['limit']:.2e}  "
+            f"divergence {name:<17} {r['fast_vs_current']:.2e}  p = {r['p']:.3f}  "
             f"{'pass' if r['passed'] else 'FAIL'}"
         )
     print("PASSED" if report["passed"] else "FAILED")

@@ -116,6 +116,11 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
    `NM_TO_ANG * energy_to_kjmol`, because a replayed graph has no autograd to derive it. It is the one exception to
    CLAUDE.md's derived-conversion rule, and the check in decision 4 and the tests cover it.
 9. **The gas constant is `units.R_KJMOL`** (proposed), per CLAUDE.md. See finding 4.
+10. **The divergence check is a replica permutation test** (your decision, after the T10 review): whole replicas
+    are shuffled among the three arms, and an observable passes if its p-value exceeds 0.01 (1000 seeded shuffles).
+    Rejected: the planned "at most twice the current-against-current divergence", which a correct fast path failed
+    in 5-30 % of synthetic full-size runs (32 replicas, 800 frames) per slowly mixing observable, as one noisy
+    divergence set the limit; the permutation test failed about 1 % in the same runs.
 
 ## L. Integrator
 
@@ -326,8 +331,8 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
 - **Done:** on synthetic samples the comparison passes for equal distributions and fails for a mean shifted by one
   standard deviation; `--help` works without mlcg; a short CUDA run writes its report.
 - **Risks:** correlated frames counted as independent → errors come from per-replica means,
-  `test_errors_use_replicas`; a fixed threshold that two current-path runs would fail → the current-against-current
-  baseline, `test_baseline_sets_the_threshold`; a chain that blows up → raise on non-finite positions.
+  `test_errors_use_replicas`; a fixed threshold that two current-path runs would fail → a replica permutation
+  test (Decision 10), `test_divergence_is_judged_against_replica_shuffles`; a chain that blows up → raise on non-finite positions.
 
 1. Run three arms from the same starting structures: current path with seeds `s` and `s + 1`, fast path with `s + 2`.
    Defaults: 32 replicas, 500,000 steps, a frame every 500 steps, first 20 % discarded. By issue #5's table one
@@ -336,8 +341,9 @@ The run order is L3 G3 G4 M2 T8 T9 T10 Z4 Z5.
    backbone phi and psi.
 3. Scalars: `z = |mean_fast - mean_current| / sqrt(se_fast^2 + se_current^2)`, with standard errors over per-replica
    means and both current arms pooled. Pass: `z < 4`.
-4. Distributions, phi and psi included: Jensen-Shannon divergence on shared bins between fast and pooled current. Pass:
-   at most twice the divergence between the two current arms.
+4. Distributions, phi and psi included: Jensen-Shannon divergence on shared bins between fast and pooled current,
+   judged by shuffling whole replicas among the three arms (1000 seeded shuffles). Pass: p > 0.01 (Decision 10;
+   the planned "at most twice the current-against-current divergence" failed correct runs too often).
 5. Keep the statistics in functions over arrays, so the tests need neither mlcg nor a GPU. Write a JSON report and a
    PNG with the histograms to `--output`, which is required, and exit 1 if any observable fails.
 

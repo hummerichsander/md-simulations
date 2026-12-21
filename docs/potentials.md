@@ -419,11 +419,15 @@ and `--seed + 1`, `fast_forces=True` with `--seed + 2`; `--steps` (500,000) step
 the first `--discard` (0.2) dropped. Per frame: potential energy, radius of gyration, first-to-last CA distance,
 kinetic temperature, phi and psi. A scalar (and the mean cosine and sine of phi and psi over residues) passes at
 `z < --z-limit` (4), with `z = |mean_fast - mean_current| / sqrt(se_fast^2 + se_current^2)` and the errors taken over
-per-replica means, both current arms pooled. An observable's distribution passes if the Jensen-Shannon divergence
-between the fast arm and the pooled current arms, on shared bins, is at most `--jsd-factor` (2) times that between
-the two current arms. `--output` (required) gets `report.json` and `histograms.png`; the exit code is 1 if anything
+per-replica means, both current arms pooled. An observable's distribution is judged by the Jensen-Shannon divergence
+between the fast arm and the pooled current arms, on shared bins, in a replica permutation test: whole replicas are
+shuffled among the three arms `--permutations` (1000) times, seeded by `--seed`, and the observable passes if the
+p-value, the share of shuffles that diverge at least as much, exceeds `--p-limit` (0.01). Shuffling replicas rather
+than frames keeps each chain's correlation in the null distribution; a fixed multiple of the current-against-current
+divergence failed slowly mixing observables of a correct fast path in up to 30 % of synthetic runs. The report
+records the divergence, p-value and number of shuffles per observable. `--output` (required) gets `report.json` and `histograms.png`; the exit code is 1 if anything
 fails, and a non-finite position raises. The statistics are plain functions over arrays (`compare`, `z_score`,
-`jensen_shannon`), tested without mlcg or a GPU.
+`jensen_shannon`, `permutation_test`), tested without mlcg or a GPU.
 
 
 
