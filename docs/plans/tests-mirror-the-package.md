@@ -234,7 +234,7 @@ Today `core/` is covered by four thematic files; six of its ten modules have non
 6. `tests/core/conftest.py`: `argon_system` (50 particles, no solvent) and `simulation`, session-scoped, replacing
    the per-test builds.
 
-### C21. core/remd/ gets three files and loses its simulations (sonnet + review) — real data
+### C21. core/remd/ gets three files and loses its simulations (sonnet + review) — real data — **done**
 
 - **Touches:** new `tests/core/remd/test_driver.py`, `test_exchange.py`, `test_io.py`, new `tests/core/remd/conftest.py`,
   new `tests/core/remd/__init__.py`; deletes `tests/test_replica_exchange.py` (627, 26 tests, 48 s).

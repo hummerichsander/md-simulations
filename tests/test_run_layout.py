@@ -9,15 +9,34 @@ from md_simulations.cgschnet.dataset import _run_constraints, _run_temperature
 from md_simulations.cgschnet.engine import _replica_suffix
 from md_simulations.cgschnet.masses import MassConvention
 from md_simulations.config import CGSchNetConfig
+from md_simulations.config.base import AmberConfig
 from md_simulations.core.forces import FORCES_FILE
 from md_simulations.core.summary import write_gromacs_native_summary
 from md_simulations.engines import build_engine
 from md_simulations.run_layout import RunLayout
 
-from .test_replica_exchange import _config as _remd_config
-from .test_replica_exchange import _engine as _remd_engine
 from .test_tracking import ArgonEngine
 from .test_tracking import _config as _md_config
+
+
+def _remd_config(**rex) -> AmberConfig:
+    """Build a tiny T-REMD config: 40 steps, a frame every 4, an exchange every 8."""
+    block = dict(
+        temperatures=[300.0, 400.0, 550.0], exchange_interval=8, seed=1, checkpoint_interval=16
+    )
+    return _md_config(
+        output_subdir="argon/pair_remd",
+        num_steps=40,
+        output_freq=4,
+        report_interval=4,
+        temperature=300.0,
+        replica_exchange=block | rex,
+    )
+
+
+def _remd_engine(tmp_path: Path, config: AmberConfig) -> ArgonEngine:
+    """Make the argon engine for a T-REMD config."""
+    return ArgonEngine(config, tmp_path, logging.getLogger("test"))
 
 
 def _artifacts(run_dir: Path) -> list[Path]:
@@ -145,10 +164,10 @@ def test_openmm_facts_round_trip(tmp_path: Path) -> None:
 
 def test_remd_facts_temperature(tmp_path: Path) -> None:
     """A REMD run's facts hold the target temperature, the bottom of the ladder."""
-    root = _remd_engine(tmp_path).run()
+    root = _remd_engine(tmp_path, _remd_config()).run()
     facts = RunLayout(root).read_facts()
     assert facts is not None
-    assert facts["temperature"] == _remd_config().replica_exchange.temperatures[0] == 300.0
+    assert facts["temperature"] == 300.0
     assert _run_temperature(root) == 300.0
 
 
