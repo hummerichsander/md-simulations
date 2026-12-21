@@ -143,6 +143,13 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    whole-suite budget is the number that matters. So the ceiling is 15 s, the shape rule is one *boundary* per
    test rather than one `subprocess.run`, and `test_import_order_is_free` keeps its two concurrent subprocesses.
    Z20 records the measured wall time against this ceiling; it does not re-tighten it.
+10. **Two invariants C20 deleted are owed to K20 and E20** (your decision, from C20's review): the old
+   `tests/test_freezing.py` also asserted `FrozenAtomsConfig`'s selection rule (names or indices, never both or
+   neither) and that `Engine.build()` applies `config.frozen_atoms` while `build_system()` leaves the system
+   alone. Both belong to another module's file under the mirror rule, so deleting them from the core file was
+   right — but neither is asserted anywhere in the suite until its owner lands, and a zero is a defect
+   (decision 7). K20 owns the first in `tests/config/test_base.py`, E20 the second in
+   `tests/engines/test_base.py`; both Done lines name them, and neither ticket is done without them.
 
 ## H. Harness
 
@@ -276,6 +283,9 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 - **Done:** `tracking.py` is tested in one file of at most 8 tests, not 32 across two; `preflight.py` keeps its
   parse and check contracts in 8; `_extras.py` and `forcefields/__init__.py` have a file for the first time;
   `config/base.py` owns every config-validation test, including the `replica_exchange` cases C21 released.
+  `tests/config/test_base.py` **must** assert `FrozenAtomsConfig`'s selection rule — names or indices, never both
+  and never neither (and no repeated index) — the assertion C20 deleted with the old `tests/test_freezing.py`
+  (decision 10). It is not optional and the ticket is not done without it.
 - **Risks:** `select_tracker`'s precedence (flag > workspace > csv) is three branches and one of them is the
   default → `test_select_tracker_precedence`; a plugin that raises `ImportError` must become `TrackerError`, not
   propagate → `test_broken_plugin_is_a_tracker_error`; `run_layout` names files other modules read back →
@@ -339,7 +349,10 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 - **Read:** `docs/engines.md`; `CLAUDE.md` § Project shape (`engines/`).
 - **Check:** `.venv/bin/python -m pytest -q tests/engines` (under 15 s).
 - **Done:** nine files; seven engines that had no file have one; `build_engine`'s dispatch is tested once, in
-  `test_init.py`.
+  `test_init.py`. `tests/engines/test_base.py` **must** assert that `Engine.build()` applies
+  `config.frozen_atoms` (`engines/base.py:62-65`) while `build_system()` leaves the masses alone — the assertion
+  C20 deleted with the old `tests/test_freezing.py` (decision 10). It is not optional and the ticket is not done
+  without it.
 - **Risks:** an engine that needs a force field or a `.gro`/`.top` on disk → build the smallest input in
   `tests/engines/conftest.py` from `ala3_pdb`, and skip (never pass) where a file is genuinely unavailable;
   `scoring_system` must build a non-periodic system with no added atoms → one test per engine that implements it,
