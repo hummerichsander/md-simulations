@@ -272,7 +272,7 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 
 ## K. Top level and the CLI
 
-### K20. The top-level modules get one file each (sonnet + review) — code
+### K20. The top-level modules get one file each (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/test_tracking.py` (replacing `tests/test_tracking.py` 300 and
   `tests/test_csv_tracker.py` 286), `tests/test_run_layout.py` (rewritten from 190),

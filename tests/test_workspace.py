@@ -28,18 +28,22 @@ def _write(root: Path, **fields) -> Path:
     return path
 
 
-def test_finds_descriptor_by_walking_up(tmp_path: Path) -> None:
-    """A nested start directory finds the descriptor above it."""
-    _write(tmp_path, site="gpu04")
-    nested = tmp_path / "a" / "b"
+def test_descriptor_is_found_by_walking_up_and_stops_at_the_git_root(tmp_path: Path) -> None:
+    """A nested start directory finds the descriptor above it, but not one above the git root."""
+    _write(tmp_path, site="outside")
+    repo = tmp_path / "repo"
+    nested = repo / "a" / "b"
     nested.mkdir(parents=True)
+    (repo / ".git").mkdir()
+    with pytest.raises(WorkspaceNotFound):
+        load_workspace(nested)
+
+    _write(repo, site="inside")
     ws = load_workspace(nested)
-    assert ws.root == tmp_path.resolve()
-    assert ws.site == "gpu04"
-    assert ws.config_dir == Path("configs")
+    assert (ws.root, ws.site) == (repo.resolve(), "inside")
 
 
-def test_env_overrides_walk(tmp_path: Path, monkeypatch) -> None:
+def test_env_variable_wins_over_the_walk(tmp_path: Path, monkeypatch) -> None:
     """MD_WORKSPACE wins over the walk, as a directory or as the file itself."""
     _write(tmp_path / "near", site="near")
     far = _write(tmp_path / "far", site="far")
@@ -47,36 +51,10 @@ def test_env_overrides_walk(tmp_path: Path, monkeypatch) -> None:
     assert load_workspace(tmp_path / "near").site == "far"
     monkeypatch.setenv("MD_WORKSPACE", str(far))
     assert load_workspace(tmp_path / "near").site == "far"
-    monkeypatch.setenv("MD_WORKSPACE", str(tmp_path / "nothing"))
-    with pytest.raises(WorkspaceNotFound):
-        load_workspace(tmp_path / "near")
 
 
-def test_missing_descriptor_lists_searched(tmp_path: Path) -> None:
-    """A missing descriptor raises with every directory that was searched."""
-    (tmp_path / ".git").mkdir()
-    nested = tmp_path / "a"
-    nested.mkdir()
-    with pytest.raises(WorkspaceNotFound) as info:
-        load_workspace(nested)
-    assert info.value.searched == [nested.resolve(), tmp_path.resolve()]
-    assert str(nested.resolve()) in str(info.value)
-
-
-def test_walk_stops_at_git_root(tmp_path: Path) -> None:
-    """A descriptor above the git root is not picked up."""
-    _write(tmp_path, site="outside")
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    with pytest.raises(WorkspaceNotFound) as info:
-        load_workspace(repo)
-    assert tmp_path.resolve() not in info.value.searched
-    _write(repo, site="inside")
-    assert load_workspace(repo).site == "inside"
-
-
-def test_relative_paths_resolve_against_descriptor(tmp_path: Path, monkeypatch) -> None:
-    """Relative config_dir and data_root resolve against the descriptor, not the cwd."""
+def test_relative_paths_resolve_against_the_descriptor(tmp_path: Path, monkeypatch) -> None:
+    """Relative config_dir and data_root resolve against the descriptor, not the cwd, and the root is not serialised."""
     root = tmp_path / "lab"
     _write(root, config_dir="cfg", data_root="./data")
     elsewhere = tmp_path / "elsewhere"
@@ -86,10 +64,17 @@ def test_relative_paths_resolve_against_descriptor(tmp_path: Path, monkeypatch) 
     assert ws.resolved_config_dir() == root.resolve() / "cfg"
     assert ws.resolved_data_root() == root.resolve() / "data"
     assert ws.resolve("/abs/x") == Path("/abs/x")
+    assert "root" not in ws.model_dump()
+    assert (Workspace(root=root).config_dir, Workspace(root=root).tracker) == (
+        Path("configs"),
+        "csv",
+    )
 
 
-def test_interpolation_default_and_env(tmp_path: Path, monkeypatch) -> None:
-    """${MD_DATA_ROOT:-./data} takes the environment value, else the default."""
+def test_interpolation_takes_the_environment_then_the_default_and_is_not_a_shell(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """${MD_DATA_ROOT:-./data} takes the environment value, else the default; commands and bare $VAR are left alone."""
     _write(tmp_path, data_root="${MD_DATA_ROOT:-./data}")
     assert load_workspace(tmp_path).resolved_data_root() == tmp_path.resolve() / "data"
     monkeypatch.setenv("MD_DATA_ROOT", "/shared/data")
@@ -97,30 +82,12 @@ def test_interpolation_default_and_env(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("MD_DATA_ROOT", "")
     assert load_workspace(tmp_path).resolved_data_root() == tmp_path.resolve() / "data"
 
-
-def test_unset_interpolation(tmp_path: Path, monkeypatch) -> None:
-    """A variable with no value and no default is an error, never an empty path."""
-    monkeypatch.delenv("MD_NOPE", raising=False)
-    _write(tmp_path, data_root="${MD_NOPE}/data")
-    with pytest.raises(WorkspaceError, match="MD_NOPE"):
-        load_workspace(tmp_path)
-
-
-def test_expand_is_not_a_shell(monkeypatch) -> None:
-    """Only ${VAR} and ${VAR:-default} are interpreted; commands and bare $VAR are left alone."""
     monkeypatch.setenv("MD_X", "x")
     assert _expand("$(echo hi)/$MD_X/${MD_X}/${MD_Y:-}") == "$(echo hi)/$MD_X/x/"
 
 
-def test_unknown_field_rejected(tmp_path: Path) -> None:
-    """A misspelt descriptor field is an error, not silently ignored."""
-    _write(tmp_path, datadir="x")
-    with pytest.raises(WorkspaceError, match="datadir"):
-        load_workspace(tmp_path)
-
-
-def test_site_profile(tmp_path: Path) -> None:
-    """The site profile loads from sites/<site>.yaml with defaults filled in."""
+def test_site_profile_loads_with_defaults_filled_in(tmp_path: Path) -> None:
+    """The site profile loads from sites/<site>.yaml; a missing key takes its default."""
     _write(tmp_path, site="gpu04")
     (tmp_path / "sites").mkdir()
     (tmp_path / "sites" / "gpu04.yaml").write_text(
@@ -132,19 +99,8 @@ def test_site_profile(tmp_path: Path) -> None:
     assert site.slurm_output == "./slurm/output"
 
 
-def test_unknown_site(tmp_path: Path) -> None:
-    """A site with no profile file names the sites/ directory that was searched."""
-    _write(tmp_path, site="nowhere")
-    ws = load_workspace(tmp_path)
-    with pytest.raises(WorkspaceError, match="nowhere") as info:
-        ws.load_site()
-    assert str(tmp_path.resolve() / "sites") in str(info.value)
-    with pytest.raises(WorkspaceError, match="No site set"):
-        Workspace(root=tmp_path).load_site()
-
-
-def test_configs_listing(tmp_path: Path) -> None:
-    """configs() is sorted and skips generated/."""
+def test_configs_are_sorted_and_skip_generated(tmp_path: Path) -> None:
+    """configs() lists the YAML files under config_dir in order and leaves out generated/."""
     _write(tmp_path)
     cfg = tmp_path / "configs"
     (cfg / "generated").mkdir(parents=True)
@@ -159,17 +115,42 @@ def test_configs_listing(tmp_path: Path) -> None:
     ]
 
 
-def test_root_not_serialised(tmp_path: Path) -> None:
-    """The descriptor's directory is not part of its YAML form."""
-    assert "root" not in Workspace(root=tmp_path).model_dump()
+def test_a_missing_descriptor_site_or_config_dir_raises(tmp_path: Path, monkeypatch) -> None:
+    """A missing descriptor lists where it looked; an unknown site, an unsafe site name and a missing config_dir are errors."""
+    (tmp_path / ".git").mkdir()
+    nested = tmp_path / "a"
+    nested.mkdir()
+    with pytest.raises(WorkspaceNotFound) as info:
+        load_workspace(nested)
+    assert info.value.searched == [nested.resolve(), tmp_path.resolve()]
+    assert str(nested.resolve()) in str(info.value)
+    monkeypatch.setenv("MD_WORKSPACE", str(tmp_path / "nothing"))
+    with pytest.raises(WorkspaceNotFound):
+        load_workspace(nested)
+
+    ws = Workspace(root=tmp_path, site="nowhere")
+    with pytest.raises(WorkspaceError, match="nowhere") as info:
+        ws.load_site()
+    assert str(tmp_path / "sites") in str(info.value)
+    with pytest.raises(WorkspaceError, match="No site set"):
+        Workspace(root=tmp_path).load_site()
+    with pytest.raises(WorkspaceError, match="Invalid site name"):
+        Workspace(root=tmp_path, site="../x").load_site()
+    with pytest.raises(WorkspaceError, match="does not exist"):
+        ws.configs()
 
 
-def test_tracker_defaults_to_csv_and_run_store_is_rejected(tmp_path: Path) -> None:
-    """``tracker`` defaults to csv; the removed ``run_store`` key is an unknown key."""
-    _write(tmp_path, site="x")
-    assert load_workspace(tmp_path).tracker == "csv"
-    _write(tmp_path, tracker="beamtime")
-    assert load_workspace(tmp_path).tracker == "beamtime"
-    _write(tmp_path, run_store="beamtime")
-    with pytest.raises(WorkspaceError, match="run_store"):
-        load_workspace(tmp_path)
+def test_an_invalid_descriptor_raises(tmp_path: Path, monkeypatch) -> None:
+    """An unset variable, a misspelt or removed field, a set root and a non-mapping are errors, never silently ignored."""
+    monkeypatch.delenv("MD_NOPE", raising=False)
+    cases = {
+        "data_root: ${MD_NOPE}/data\n": "MD_NOPE",
+        "datadir: x\n": "datadir",
+        "run_store: beamtime\n": "run_store",
+        "root: /x\n": "own directory",
+        "- a\n": "YAML mapping",
+    }
+    for text, message in cases.items():
+        (tmp_path / "md-workspace.yaml").write_text(text)
+        with pytest.raises(WorkspaceError, match=message):
+            load_workspace(tmp_path)

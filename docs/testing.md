@@ -9,7 +9,8 @@ is tested by the file that bears its name, `tests/<same path>/test_<name>.py`, a
 are fine, because test modules are imported by their full name (`tests.core.remd.test_driver`) and pytest keeps its
 default import mode. A test that fits no module's file means the seam is in the wrong place.
 
-Every module with behaviour of its own has such a file, so no module is at zero. One file per module, not per class:
+Every module with behaviour of its own has such a file, so no module is at zero. A private module drops its
+leading underscore: `_extras.py` is tested by `test_extras.py`. One file per module, not per class:
 `core/remd/driver.py` gets one file although it holds several public names.
 
 ## Three slots, four to eight tests
@@ -32,7 +33,8 @@ counterpart, or the behaviour of an `examples/` script; those belong in a benchm
   the whole tree uses: `sample_configs`, `write_yaml`, `cg_mapping_file`, `data_root` and `ala3_pdb`.
 - A test file never imports another test file. Machinery that is not a fixture is a support module without the
   `test_` prefix, imported relatively: `torch_potentials/native/parity.py`, `torch_potentials/traj_util.py`,
-  `cgschnet/fakes.py`, `core/langevin_reference.py`.
+  `cgschnet/fakes.py`, `core/langevin_reference.py`, `argon.py` (a two-argon OpenMM engine for tests that need a
+  finished run).
 - Some invariants return a plausible wrong number instead of raising; those keep their test even where the rules
   above would cut it, and the test says in one line why it exists.
 
@@ -67,7 +69,7 @@ validate the repository's own configuration. The first lists the source modules 
 comm -23 \
   <( (cd src/md_simulations && find . -name '*.py' ! -name '__init__.py' ! -name '__main__.py' \
         ! -path './prep/_vendor/*' ! -path './torch_potentials/interop.py' \
-      | sed -E 's|^\./(.*/)?([^/]+)\.py$|\1test_\2.py|'; \
+      | sed -E 's|^\./(.*/)?_?([^/]+)\.py$|\1test_\2.py|'; \
       printf '%s\n' engines/test_init.py forcefields/test_init.py \
         torch_potentials/native/expressions/test_init.py) | sort) \
   <( (cd tests && find . -name 'test_*.py' | sed 's|^\./||') | sort)

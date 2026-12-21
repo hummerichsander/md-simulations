@@ -1,300 +1,262 @@
 import csv
 import json
-import logging
 from pathlib import Path
+from types import SimpleNamespace
 
-import openmm
-import openmm.app as app
-import openmm.unit as unit
 import pytest
-from openmm import Vec3
 
-from md_simulations.config.base import AmberConfig, CGSchNetConfig
-from md_simulations.core.thermo import SpeedClock, degrees_of_freedom, state_metrics
-from md_simulations.engines.base import BuiltSystem, OpenMMEngine
-from md_simulations.tracking import CsvTracker, TrackerError, open_runs, select_tracker
+import md_simulations.tracking as tracking
+from md_simulations.tracking import (
+    CsvRun,
+    CsvTracker,
+    TrackedRun,
+    Tracker,
+    TrackerError,
+    load_tracker,
+    open_runs,
+    record_outputs,
+    select_tracker,
+)
 
-
-def _argon_pair() -> BuiltSystem:
-    """Build a 2-particle harmonic system without data files."""
-    topology = app.Topology()
-    residue = topology.addResidue("AR2", topology.addChain())
-    argon = app.Element.getBySymbol("Ar")
-    topology.addAtom("A1", argon, residue)
-    topology.addAtom("A2", argon, residue)
-
-    system = openmm.System()
-    system.addParticle(39.948)
-    system.addParticle(39.948)
-    bond = openmm.HarmonicBondForce()
-    bond.addBond(0, 1, 0.2, 1000.0)
-    system.addForce(bond)
-    positions = [Vec3(0, 0, 0), Vec3(0.2, 0, 0)] * unit.nanometer
-    return BuiltSystem(topology=topology, system=system, positions=positions)
+from .argon import argon_config
 
 
-class ArgonEngine(OpenMMEngine):
-    """OpenMM engine on the argon pair."""
+class FakeRun(TrackedRun):
+    """Run that remembers its final status."""
 
-    def build_system(self) -> BuiltSystem:
-        """Build the argon pair."""
-        return _argon_pair()
+    status = "running"
+
+    @property
+    def id(self) -> str:
+        """Fixed id."""
+        return "fake"
+
+    @property
+    def name(self) -> str:
+        """Fixed name."""
+        return "fake"
+
+    def log(self, values: dict[str, float], *, step: int) -> None:
+        """Ignore the values."""
+
+    def event(self, message: str, **fields: object) -> None:
+        """Ignore the event."""
+
+    def artifact(self, path: Path) -> None:
+        """Ignore the file."""
+
+    def finish(self, status="finished") -> None:
+        """Remember the status."""
+        self.status = status
 
 
-class BrokenEngine(OpenMMEngine):
-    """OpenMM engine whose system cannot be built."""
-
-    def build_system(self) -> BuiltSystem:
-        """Fail to build."""
-        raise RuntimeError("no system")
+class MineTracker(CsvTracker):
+    """Tracker registered under an entry point."""
 
 
-def _config(**kwargs) -> AmberConfig:
-    """Build a tiny AMBER config."""
-    fields = dict(
-        system="argon",
-        output_subdir="argon/pair_300K",
-        input_pdb="a.pdb",
-        num_steps=10,
-        output_freq=2,
-        report_interval=2,
-    )
-    return AmberConfig(**(fields | kwargs))
+def metrics(run_dir: Path) -> list[list[str]]:
+    """Read ``metrics.csv`` of a run directory, header included."""
+    with (run_dir / "metrics.csv").open(newline="") as f:
+        return list(csv.reader(f))
 
 
-def _info(run_dir: Path) -> dict:
-    """Read the ``run.json`` of a run directory."""
+def state(run_dir: Path) -> dict:
+    """Read ``run.json`` of a run directory."""
     return json.loads((run_dir / "run.json").read_text())
 
 
-def _metrics(run_dir: Path) -> list[tuple[int, str, float]]:
-    """Read the ``step,key,value`` rows of a run directory."""
-    with (run_dir / "metrics.csv").open() as f:
-        rows = list(csv.reader(f))
-    assert rows[0] == ["step", "key", "value"]
-    return [(int(step), key, float(value)) for step, key, value in rows[1:]]
-
-
-def _runs(root: Path) -> list[Path]:
-    """List the run directories below ``<root>/tracking``."""
-    return sorted(path.parent for path in (root / "tracking").glob("*/run.json"))
-
-
-def test_tracking_location_defaults() -> None:
-    """A run goes into the system's group, named after its output folder."""
-    config = _config()
-    assert config.tracking_group == "argon"
-    assert config.tracking_name == "pair_300K"
-
-    replica = _config(tracking={"group": "argon/pair_300K", "name": "r03"})
-    assert replica.tracking_group == "argon/pair_300K"
-    assert replica.tracking_name == "r03"
-
-
-def test_openmm_engine_logs_one_run(tmp_path: Path) -> None:
-    """An OpenMM simulation is one finished run with energies, its config and its outputs."""
-    root = ArgonEngine(_config(), tmp_path / "data", logging.getLogger("test")).run()
-
-    (run_dir,) = _runs(root)
-    assert run_dir == root / "tracking/pair_300K"
-    info = _info(run_dir)
-    assert (info["name"], info["group"], info["status"], info["tags"]) == (
-        "pair_300K",
-        "argon",
-        "finished",
-        ["amber"],
+def start(tmp_path: Path, name: str = "run") -> CsvRun:
+    """Start one CSV run under ``tmp_path``."""
+    return CsvTracker().start(
+        root=tmp_path, group="g/s", name=name, tags=["amber"], config={"a": 1}
     )
-    assert info["config"]["output_dir"] == str(tmp_path / "data/argon/pair_300K")
-
-    rows = _metrics(run_dir)
-    assert [step for step, key, _ in rows if key == "energy/potential"] == [2, 4, 6, 8, 10]
-    assert all(value > 0 for _, key, value in rows if key == "temperature")
-    names = {Path(a).name for a in info["artifacts"]}
-    assert {"trajectory.dcd", "energies.csv", "final_structure.pdb"} <= names
 
 
-def test_failed_simulation_marks_run_failed(tmp_path: Path) -> None:
-    """An exception during the simulation ends the run as failed and propagates."""
-    config = _config()
-    with pytest.raises(RuntimeError, match="no system"):
-        BrokenEngine(config, tmp_path, logging.getLogger("test")).run()
-
-    (run_dir,) = _runs(config.output_dir(tmp_path))
-    assert _info(run_dir)["status"] == "failed"
+def entry_points(monkeypatch: pytest.MonkeyPatch, **loaded: object) -> None:
+    """Install fake ``md_simulations.trackers`` entry points that load the given objects."""
+    points = [SimpleNamespace(name=name, load=lambda obj=obj: obj) for name, obj in loaded.items()]
+    monkeypatch.setattr(tracking, "entry_points", lambda *, group: points)
 
 
-def test_replica_runs_form_a_group(tmp_path: Path) -> None:
-    """Batched replicas are runs ``r00, r01, ...`` in a group named after the output folder."""
-    config = CGSchNetConfig(
-        system="ala5",
-        output_subdir="alaX/ala5_CGSchNet_330K",
-        input_pdb="cg.pdb",
-        model_file="m.pt",
-        configurations_file="c.pt",
-        n_replicas=3,
-    )
-    runs = open_runs(CsvTracker(), config, tmp_path, names=["r00", "r01", "r02"])
-    for i, run in enumerate(runs):
-        with run:
-            run.log({"energy/potential": float(i)}, step=1)
-
-    run_dirs = _runs(tmp_path)
-    assert [_info(d)["name"] for d in run_dirs] == ["r00", "r01", "r02"]
-    for d in run_dirs:
-        info = _info(d)
-        assert info["group"] == "ala5/ala5_CGSchNet_330K"
-        assert info["status"] == "finished"
-        assert info["config"]["replica_index"] == int(info["name"][1:])
-        assert _metrics(d) == [(1, "energy/potential", float(info["name"][1:]))]
-
-
-def test_degrees_of_freedom() -> None:
-    """Constraints and a centre-of-mass remover each remove degrees of freedom."""
-    system = _argon_pair().system
-    assert degrees_of_freedom(system) == 6
-    system.addConstraint(0, 1, 0.2)
-    system.addForce(openmm.CMMotionRemover())
-    assert degrees_of_freedom(system) == 2
-
-
-def test_cgschnet_writer_logs_each_replica(tmp_path: Path) -> None:
-    """The CGSchNet trajectory writer logs every saved frame to its replica's run."""
-    import numpy as np
-
-    from md_simulations.cgschnet.engine import _IncrementalTrajectoryWriter
-
-    config = CGSchNetConfig(
-        system="ala5",
-        output_subdir="alaX/ala5_CGSchNet_330K",
-        input_pdb="cg.pdb",
-        model_file="m.pt",
-        configurations_file="c.pt",
-        n_replicas=2,
-    )
-    raw = tmp_path / "raw"
-    raw.mkdir()
-    np.save(raw / "sim_coords_0000.npy", np.zeros((2, 3, 4, 3)))
-    np.save(raw / "sim_potential_0000.npy", np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
-    np.save(raw / "sim_forces_0000.npy", np.ones((2, 3, 4, 3)))
-
-    runs = CsvTracker().start_group(
-        root=tmp_path,
-        group="ala5/ala5_CGSchNet_330K",
-        names=["r00", "r01"],
-        tags=[config.engine],
-        configs=[{}, {}],
-    )
-    writer = _IncrementalTrajectoryWriter(tmp_path, raw, "sim", 10, 1.0, 3, 2, runs)
-    writer.close()
-    for run in runs:
-        run.finish()
-
-    for d in _runs(tmp_path):
-        rows = _metrics(d)
-        potentials = [(step, value) for step, key, value in rows if key == "energy/potential"]
-        offset = 0.0 if _info(d)["name"] == "r00" else 3.0
-        assert potentials == [(10, offset + 1.0), (20, offset + 2.0), (30, offset + 3.0)]
-        # unit forces per Å are 10 kJ/mol/nm.
-        assert all(value == pytest.approx(10.0) for _, key, value in rows if key == "force/rms")
-
-
-def test_open_runs_without_names_opens_one_run(tmp_path: Path) -> None:
-    """No names: one run named after the config, in the config's group, with its engine as tag."""
-    config = CGSchNetConfig(
-        system="ala5",
-        output_subdir="alaX/ala5_CGSchNet_330K",
-        input_pdb="cg.pdb",
-        model_file="m.pt",
-        configurations_file="c.pt",
-    )
-    (run,) = open_runs(CsvTracker(), config, tmp_path)
-    with run:
+def test_interfaces_are_abstract_and_a_run_context_finishes_by_outcome() -> None:
+    """Neither interface instantiates; leaving a run's context ends it finished, or failed without hiding the error."""
+    for interface in (TrackedRun, Tracker):
+        with pytest.raises(TypeError):
+            interface()
+    with FakeRun() as run:
         pass
-    (run_dir,) = _runs(tmp_path)
-    info = _info(run_dir)
-    assert info["group"] == config.tracking_group
-    assert info["name"] == config.tracking_name
-    assert info["tags"] == [config.engine]
+    assert run.status == "finished"
+    with pytest.raises(KeyError), FakeRun() as run:
+        raise KeyError("boom")
+    assert run.status == "failed"
+
+
+def test_csv_run_writes_step_key_value_rows_and_run_json(tmp_path: Path) -> None:
+    """A run is a folder of ``metrics.csv`` and ``run.json`` holding what was logged, referenced and finished."""
+    run = start(tmp_path)
+    run_dir = tmp_path / "tracking" / "run"
+    assert metrics(run_dir) == [["step", "key", "value"]]
+    assert state(run_dir) | {"id": None, "started": None} == {
+        "id": None,
+        "name": "run",
+        "group": "g/s",
+        "tags": ["amber"],
+        "config": {"a": 1},
+        "status": "running",
+        "started": None,
+        "finished": None,
+        "artifacts": [],
+        "events": [],
+    }
+
+    run.log({"x": 1.0, "y": 2}, step=5)
+    run.event("restarted", reason="test")
+    present = tmp_path / "present.dcd"
+    present.write_text("x")
+    record_outputs(run, [present, tmp_path / "missing.dcd"])
+    run.finish("failed")
+    run.finish("finished")
+
+    assert metrics(run_dir)[1:] == [["5", "x", "1.0"], ["5", "y", "2.0"]]
+    info = state(run_dir)
+    assert (info["status"], info["id"]) == ("failed", run.id)
+    assert info["artifacts"] == [str(present.resolve())]
+    assert info["events"][0]["message"] == "restarted"
+    assert info["events"][0]["fields"] == {"reason": "test"}
+
+    again = start(tmp_path)
+    assert metrics(run_dir) == [["step", "key", "value"]]
+    assert state(run_dir)["id"] == again.id != run.id
+
+
+def test_resume_keeps_the_rows_up_to_the_checkpoint(tmp_path: Path) -> None:
+    """A resume drops what a killed attempt logged after the checkpoint, torn rows included, and the same run goes on."""
+    tracker = CsvTracker()
+    runs = tracker.start_group(
+        root=tmp_path, group="g/s", names=["T300", "T310"], tags=["a"], configs=[{}, {}]
+    )
+    for run in runs:
+        for step in (10, 20, 30):
+            run.log({"x": float(step)}, step=step)
+    runs[0].finish("failed")
+    with (tmp_path / "tracking/T310/metrics.csv").open("a") as f:
+        f.write("7,x")
+    ids = [run.id for run in runs]
+
+    resumed = tracker.resume_group(
+        root=tmp_path,
+        group="g/s",
+        names=["T300", "T310", "T320"],
+        ids=[*ids, "f" * 32],
+        tags=["b"],
+        configs=[{"new": 0}, {"new": 1}, {"new": 2}],
+        step=20,
+    )
+    for run in resumed:
+        run.log({"x": 25.0}, step=25)
+
+    assert [run.id for run in resumed[:2]] == ids
+    assert resumed[2].id != "f" * 32
+    for name in ("T300", "T310"):
+        assert metrics(tmp_path / "tracking" / name)[1:] == [
+            ["10", "x", "10.0"],
+            ["20", "x", "20.0"],
+            ["25", "x", "25.0"],
+        ]
+    assert metrics(tmp_path / "tracking/T320")[1:] == [["25", "x", "25.0"]]
+    info = state(tmp_path / "tracking/T300")
+    assert (info["status"], info["finished"], info["tags"], info["config"]) == (
+        "running",
+        None,
+        ["b"],
+        {"new": 0},
+    )
+
+
+def test_load_tracker_finds_csv_and_entry_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``csv`` is built in; any other name comes from the ``md_simulations.trackers`` entry points."""
+    assert type(load_tracker("csv")) is CsvTracker
+    entry_points(monkeypatch, mine=MineTracker)
+    assert isinstance(load_tracker("mine"), MineTracker)
+
+
+def test_select_tracker_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The flag beats the workspace, and the workspace beats the ``csv`` default."""
+    entry_points(monkeypatch, mine=MineTracker)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MD_WORKSPACE", raising=False)
+    assert type(select_tracker(None)) is CsvTracker
+
+    (tmp_path / "md-workspace.yaml").write_text("tracker: mine\n")
+    monkeypatch.setenv("MD_WORKSPACE", str(tmp_path))
+    assert isinstance(select_tracker(None), MineTracker)
+    assert type(select_tracker("csv")) is CsvTracker
+
+
+def test_open_runs_opens_one_run_or_a_replica_group(tmp_path: Path) -> None:
+    """No names: one run named after the config. Names: one run each in ``<group>/<name>``, resumable by id."""
+    config = argon_config()
+    (single,) = open_runs(CsvTracker(), config, tmp_path)
+    single.finish()
+    info = state(tmp_path / "tracking/pair_300K")
+    assert (info["group"], info["name"], info["tags"]) == ("argon", "pair_300K", ["amber"])
     assert info["config"]["output_dir"] == str(tmp_path.resolve())
     assert "replica_index" not in info["config"]
 
-
-def test_open_runs_resume_continues_the_group(tmp_path: Path) -> None:
-    """``resume`` hands the ids to ``resume_group``; unknown ids start new runs."""
-    config = CGSchNetConfig(
-        system="ala5",
-        output_subdir="alaX/ala5_CGSchNet_330K",
-        input_pdb="cg.pdb",
-        model_file="m.pt",
-        configurations_file="c.pt",
-        n_replicas=2,
-    )
     names = ["r00", "r01"]
-    first = open_runs(CsvTracker(), config, tmp_path, names=names)
-    for i, run in enumerate(first):
-        with run:
-            run.log({"k": 1.0}, step=1)
-            run.log({"k": 2.0}, step=5 + i)
-    ids = [run.id for run in first]
+    group = open_runs(CsvTracker(), config, tmp_path, names=names)
+    for run in group:
+        run.finish()
+    for i, name in enumerate(names):
+        info = state(tmp_path / "tracking" / name)
+        assert info["group"] == "argon/pair_300K"
+        assert info["config"]["replica_index"] == i
+
     resumed = open_runs(
-        CsvTracker(), config, tmp_path, names=names, resume={"ids": [ids[0], "gone"], "step": 3}
+        CsvTracker(),
+        config,
+        tmp_path,
+        names=names,
+        resume={"ids": [run.id for run in group], "step": 0},
     )
-    assert [run.name for run in resumed] == names
-    assert resumed[0].id == ids[0]
-    assert resumed[1].id != ids[1]
-    for run in resumed:
-        with run:
-            pass
+    assert [run.id for run in resumed] == [run.id for run in group]
 
 
-def test_select_tracker_defaults_to_csv(tmp_path: Path, monkeypatch) -> None:
-    """With no name and no workspace the tracker is the built-in ``csv``."""
-    monkeypatch.delenv("MD_WORKSPACE", raising=False)
-    monkeypatch.chdir(tmp_path)
-    assert isinstance(select_tracker(None), CsvTracker)
-    assert isinstance(select_tracker("csv"), CsvTracker)
+def test_misuse_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A non-number metric, ragged per-run lists, a resume without names and a bad entry point are errors."""
+    run = start(tmp_path)
+    with pytest.raises(TypeError, match="must be a number"):
+        run.log({"x": 1.0, "y": "high"}, step=1)
+    assert metrics(tmp_path / "tracking/run") == [["step", "key", "value"]]
+
+    with pytest.raises(ValueError, match="differ in length"):
+        CsvTracker().start_group(root=tmp_path, group="g", names=["a", "b"], tags=[], configs=[{}])
+    with pytest.raises(ValueError, match="resume needs names"):
+        open_runs(CsvTracker(), argon_config(), tmp_path, resume={"ids": [], "step": 0})
+
+    entry_points(monkeypatch, mine=MineTracker, bad=dict)
+    with pytest.raises(ValueError, match="csv, mine"):
+        load_tracker("nope")
+    with pytest.raises(TypeError, match="Tracker subclass"):
+        load_tracker("bad")
 
 
-def test_select_tracker_wraps_every_failure(tmp_path: Path, monkeypatch) -> None:
-    """An unknown name, an invalid workspace and a plugin's ``ImportError`` are all ``TrackerError``."""
-    from md_simulations import tracking
-
-    monkeypatch.delenv("MD_WORKSPACE", raising=False)
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(TrackerError, match="unknown tracker 'nope'"):
-        select_tracker("nope")
+def test_broken_plugin_is_a_tracker_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unknown name, an invalid workspace and a plugin's ``ImportError`` all surface as ``TrackerError``."""
 
     class Broken:
         name = "broken"
 
-        def load(self):
+        def load(self) -> None:
             raise ImportError("no module named beamtime_client")
 
     monkeypatch.setattr(tracking, "entry_points", lambda *, group: [Broken()])
     with pytest.raises(TrackerError, match="beamtime_client"):
         select_tracker("broken")
+    with pytest.raises(TrackerError, match="unknown tracker 'nope'"):
+        select_tracker("nope")
 
-    (tmp_path / ".git").mkdir()
     (tmp_path / "md-workspace.yaml").write_text("run_store: beamtime\n")
+    monkeypatch.setenv("MD_WORKSPACE", str(tmp_path))
     with pytest.raises(TrackerError, match="run_store"):
         select_tracker(None)
-
-
-def test_first_report_has_no_speed() -> None:
-    """The first tick of a clock has no previous report to measure a speed against."""
-    clock = SpeedClock()
-    first = state_metrics(1.0, 2.0, 3, clock, 0.0)
-    assert set(first) == {"energy/potential", "energy/kinetic", "energy/total", "temperature"}
-    assert first["energy/total"] == 3.0
-    assert clock.tick(2.0, now=clock.last[1] + 86.4) == pytest.approx(2.0)
-    assert state_metrics(1.0, 2.0, 3, None)["energy/total"] == 3.0
-    assert "speed/ns_per_day" not in state_metrics(1.0, 2.0, 3, None)
-
-
-def test_state_metrics_adds_speed_from_the_second_report() -> None:
-    """A clock that has ticked gives ``speed/ns_per_day``, in ns per wall-clock day."""
-    clock = SpeedClock()
-    assert clock.tick(0.0, now=100.0) is None
-    assert clock.tick(1.0, now=100.0) is None  # no wall-clock time passed
-    assert clock.tick(2.0, now=186.4) == pytest.approx(86.4 / 86.4)
-    assert "speed/ns_per_day" in state_metrics(1.0, 2.0, 3, clock, 3.0)
