@@ -15,7 +15,8 @@ def create_integrator(
     :param friction: Langevin friction coefficient in ps⁻¹.
     :param kind: ``"langevin"`` for :class:`openmm.LangevinIntegrator` (default) or
         ``"langevin_middle"`` for :class:`openmm.LangevinMiddleIntegrator` (the GROMACS-input path,
-        mimicking GROMACS ``sd``)."""
+        mimicking GROMACS ``sd``).
+    :raises ValueError: If *kind* is neither."""
     T = temperature * unit.kelvin
     gamma = friction / unit.picosecond
     dt = timestep * unit.picoseconds
@@ -24,3 +25,5 @@ def create_integrator(
             return openmm.LangevinIntegrator(T, gamma, dt)  # type: ignore[arg-type]
         case "langevin_middle":
             return openmm.LangevinMiddleIntegrator(T, gamma, dt)  # type: ignore[arg-type]
+        case _:
+            raise ValueError(f"unknown integrator kind {kind!r}")
