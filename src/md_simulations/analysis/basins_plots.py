@@ -23,7 +23,11 @@ def plot_basins(
     """Three diagnostic panels per temperature into one PDF: the CV trace with the cores marked,
     the 1-D free energy and the reverse-cumulative folded fraction.
 
-    :param f_max: Free-energy ceiling in kT for the FES panel."""
+    :param f_max: Free-energy ceiling in kT for the FES panel.
+    :raises ValueError: If *results* is empty."""
+    if not results:
+        raise ValueError("plot_basins needs at least one temperature result; got an empty list.")
+
     import matplotlib.pyplot as plt
 
     try:
@@ -82,7 +86,14 @@ def plot_basins(
 
 
 def plot_melting_curve(results: list[dict], fit: dict, out_file: Path) -> None:
-    """Folded fraction against temperature with the two-state fit overlaid."""
+    """Folded fraction against temperature with the two-state fit overlaid.
+
+    :raises ValueError: If *results* is empty."""
+    if not results:
+        raise ValueError(
+            "plot_melting_curve needs at least one temperature result; got an empty list."
+        )
+
     import matplotlib.pyplot as plt
 
     try:

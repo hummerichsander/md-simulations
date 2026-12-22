@@ -151,7 +151,7 @@ or `-175` sees a structure at `+175` as 350 degrees away instead of 10, and the 
 
 ## P. Plot guards
 
-### P30. plot_melting_curve and plot_basins raise on an empty result list (sonnet) — reproduced
+### P30. plot_melting_curve and plot_basins raise on an empty result list (sonnet) — reproduced — **done**
 
 - **Touches:** `src/md_simulations/analysis/basins_plots.py` (`plot_basins` docstring l. 23-26 and body before
   l. 27; `plot_melting_curve` docstring l. 85 and body before l. 86); `tests/analysis/test_basins_plots.py` (4 tests,

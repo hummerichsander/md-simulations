@@ -44,12 +44,18 @@ def test_plot_melting_curve_writes_a_pdf_with_and_without_a_fit(tmp_path, result
 
 
 def test_plot_basins_raises_on_an_empty_result_list(tmp_path):
-    """No temperatures means no rows to draw."""
-    with pytest.raises(ValueError):
-        plot_basins([], {}, tmp_path / "basins.pdf")
+    """An empty result list is refused by name before anything is drawn or written."""
+    out = tmp_path / "basins.pdf"
+    with pytest.raises(ValueError, match="at least one temperature"):
+        plot_basins([], {}, out)
+    assert not out.exists()
 
 
 def test_plot_melting_curve_raises_on_an_empty_result_list(tmp_path):
-    """No temperatures means no axis range to draw the fit over."""
-    with pytest.raises(ValueError):
-        plot_melting_curve([], {"t_m": 320.0, "delta_h": 60.0}, tmp_path / "melting.pdf")
+    """An empty result list raises whether or not the fit declined, and writes no figure."""
+    fits = {"declined": {"t_m": None, "delta_h": None}, "fitted": {"t_m": 320.0, "delta_h": 60.0}}
+    for name, fit in fits.items():
+        out = tmp_path / f"{name}.pdf"
+        with pytest.raises(ValueError, match="at least one temperature"):
+            plot_melting_curve([], fit, out)
+        assert not out.exists()
