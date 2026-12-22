@@ -195,7 +195,7 @@ def test_cache_entries_are_built_once_as_plain_tensors_in_either_mode() -> None:
 
 
 def test_pair_dtype_casts_only_the_pair_kernels_and_the_energy_stays_close(fixture_systems) -> None:
-    """``pair_dtype`` reaches the parameters of the pair kernels and nothing else; the float32 energy is within 4e-3 kJ/mol."""
+    """``pair_dtype`` reaches the parameters of the pair kernels and nothing else; the float32 energy is within 4e-3 kJ/mol and no further off 10 nm from the origin."""
     fixture = fixture_systems["ala2-amber14-obc2"]
     spec = system_spec(fixture.system)
     mixed = collate([spec], pair_dtype=torch.float32)
@@ -210,7 +210,14 @@ def test_pair_dtype_casts_only_the_pair_kernels_and_the_energy_stays_close(fixtu
     assert {"nonbonded", "custom_gb"} <= seen and seen - PAIR_KERNELS
 
     x = torch.tensor(fixture.conformers[0])
-    torch.testing.assert_close(energy(x, mixed), energy(x, collate([spec])), rtol=0, atol=4e-3)
+    double = collate([spec])
+    error = (energy(x, mixed) - energy(x, double)).abs()
+    torch.testing.assert_close(energy(x, mixed), energy(x, double), rtol=0, atol=4e-3)
+    # Distances come from the float64 positions, so moving the system 10 nm off the origin leaves the
+    # error where it was; casting the positions instead would raise it by orders of magnitude here.
+    far = x + torch.tensor([10.0, -10.0, 10.0], dtype=torch.float64)
+    far_error = (energy(far, mixed) - energy(far, double)).abs()
+    torch.testing.assert_close(far_error, error, rtol=0, atol=1e-9)
 
 
 def test_malformed_batches_raise() -> None:

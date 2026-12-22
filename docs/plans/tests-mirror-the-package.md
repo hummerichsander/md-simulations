@@ -252,6 +252,34 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    — in the full suite it is paid once and shared with `native/`. Trimming it would mean a per-name fixture, which
    decision 6 rules out. As with decision 9, Z20 records the measured number against the ceiling and does not
    re-tighten it.
+24. **Compiled-equals-eager stays on the vacuum fixture, and the GB compile gap is recorded, not closed** (your
+   decision, from N20's review): N20 moved that test from ala2 OBC2 to ala2 vacuum (20 s → 7 s), so `custom_gb` —
+   the costliest kernel — is compiled nowhere in the suite. The trade is accepted: `energy.py` compiles one
+   wrapper per collation group, so the compile path itself is kernel-independent; a compiler failure warns and
+   evaluates eagerly, which `test_only_compiler_failures_fall_back_to_eager` pins; and the full suite already
+   measures 121.7 s against the 120 s budget, which the OBC2 case would push towards 135 s. What is unchecked is
+   narrow and named in Z20's gap list: a kernel that compiles to a *wrong value* rather than failing would not be
+   caught for `custom_gb`.
+25. **Of the three gaps N20 names, one is restored, one is recorded and one is not a gap** (your decision, from
+   N20's review): (a) the deleted `test_awsem_beads_report_every_force` is not AWSEM parity — `native/
+   test_awsem.py` still asserts every bead force against OpenMM and the whole-system energy and forces through
+   the virtual sites. What is at zero is only `energy_terms` over a source-mapped system with virtual sites, and
+   it needs the `awsem` extra, which is not installed here, so writing it would hide it behind a permanent skip
+   (decision 17): Z20's gap list names it and N21 does not owe it. (b) Cutting the seven-fixture mixed-precision
+   error grid is what the plan asks for, and the raises and the `build_potential` routing are covered in
+   `native/test_potential.py` and `torch_potentials/test_build.py`; the one invariant there that returns a
+   plausible wrong number — the pair kernels take their distances from the float64 positions — is restored in the
+   review's commit as two lines of `test_batch.py`'s existing `pair_dtype` test (the mixed-against-double error
+   10 nm from the origin is the error at it, to 1e-9; casting the positions raises it by 3e-4), so the file stays
+   at eight tests. (c) The inference-mode check by cache-entry identity is the same invariant checked at its
+   mechanism instead of through the profiler, and is better, not weaker; the partial-group case it drops fails
+   loudly (an inference tensor cannot be saved for backward), so it is not an invariant that keeps its test.
+26. **The explicit-solvent `NotImplementedError` belongs to `test_build.py`** (your decision, from N20's review):
+   the raise is `build_potential`'s native-route guard in `torch_potentials/build.py` ("explicit solvent is
+   periodic and would be scored in vacuum"), not `NativePotential`'s, so under the mirror rule its home is that
+   module's raises table, where N20 put it beside the `_with_constraints` `ValueError` of decision 21. N20's
+   step 5 listed it in `test_potential.py`; the step was the inaccuracy and is corrected, as in decisions 14 and
+   18. `test_potential.py` holds its eight tests without it.
 
 ## H. Harness
 
@@ -800,8 +828,10 @@ rather than a result (finding 7).
    `tests/test_cli.py` and `tests/torch_potentials/native/parity.py`.
 2. Drop the `per-file-ignores` entries that no longer have a file.
 3. Record the measured wall time in `docs/testing.md`, with the per-area numbers, replacing the 255 s baseline.
-4. Report the gap list: any module that still has no file, with the reason, under decision 3, and the one
-   behaviour left deliberately untested: a missing AWSEM beta table (decision 17).
+4. Report the gap list: any module that still has no file, with the reason, under decision 3, and the behaviours
+   left deliberately untested: a missing AWSEM beta table (decision 17); `torch.compile` exercised on ala2 vacuum
+   only, so no `custom_gb` group is ever compiled (decision 24); and `energy_terms` over a source-mapped system
+   with virtual sites, which only AWSEM exercises and only with its extra installed (decision 25).
 5. Lift `make_config` to `tests/conftest.py` and delete the two copies in `tests/config/conftest.py` and
    `tests/engines/conftest.py` (decision 16), keeping the fuller docstring; add it to the root-fixture list in
    `docs/testing.md`.
