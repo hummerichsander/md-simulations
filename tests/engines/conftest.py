@@ -6,9 +6,8 @@ import openmm.app as app
 import openmm.unit as unit
 import pytest
 from openmm import Vec3
-from pydantic import TypeAdapter
 
-from md_simulations.config.base import AmberConfig, SimulationConfig
+from md_simulations.config.base import AmberConfig
 from md_simulations.engines.amber import AmberEngine
 
 LOG = logging.getLogger("test")
@@ -62,19 +61,6 @@ def _write_gro(
     lines += [_GRO_ATOM.format(i + 1, name, name, i + 1, *xyz) for i, xyz in enumerate(positions)]
     lines.append(f"{box:10.5f}{box:10.5f}{box:10.5f}\n")
     path.write_text("".join(lines))
-
-
-@pytest.fixture
-def make_config(sample_configs: dict[str, dict]) -> Callable[..., SimulationConfig]:
-    """Return a factory ``make(kind="amber", **fields)`` that validates a sample payload with overrides.
-
-    :return: The validated config of the engine the merged ``engine`` field names."""
-    adapter = TypeAdapter(SimulationConfig)
-
-    def make(kind: str = "amber", **fields) -> SimulationConfig:
-        return adapter.validate_python(sample_configs[kind] | fields)
-
-    return make
 
 
 @pytest.fixture

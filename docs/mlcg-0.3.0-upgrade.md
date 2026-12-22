@@ -156,8 +156,8 @@ and then should mostly be deleted.
   `optimize="auto"`.
 - Recommendation: **remove** the patch and both accelerated modes after the upgrade, keeping the
   plumbing only if benchmarking shows it beats `optimize_for_inference` on batched reweighting, which
-  is unlikely. The seven tests added in `tests/torch_potentials/test_cgschnet_potential.py` go with
-  them. Note those tests have never run under pytest (see below).
+  is unlikely. The seven `force_mode` tests added to the since-retired
+  `tests/torch_potentials/test_cgschnet_potential.py` go with them. Note those tests have never run under pytest (see below).
 
 ## Verified, and how to re-verify
 

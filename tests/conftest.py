@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import TypeAdapter
+
+from md_simulations.config.base import SimulationConfig
 
 # Minimal, self-contained config payloads (one per engine). Tests build configs
 # from these fixtures rather than depending on the shipped configs/ files.
@@ -64,6 +67,20 @@ SAMPLE_CONFIGS: dict[str, dict] = {
 def sample_configs() -> dict[str, dict]:
     """Return per-engine sample config payloads (deep-copied per test)."""
     return {k: dict(v) for k, v in SAMPLE_CONFIGS.items()}
+
+
+@pytest.fixture
+def make_config(sample_configs: dict[str, dict]) -> Callable[..., SimulationConfig]:
+    """Return a factory ``make(kind="amber", **fields)`` that validates a sample payload with overrides.
+
+    :param kind: The sample payload to start from, by engine name.
+    :return: The validated config of the engine the merged ``engine`` field names."""
+    adapter = TypeAdapter(SimulationConfig)
+
+    def make(kind: str = "amber", **fields) -> SimulationConfig:
+        return adapter.validate_python(sample_configs[kind] | fields)
+
+    return make
 
 
 @pytest.fixture

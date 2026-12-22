@@ -121,7 +121,8 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    `config/__init__.py`, `torch_potentials/__init__.py`, `native/__init__.py`, `calculators/__init__.py`,
    `sampling/__init__.py`, `prep/__init__.py`, `analysis/__init__.py`, `core/remd/__init__.py`. A package
    `__init__.py` with behaviour does get one, named `test_init.py`: `engines/__init__.py` (`build_engine`),
-   `forcefields/__init__.py` (`resolve_forcefield_files`), `expressions/__init__.py`.
+   `forcefields/__init__.py` (`resolve_forcefield_files`). `native/expressions/__init__.py` is 31 lines of re-exports and
+   joins the list of files without a test (Z20 settled it).
 4. **The layout is checked by two documented shell commands, not by a test** (proposed): `testing.md` forbids tests
    that validate the repo's own configuration, and a checker script would be new machinery in a repo whose shape is
    `src/ tests/ examples/ docs/`. The commands live in `docs/testing.md` § Checking the layout.
@@ -702,7 +703,7 @@ rather than a result (finding 7).
    `test_parity.py` and `test_terms.py`.
 5. `test_potential.py` (8): `NativePotential` satisfies `PotentialLike`; compiled equals eager (one case);
    `compile=True` raises on a second derivative, naming `compile=False`; only compiler failures fall back; the
-   inference cache is shared across modes; an explicit-solvent config raises.
+   inference cache is shared across modes (the explicit-solvent raise is `test_build.py`'s, decision 26).
 6. `test_geometry.py`, `test_registry.py`, `test_virtual_sites.py` (4–6 each): `norm`, `angle`, `dihedral` against
    hand-computed values and `take`'s `index_select`; `kernel_for` finds a kernel, two modules claiming one class
    raise, `register_kernel` adds one; virtual sites are placed where OpenMM places them and a system without them
@@ -753,7 +754,7 @@ rather than a result (finding 7).
   one table-driven test per feature family rather than one test per feature.
 
 1. `test_parser.py` (6): the grammar — literals, unary minus, precedence, calls, variables, and a syntax error
-   that raises naming the position.
+   that raises quoting the offending text.
 2. `test_compile.py` (8): a compiled expression equals a hand-computed value on a tensor; `select` evaluates both
    branches with `torch.where` and never calls `bool()`/`.item()`/`argmax`; an unknown function raises; a
    `Discrete*` function compiles to a table lookup; gradients flow.
@@ -831,7 +832,7 @@ rather than a result (finding 7).
 
 ## Z. Close
 
-### Z20. Docs, CLAUDE.md and the measured budget (sonnet) — code
+### Z20. Docs, CLAUDE.md and the measured budget (sonnet) — code — **done**
 
 - **Touches:** `docs/testing.md`, `docs/potentials.md` (l. 366, 706–708, 780), `docs/mlcg-0.3.0-upgrade.md`
   (l. 157), `docs/index.md`, `CLAUDE.md` (the test paths it names), `pyproject.toml` (`per-file-ignores`);

@@ -75,10 +75,16 @@ def _bead_pdb(tmp_path: Path, n_res: int = 2) -> Path:
     return path
 
 
-def test_bead_indices_follow_cg_order_not_all_atom_order() -> None:
-    """CG slot order is N, CA, CB, C, O while AMBER stores N, CA, C, O, CB."""
+def test_bead_indices_follow_cg_order_and_a_missing_bead_raises() -> None:
+    """CG slot order is N, CA, CB, C, O while AMBER stores N, CA, C, O, CB; a bead with no all-atom partner raises."""
     aa, cg = _topologies(n_res=2)
     assert bead_indices(aa, cg).tolist() == [0, 1, 4, 2, 3, 5, 6, 9, 7, 8]
+
+    extra = md.Topology()
+    residue = extra.add_residue("ALA", extra.add_chain(), resSeq=1)
+    extra.add_atom("ZZ", md.element.carbon, residue)
+    with pytest.raises(ValueError, match="matched"):
+        bead_indices(aa, extra)
 
 
 def test_frame_selection_takes_strides_and_explicit_indices(tmp_path: Path) -> None:
@@ -183,16 +189,6 @@ def test_a_run_without_facts_falls_back_to_its_summary_text(tmp_path: Path) -> N
     (tmp_path / "simulation_summary.txt").write_text("nothing here\n")
     assert dataset_module._run_temperature(tmp_path) is None
     assert dataset_module._run_constraints(tmp_path) is None
-
-
-def test_a_cg_bead_missing_from_the_all_atom_topology_raises() -> None:
-    """A bead with no all-atom atom of that name cannot be mapped."""
-    aa, _ = _topologies(n_res=2)
-    extra = md.Topology()
-    residue = extra.add_residue("ALA", extra.add_chain(), resSeq=1)
-    extra.add_atom("ZZ", md.element.carbon, residue)
-    with pytest.raises(ValueError, match="matched"):
-        bead_indices(aa, extra)
 
 
 def test_frame_selection_rejects_options_it_cannot_honour(tmp_path: Path) -> None:

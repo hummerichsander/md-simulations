@@ -195,12 +195,13 @@ stays off (decision 42 (c)).
   other exception is the kernel's own and propagates (decision 39). B >= 2 compiles.
 - **Recompiles.** `dynamic=True` keeps a new batch size from recompiling every kernel: with ala2 batches of 2, 3, 4,
   3 the first size adds 16 graphs, the second 3 (the size-2 specialisations of the first), and the third and a size
-  seen before add none (`test_batch_size_recompiles_little`). The cutoff path's pair count changes per call without recompiling (the pair
+  seen before add none (measured once; the suite holds no recompile count, which is a statement about torch's
+  version rather than about this code). The cutoff path's pair count changes per call without recompiling (the pair
   build is outside the graphs). `custom_gb`'s helpers `_gather` and `_evaluate` become their own frames at the graph
   breaks and are guarded on each expression's variables, so a mixed ala2/villin batch recompiles them about ten
   times, past torch's default limit of 8, beyond which dynamo would run them eagerly; a compiled call therefore runs
   under `torch._dynamo.config.patch(recompile_limit=64)` (`energy.RECOMPILE_LIMIT`, decision 39), and
-  `test_villin_kernels_stay_under_the_recompile_limit` pins that no frame hits it.
+  no frame hit it when this was measured (villin, every kernel; no test pins it).
 - **Cost and gain on the CPU.** Apple M3, `benchmark_native.py --device cpu --repeats 2` with and without
   `--compile`, float64, mixed ala2/villin AMBER14+OBC2, native s/step as re-measured after P13 (the range of two
   back-to-back runs, decision 43; the P13 table above has the before columns). The first step is the compilation
