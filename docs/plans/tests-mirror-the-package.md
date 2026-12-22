@@ -794,7 +794,7 @@ rather than a result (finding 7).
 6. `test_melting_curve_*` moves to whichever module holds the fit (`basins_kinetics`), keeping only the
    hand-planted-parameter case and the "too few points declines to fit" raise.
 
-### S20. sampling/ and prep/ get one file per module (sonnet) — real data
+### S20. sampling/ and prep/ get one file per module (sonnet) — real data — **done**
 
 - **Touches:** new `tests/sampling/test_equilibrate_h_bonds.py`, `test_h_bond_system.py`,
   `test_resample_h_bonds.py`, `test_umbrella.py`, new `tests/sampling/conftest.py`, new

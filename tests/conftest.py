@@ -99,7 +99,7 @@ def data_root() -> Path:
     pytest.skip("needs MD_DATA_ROOT")
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def ala3_pdb() -> str:
     """The ALA tripeptide, heavy atoms only; ``addHydrogens`` fills in the rest.
 

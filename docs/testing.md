@@ -33,7 +33,9 @@ counterpart, or the behaviour of an `examples/` script; those belong in a benchm
   the whole tree uses: `sample_configs`, `write_yaml`, `cg_mapping_file`, `data_root` and `ala3_pdb`.
   `torch_potentials/conftest.py` holds the fixtures its native and top-level files share: `fixture_systems` (the
   OpenMM systems of `native/parity.py`, built once per session), `fixtures_dir`, `ala2_config` and `ala2_built`.
-  `analysis/conftest.py` holds `ca_trajectory` (a Cα-only mdtraj trajectory from coordinates), `no_latex` (appends
+  `sampling/conftest.py` holds `h_bond_system`, the ALA tripeptide with every atom outside the constrained bonds' free
+  ends frozen, built once per session (the root `ala3_pdb` is session-scoped for it), with the bond selection and
+  parameters beside it. `analysis/conftest.py` holds `ca_trajectory` (a Cα-only mdtraj trajectory from coordinates), `no_latex` (appends
   scienceplots' `no-latex` style to whatever style a plot selects, since the nodes have no LaTeX) and an autouse
   `scipy` guard. `analysis/basins.py` is the one module whose file holds `dwell_times` and `basin_populations`: they
   live in `basins.py`, not `basins_kinetics.py`, so `test_basins.py` owns them.
