@@ -246,6 +246,11 @@ def _without_a_further_heavy_atom():
     return _toy("COHHHH", [(0, 1), (0, 2), (0, 3), (0, 4), (1, 5)], {}), {}
 
 
+def _overfull_parent():
+    """``C0`` with three heavy neighbours and two hydrogens: more of both than any placement class takes."""
+    return _toy("CCCCHH", [(0, 1), (0, 2), (0, 3), (0, 4), (0, 5)], {}), {}
+
+
 def _without_an_angle():
     """An NH2 whose second H-N-C angle has no ``HarmonicAngleForce`` entry."""
     return _toy("CCNHH", [(0, 1), (1, 2), (2, 3), (2, 4)], {(1, 2, 3): 120.0}), {}
@@ -273,6 +278,7 @@ def _with_an_extra_particle():
         (_dimer, "not bonded to one heavy atom"),
         (_water, "no heavy frame"),
         (_without_a_further_heavy_atom, "no further heavy atom"),
+        (_overfull_parent, "3 heavy neighbours and 2 hydrogens"),
         (_without_an_angle, "no HarmonicAngleForce entry"),
         (_without_a_bond_force, "no bond or constraint"),
     ],

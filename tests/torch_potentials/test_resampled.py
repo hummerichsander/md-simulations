@@ -36,7 +36,7 @@ def _two_bonds() -> dict:
     }
 
 
-def test_scores_the_projected_frame_plus_the_bond_density():
+def test_scores_the_projected_frame_plus_the_bond_density() -> None:
     """The energy is the potential at ``r0`` plus ``kT`` times the Gaussian and Jacobian terms."""
     bonds = _two_bonds()
     pot = ResampledBondPotential(_directional, **bonds)
@@ -54,7 +54,7 @@ def test_scores_the_projected_frame_plus_the_bond_density():
     assert torch.allclose(pot(x), expected)
 
 
-def test_a_radial_move_changes_only_the_bond_density():
+def test_a_radial_move_changes_only_the_bond_density() -> None:
     """Sliding a free atom along its bond leaves the projected frame unchanged."""
     bonds = _two_bonds()
     pot = ResampledBondPotential(_directional, **bonds)
@@ -71,7 +71,7 @@ def test_a_radial_move_changes_only_the_bond_density():
     assert torch.allclose(pot(y) - pot(x), term(d_y) - term(d_x))
 
 
-def test_stein_identity_holds_on_resampled_frames():
+def test_stein_identity_holds_on_resampled_frames() -> None:
     """On frames drawn from a flat potential, E[s_i . (x_i - x_j)] = -3 for every bonded pair, as Stein's identity requires."""
     rng = np.random.default_rng(0)
     bonds = _two_bonds()
@@ -96,7 +96,9 @@ def test_stein_identity_holds_on_resampled_frames():
         assert abs(stein.mean().item() + 3.0) < 4 * stein.std().item() / F**0.5
 
 
-def test_matches_the_force_field_at_equilibrium_lengths(tmp_path: Path, write_yaml, ala3_pdb: str):
+def test_matches_the_force_field_at_equilibrium_lengths(
+    tmp_path: Path, write_yaml, ala3_pdb: str
+) -> None:
     """At ``d = r0`` the energy is the unconstrained force field's plus a constant."""
     from md_simulations.torch_potentials import (
         build_potential,

@@ -225,6 +225,33 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    one invariant G21's thinning left nowhere: `dataset.py`'s summary-text fallback for a run without
    `run_facts.json`, whose thousands separator is a silent wrong number, is asserted again in
    `tests/cgschnet/test_dataset.py` as its eighth test.
+21. **Three invariants of `native/test_build_spec.py` are owed to N20, which deletes it** (your decision, from
+   P20's review): P20 rewrote `tests/torch_potentials/test_build.py` without carrying over everything the native
+   file holds, and N20 deletes that file. Most of it is not orphaned — the Martini and PureLiquid
+   `NotImplementedError` live in `tests/engines/test_martini_openmm.py` and `test_pure_liquid.py`, the cgschnet
+   one is the same `build.py` raise P20 asserts for `gromacs_native`, `system_spec`'s `UnsupportedForceError` is
+   N20's `test_spec.py` (it is never raised by `build_spec`'s own code), the mdtraj topology is what P20's routing
+   tests already pass, and "no template found" is OpenMM's error, not an error mode this interface documents. Three
+   are at zero the moment the file goes: `_with_constraints`' "engine has no 'constraints' setting" `ValueError`
+   (`build.py:120`); `AmberEngine.scoring_system` applying the config's constraints as constraints and passing
+   given positions through; and an explicit-solvent config scoring in vacuum (no water, no box, no GB force), which
+   is the sharp case of `scoring_system`'s "no added atoms or box". N20's Touches therefore reaches into
+   `tests/torch_potentials/test_build.py` (the first, as a row of its existing raises table — the file is at its
+   eight-test ceiling) and `tests/engines/test_amber.py` (the other two, which belong to `engines/amber.py` under
+   the mirror rule and are the only tests that engine's `scoring_system` has), and its Done line names all three.
+22. **`fixture_systems` lives in `tests/torch_potentials/conftest.py`** (your decision, from P20's review): P20
+   deleted `tests/torch_potentials/native/conftest.py` and lifted the fixture to the parent, because
+   `test_protocol.py`, `test_hydrogens.py` and `test_mapped.py` need the same systems — the narrowest directory
+   that needs it is now `torch_potentials/`. The native tests inherit it unchanged (473 pass, no skip names a force
+   class). N21's step 2 said the fixture "stays in `tests/torch_potentials/native/conftest.py`"; that file is gone,
+   and the step is corrected. The parent conftest importing `.native.parity` is accepted: `parity.py` stays where
+   decision 6 puts it, and only the import direction inverts.
+23. **P20's 15 s area ceiling is informational, not re-tightened** (your decision, from P20's review):
+   `pytest -q tests/torch_potentials --ignore=native` measures 14.3-16.2 s, because the session-scoped
+   `fixture_systems` builds all seven parity systems (5.8 s) and that cost is charged to whichever area runs first
+   — in the full suite it is paid once and shared with `native/`. Trimming it would mean a per-name fixture, which
+   decision 6 rules out. As with decision 9, Z20 records the measured number against the ceiling and does not
+   re-tighten it.
 
 ## H. Harness
 
@@ -572,7 +599,10 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
    and `"ase"` force a route; `precision="mixed"` and `compile=True` raise on the ASE and CGSchNet routes;
    `hydrogens="virtual"` wraps in `MappedPotential`.
 3. `test_hydrogens.py` (6): `HydrogenPlacement` places the hydrogens of a residue at the geometry OpenMM's
-   `Modeller` gives (one villin case, float64); heavy atoms are untouched; a residue it cannot place raises.
+   `Modeller` gives (one villin case, float64); heavy atoms are untouched; an input it cannot place raises.
+   (`hydrogens.py` has no per-residue raise: `from_system`'s eight `ValueError`s are about `rotors`, the particle
+   count, and one hydrogen's or parent's bonding, and the file covers all eight in one table, the eighth added by
+   the review.)
 4. `test_mapped.py` (6): the mapped potential's energy equals the inner potential's at placed positions; forces
    are the chain rule through `place`; `to()` moves both; a shape mismatch raises.
 5. `test_batch.py`, `test_bridge.py`, `test_potential.py`, `test_resampled.py`, `test_interop.py`,
@@ -585,13 +615,19 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
   `test_geometry.py`, `test_registry.py`, `test_virtual_sites.py`; rewrites `native/test_batch.py` (619, 28 tests),
   `native/test_potential.py` (321, 12 s); deletes `native/test_compile.py` (264, 34 s), `native/test_precision.py`
   (235), `native/test_inference_cache.py` (208), `native/test_terms.py` (427), `native/test_parity.py` (175),
-  `native/test_build_spec.py` (202, → P20's `test_build.py`); keeps `native/parity.py` unchanged.
+  `native/test_build_spec.py` (202, → P20's `test_build.py`); keeps `native/parity.py` unchanged; adds the three
+  invariants that file alone holds to `tests/torch_potentials/test_build.py` and `tests/engines/test_amber.py`
+  (decision 21).
 - **Read:** `docs/potentials.md` § Native potentials, § Parity tests (l. 700–790); `CLAUDE.md` § Native potentials.
 - **Check:** `.venv/bin/python -m pytest -q tests/torch_potentials/native` (N20 + the untouched kernels under
   25 s); `.venv/bin/python -m pytest -rs tests/torch_potentials/native` lists no skip naming a force class.
 - **Done:** eight files for the eight core modules; `pairs.py`, `geometry.py`, `registry.py`, `virtual_sites.py`,
   `spec.py`, `energy.py` have a file for the first time; `tests/torch_potentials/native` runs in under 25 s, from
-  61 s today; no test asserts a recompile count or a speedup.
+  61 s today; no test asserts a recompile count or a speedup. Before `native/test_build_spec.py` goes, its three
+  orphaned invariants have a home (decision 21): `_with_constraints`' "engine has no 'constraints' setting"
+  `ValueError` as a row of the raises table in `tests/torch_potentials/test_build.py`, and
+  `AmberEngine.scoring_system`'s constraints and positions pass-through together with an explicit-solvent config
+  scoring in vacuum as one test in `tests/engines/test_amber.py`.
 - **Risks:** `pair_list`'s block chunking must give the same pairs at every block size → `test_pairs_are_block
   _size_invariant`; a kernel that forgets `term.samples` sums over the whole batch → `test_batch_invariance` in
   `test_energy.py`; `take` must use `index_select` (a plain `x[idx]` is correct but sorts on CUDA) →
@@ -647,8 +683,8 @@ rather than a result (finding 7).
 1. Each file: the construction contract (`from_force` returns the `TermSpec`s the force declares), one
    `assert_parity` against live OpenMM, `assert_batch_invariance`, `assert_double_backward`, and the
    `UnsupportedForceError` the kernel raises. That is 5; the custom kernels add their expression or table case.
-2. `conftest.py` in the new directory holds nothing new — `fixture_systems` stays in
-   `tests/torch_potentials/native/conftest.py` and is inherited.
+2. `conftest.py` in the new directory holds nothing new — `fixture_systems` lives in
+   `tests/torch_potentials/conftest.py` since P20 (decision 22) and is inherited from there.
 3. `test_awsem.py`'s content splits: the virtual-site and bead-mapping tests go to E20's `tests/engines/
    test_awsem.py`, the per-force parity cases to the kernel that evaluates them. Its
    `test_import_shim_restores_the_removed_names` is deleted, not moved — E20 already wrote that test in
