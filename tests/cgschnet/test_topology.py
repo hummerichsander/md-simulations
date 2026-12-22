@@ -58,6 +58,13 @@ def test_omega_is_its_own_term() -> None:
     assert not lists["omega"] & lists["dihedrals"]
     assert len(lists["dihedrals"]) == 4 * 3
 
+    # A molecule too short for a dihedral splits into neither term instead of failing on `~omega`.
+    short = peptide(["ALA"])
+    short.add_bond(short.atom(0), short.atom(1))
+    short.add_bond(short.atom(1), short.atom(3))
+    short_lists = prior_neighbor_lists(cg_topology(short, np.array([0, 1, 3])))
+    assert set(short_lists) == {"bonds", "angles"}
+
 
 def test_protein_terms_on_a_tripeptide() -> None:
     """Per-residue phi/psi, a proline omega, and no bond closing the proline ring."""

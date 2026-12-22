@@ -132,7 +132,10 @@ def prior_neighbor_lists(topology) -> dict[str, dict]:
     from mlcg.nn import Dihedral, HarmonicAngles, HarmonicBonds, Repulsion
 
     dihedrals = torch.tensor(topology.dihedrals, dtype=torch.long).reshape(4, -1)
-    omega = torch.tensor([is_omega(topology, tuple(d)) for d in dihedrals.t().tolist()])
+    # dtype, or a molecule too short for a dihedral gives an empty float tensor that `~` rejects.
+    omega = torch.tensor(
+        [is_omega(topology, tuple(d)) for d in dihedrals.t().tolist()], dtype=torch.bool
+    )
     neighbor_lists = {
         HarmonicBonds.name: topology.neighbor_list("bonds"),
         HarmonicAngles.name: topology.neighbor_list("angles"),
