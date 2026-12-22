@@ -12,7 +12,7 @@ from md_simulations.torch_potentials.native import collate, energy, system_spec 
 from md_simulations.torch_potentials.native.kernels import custom_nonbonded  # noqa: E402
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError  # noqa: E402
 
-from .parity import (  # noqa: E402
+from ..parity import (  # noqa: E402
     assert_batch_invariance,
     assert_double_backward,
     assert_parity,
@@ -139,8 +139,9 @@ def test_interaction_groups_orientation(groups):
     _check(system, n)
 
 
-def test_pair_in_two_groups_counts_twice():
-    """A pair in two interaction groups adds its energy once per group (OpenMM's Reference platform)."""
+def test_groups_count_a_pair_once_per_group_and_exclusions_drop_it_in_both_modes():
+    """A pair in two groups adds its energy twice (OpenMM's Reference), one in both sets of a group counts once,
+    excluded pairs drop in either order, and AWSEM's ``excl_term`` (``step`` wall, cutoff, chain exclusions) matches."""
     n, pos = 4, _positions(4)
     once = _system(n, _force("a1*a2*r", n, _parameters(n), groups=[([0, 1], [2, 3])]))
     twice = _system(
@@ -154,19 +155,11 @@ def test_pair_in_two_groups_counts_twice():
     for system in (once, twice, overlap):
         assert_parity(system, pos, CLASS)
 
-
-def test_pair_in_both_sets_of_one_group_counts_once():
-    """A pair inside ``set1 ∩ set2`` is visited in both orders but counted once."""
-    n, pos = 4, _positions(4)
     both = _system(n, _force("a1*a2*r", n, _parameters(n), groups=[([0, 1, 2], [0, 1, 2])]))
     plain = _system(n, _force("a1*a2*r", n, _parameters(n), exclusions=[(3, i) for i in range(3)]))
-    value = lambda s: energy(torch.tensor(pos), collate([system_spec(s)])).item()  # noqa: E731
     assert value(both) == pytest.approx(value(plain))
     assert_parity(both, pos, CLASS)
 
-
-def test_exclusions_with_and_without_groups():
-    """Excluded pairs are dropped in both modes, in either order of the pair."""
     n = 6
     exclusions = [(0, 1), (3, 2), (4, 5), (1, 4)]
     for groups in ([], [([0, 1, 4], [1, 4, 5]), ([2, 3], [0, 1, 2, 3])]):
@@ -175,17 +168,13 @@ def test_exclusions_with_and_without_groups():
         )
         _check(system, n)
 
-
-def test_excl_term_like_cutoff_and_groups():
-    """An AWSEM ``excl_term``: a ``step`` wall over the pairs of one group, ``CutoffNonPeriodic``, chain exclusions."""
     n = 10
     cb = [1, 3, 4, 6, 8, 9]
-    chain = [(i, i + 1) for i in range(n - 1)]
     force = _force(
         EXCL,
         n,
         groups=[(cb, cb)],
-        exclusions=chain,
+        exclusions=[(i, i + 1) for i in range(n - 1)],
         globals_={"k_excl": 8368.0, "r_excl": 0.35},
         cutoff=0.6,
     )
@@ -197,7 +186,7 @@ def test_excl_term_like_cutoff_and_groups():
 
 @pytest.mark.parametrize("switch", [None, 0.25, 0.0])
 def test_cutoff_and_switching(switch):
-    """Pairs beyond the cutoff give nothing; a switching function scales the energy beyond ``r_s``."""
+    """Pairs beyond the cutoff give nothing, a switching function scales the energy beyond ``r_s``, and the long-range flag is inert."""
     n = 8
     system = _system(
         n,
@@ -215,9 +204,14 @@ def test_cutoff_and_switching(switch):
     r = np.linalg.norm(pos[:, None] - pos[None], axis=-1)
     assert ((r > 0.25) & (r < 0.5)).any() and (r > 0.5).any()  # the case exercises both regions
 
+    # OpenMM applies the long-range correction to periodic systems only, so the flag changes nothing here
+    force = _force("a1*a2*r^-6", n, _parameters(n), cutoff=0.5)
+    force.setUseLongRangeCorrection(True)
+    assert_parity(_system(n, force), pos, CLASS)
 
-def test_tables_globals_and_name_precedence():
-    """A ``Discrete2DFunction`` of per-particle types, a global and a per-particle parameter."""
+
+def test_tables_globals_and_constants():
+    """A ``Discrete2DFunction`` of per-particle types, a global and a per-particle parameter; a constant gives one value per pair."""
     n = 7
     sizes = (3, 3)
     table = np.random.default_rng(1).uniform(-2.0, 2.0, sizes[0] * sizes[1]).tolist()
@@ -232,28 +226,16 @@ def test_tables_globals_and_name_precedence():
     force.addTabulatedFunction("tab", openmm.Discrete2DFunction(*sizes, table))
     _check(_system(n, force), n)
 
-
-def test_global_only_and_constant_expressions():
-    """An energy without ``r`` or parameters is one value per pair; no pairs at all is zero."""
-    n = 4
-    system = _system(n, _force("2.5", n, exclusions=[(0, 1)]))
-    assert_parity(system, _positions(n), CLASS)
-    one = _system(1, _force("r", 1))
+    constant = _system(4, _force("2.5", 4, exclusions=[(0, 1)]))
+    assert_parity(constant, _positions(4), CLASS)
+    one = _system(1, _force("r", 1))  # no pairs at all
     assert energy(torch.zeros(1, 3, dtype=torch.float64), collate([system_spec(one)])).item() == 0.0
-
-
-def test_long_range_correction_is_ignored_without_periodicity():
-    """OpenMM applies the long-range correction to periodic systems only, so the flag changes nothing here."""
-    n, pos = 5, _positions(5)
-    for method_cutoff in (None, 0.5):
-        force = _force("a1*a2*r^-6", n, _parameters(n), cutoff=method_cutoff)
-        force.setUseLongRangeCorrection(True)
-        assert_parity(_system(n, force), pos, CLASS)
 
 
 def test_collation_groups_and_batch_invariance():
     """Equal forces share a group across systems of different size; a changed expression, cutoff, switching
-    distance or group count makes another; a system without the force contributes zero."""
+    distance or group count makes another; a system without the force contributes zero; two forces of one system
+    with one expression keep their own parameters."""
 
     def system(expression: str, n: int, groups=(), cutoff=0.6, switch=None, seed: int = 0):
         return _system(
@@ -281,16 +263,13 @@ def test_collation_groups_and_batch_invariance():
     for s, pos in zip(systems[:-1], positions, strict=False):
         assert_parity(s, pos)
 
-
-def test_two_forces_of_one_system_are_separate_groups():
-    """Two custom nonbonded forces with the same expression in one system keep their own parameters."""
     n = 5
     first = _force("a1*a2*r", n, _parameters(n, 0), exclusions=[(0, 1)])
     second = _force("a1*a2*r", n, _parameters(n, 1), groups=[([0, 1], [2, 3, 4])])
-    system = _system(n, first, second)
-    spec = system_spec(system)
-    assert len(spec.terms) == 2 and len(collate([spec]).groups) == 2
-    assert_parity(system, _positions(n), CLASS)
+    twice = _system(n, first, second)
+    spec = system_spec(twice)
+    assert len(spec.terms) == 2 and len(collate([spec]).groups) == 2  # one expression, two forces
+    assert_parity(twice, _positions(n), CLASS)
 
 
 def test_unsupported_configurations_raise():

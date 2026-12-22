@@ -15,7 +15,7 @@ from md_simulations.torch_potentials.native import (  # noqa: E402
 )
 from md_simulations.torch_potentials.native.kernels import cmap  # noqa: E402
 
-from .parity import (  # noqa: E402
+from ..parity import (  # noqa: E402
     assert_batch_invariance,
     assert_double_backward,
     assert_parity,

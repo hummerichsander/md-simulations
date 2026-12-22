@@ -32,7 +32,7 @@ def ala3(tmp_path: Path, ala3_pdb: str) -> tuple[app.Topology, np.ndarray]:
 
 
 def test_each_residue_gives_the_beads_prepare_pdb_would(ala3) -> None:
-    """Real beads come from the all-atom positions by name, and N, H and C are virtual, absent at a chain's ends."""
+    """Real beads come from the all-atom positions by name, N, H and C are virtual and absent at a chain's ends, and a water is left out."""
     topology, xyz = ala3
     cg, positions, source, sequence = _beads(topology, xyz)
 
@@ -55,6 +55,18 @@ def test_each_residue_gives_the_beads_prepare_pdb_would(ala3) -> None:
         "H",
         "C",
     }
+
+    wet = app.Topology()
+    chain = wet.addChain("A")
+    for residue in topology.residues():
+        copy = wet.addResidue(residue.name, chain, residue.id)
+        for atom in residue.atoms():
+            wet.addAtom(atom.name, atom.element, copy)
+    water = wet.addResidue("HOH", wet.addChain("W"))
+    for name, symbol in (("O", "O"), ("H1", "H"), ("H2", "H")):
+        wet.addAtom(name, app.Element.getBySymbol(symbol), water)
+    _, _, wet_source, wet_sequence = _beads(wet, np.concatenate([xyz, np.full((3, 3), 5.0)]))
+    assert wet_sequence == "AAA" and np.array_equal(wet_source, source)  # a water is left out
 
 
 def test_a_residue_without_a_bead_type_or_cb_and_a_topology_without_protein_raise(ala3) -> None:
@@ -118,14 +130,26 @@ def test_scoring_needs_positions(ala3) -> None:
 
 
 def test_the_import_shim_restores_the_names_openawsem_expects() -> None:
-    """``three_to_one`` and ``one_to_three`` exist after the patch, which is idempotent, so ``import openawsem`` works."""
+    """``three_to_one`` and ``one_to_three`` behave as in old Biopython after the idempotent patch, so ``import openawsem`` works."""
     pytest.importorskip("Bio", reason="requires the 'awsem' extra")
     import Bio.PDB.Polypeptide as polypeptide
 
     _patch_openawsem_imports()
     _patch_openawsem_imports()
 
-    assert polypeptide.three_to_one("ALA") == "A"
+    assert polypeptide.three_to_one("ALA") == "A" and polypeptide.three_to_one("TRP") == "W"
     assert polypeptide.one_to_three("G") == "GLY"
+    for call, code in ((polypeptide.three_to_one, "XXX"), (polypeptide.one_to_three, "X")):
+        with pytest.raises(KeyError):
+            call(code)
     pytest.importorskip("openawsem", reason="requires the 'awsem' extra")
     import openawsem.functionTerms  # noqa: F401
+
+
+def test_a_parameters_dir_does_not_leak_into_the_next_config(tmp_path: Path) -> None:
+    """A config without ``parameters_dir`` reads openawsem's own tables, whatever an earlier config set."""
+    pytest.importorskip("Bio", reason="requires the 'awsem' extra")
+    _patch_openawsem_imports()
+    pytest.importorskip("openawsem", reason="requires the 'awsem' extra")
+    assert _engine(tmp_path, parameters_dir=str(tmp_path))._parameters_path() == str(tmp_path)
+    assert _engine(tmp_path)._parameters_path().endswith("openawsem/parameters")

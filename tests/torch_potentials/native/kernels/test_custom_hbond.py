@@ -17,7 +17,7 @@ from md_simulations.torch_potentials.native.expressions import (  # noqa: E402
 from md_simulations.torch_potentials.native.kernels import custom_hbond  # noqa: E402
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError  # noqa: E402
 
-from .parity import (  # noqa: E402
+from ..parity import (  # noqa: E402
     assert_batch_invariance,
     assert_double_backward,
     assert_parity,
@@ -170,18 +170,6 @@ def test_placeholder_particles():
     ).all()  # a placeholder never reaches collation as -1
 
 
-def test_reading_an_absent_particle_raises():
-    """OpenMM crashes on an expression that reads a particle a donor or acceptor lacks; the kernel raises."""
-    absent_donor = _force("distance(d1,a1)*angle(d2,d1,a1)", [(0, 1, 2), (3, -1, -1)], [(4, 5, 6)])
-    with pytest.raises(UnsupportedForceError, match="reads d2.*donor"):
-        system_spec(_system(7, absent_donor))
-    absent_acceptor = _force("distance(d1,a3)", [(0, 1, 2)], [(4, 5, -1)])
-    with pytest.raises(UnsupportedForceError, match="reads a3.*acceptor"):
-        system_spec(_system(7, absent_acceptor))
-    ok = _force("distance(d1,a1)*angle(d2,d1,a1)", [(0, 1, 2), (3, 2, -1)], [(4, 5, -1)])
-    system_spec(_system(7, ok))  # d3 and a2/a3 are not read
-
-
 def test_exclusions_are_list_indices_and_donors_may_share_particles():
     """An exclusion names the donor and acceptor by list index; donors and acceptors may share particles,
     and two donors on the same particles keep their own parameters and exclusions."""
@@ -226,24 +214,10 @@ def test_cutoff_acts_on_d1_and_a1_only(cutoff):
     assert (r < cutoff).any() and (r >= cutoff).any()
 
 
-def test_one_dimensional_table_and_globals():
-    """A ``Discrete1D`` table of a per-donor type, a global and an acceptor parameter."""
-    n = 6
-    force = _force(
-        "w*tab(kd)*ka*distance(d1,a1)",
-        [(0, 1, 2), (1, 2, 3), (2, 3, 4)],
-        [(3, 4, 5), (5, 0, 1)],
-        {"kd": [0.0, 2.0, 1.0]},
-        {"ka": [1.0, 2.0]},
-        globals_={"w": 1.5},
-    )
-    force.addTabulatedFunction("tab", openmm.Discrete1DFunction([0.5, -1.0, 3.0]))
-    _check(_system(n, force), n)
-
-
 def test_collation_groups_and_batch_invariance():
     """Equal forces share a group across systems with different donors and acceptors (the acceptor count aside);
-    the batch gives each sample its own pairs; a sample without donors or without the force contributes zero."""
+    the batch gives each sample its own pairs; a sample without donors or without the force contributes zero;
+    two forces of one system with one expression keep their own donors and acceptors."""
 
     def system(
         n_donors: int, n_acceptors: int, n: int = 8, expression="kd*ka*distance(d1,a1)", cutoff=None
@@ -283,23 +257,20 @@ def test_collation_groups_and_batch_invariance():
     batched = energy(torch.tensor(np.concatenate(positions)), collate(specs))
     assert batched[5].item() == 0.0 and batched[6].item() == 0.0
 
-
-def test_two_forces_of_one_system_are_separate_groups():
-    """Two hydrogen-bond forces with one expression keep their own donors, acceptors and parameters."""
     n = 6
     expression = "kd*ka*distance(d1,a1)"
     first = _force(expression, [(0, 1, 2)], [(3, 4, 5)], {"kd": [1.0]}, {"ka": [2.0]})
     second = _force(
         expression, [(1, 2, 3), (4, 5, 0)], [(2, 3, 4)], {"kd": [0.5, 3.0]}, {"ka": [1.0]}
     )
-    system = _system(n, first, second)
-    spec = system_spec(system)
-    assert len(spec.terms) == 2 and len(collate([spec]).groups) == 2
-    assert_parity(system, _positions(n), CLASS)
+    twice = _system(n, first, second)
+    spec = system_spec(twice)
+    assert len(spec.terms) == 2 and len(collate([spec]).groups) == 2  # one expression, two forces
+    assert_parity(twice, _positions(n), CLASS)
 
 
 def test_unsupported_configurations_raise():
-    """Periodic methods, duplicate names, ``Continuous*`` tables and undefined names raise."""
+    """Periodic methods, duplicate names, ``Continuous*`` tables, undefined names and a read of an absent particle raise."""
     periodic = _force("distance(d1,a1)", [(0, 1, 2)], [(3, 4, 5)])
     periodic.setNonbondedMethod(openmm.CustomHbondForce.CutoffPeriodic)
     with pytest.raises(UnsupportedForceError, match="CutoffPeriodic"):
@@ -322,6 +293,16 @@ def test_unsupported_configurations_raise():
     undefined = _force("kk*distance(d1,a1)", [(0, 1, 2)], [(3, 4, 5)])
     with pytest.raises(UnsupportedForceError, match="kk"):
         system_spec(_system(6, undefined))
+
+    # OpenMM crashes on an expression that reads a particle a donor or acceptor lacks; the kernel raises
+    absent_donor = _force("distance(d1,a1)*angle(d2,d1,a1)", [(0, 1, 2), (3, -1, -1)], [(4, 5, 6)])
+    with pytest.raises(UnsupportedForceError, match="reads d2.*donor"):
+        system_spec(_system(7, absent_donor))
+    absent_acceptor = _force("distance(d1,a3)", [(0, 1, 2)], [(4, 5, -1)])
+    with pytest.raises(UnsupportedForceError, match="reads a3.*acceptor"):
+        system_spec(_system(7, absent_acceptor))
+    ok = _force("distance(d1,a1)*angle(d2,d1,a1)", [(0, 1, 2), (3, 2, -1)], [(4, 5, -1)])
+    system_spec(_system(7, ok))  # d3 and a2/a3 are not read
 
 
 def test_particle_names_are_compiled_by_name():

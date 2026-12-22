@@ -689,7 +689,7 @@ rather than a result (finding 7).
    raise, `register_kernel` adds one; virtual sites are placed where OpenMM places them and a system without them
    collates to `None`.
 
-### N21. native/kernels/ gets one file per kernel (sonnet + review) — code
+### N21. native/kernels/ gets one file per kernel (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/torch_potentials/native/kernels/` (new directory, `__init__.py`, `conftest.py`) with
   `test_bonded.py`, `test_cmap.py`, `test_custom_bonded.py`, `test_custom_compound.py`, `test_custom_gb.py`,

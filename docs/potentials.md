@@ -815,7 +815,7 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   (`rtol=1e-7, atol=1e-6` kJ/mol; forces `rtol=1e-6, atol=1e-5` kJ/mol/nm), and
   `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
   The class subset keeps virtual sites, which OpenMM places from their parents. Each kernel's file
-  (`test_bonded.py`, `test_nonbonded.py`, ...) holds its force class's parity cases, and `test_energy.py` the
+  (`native/kernels/test_bonded.py`, `test_nonbonded.py`, ..., one per module of `kernels/`) holds its force class's parity cases, and `test_energy.py` the
   whole-system parity, batch invariance and double backward on ala2 and villin; no case is skipped for a force
   class (`pytest -rs` lists any).
 - **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None, compile=False, precision="double")` in
@@ -880,11 +880,10 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   root is no error here: the engine gets `None` instead of a default, AMBER scoring reads nothing
   from it, and an engine that resolves a relative input against it (AWSEM's `memory_pdbs`) raises
   the "No data root" `ValueError`; an absolute path needs no root.
-  Parity (`tests/torch_potentials/native/test_awsem.py`) compares each force of villin's bead system
-  (rama, contact, burial, beta, helical, electrostatics, and the associative-memory force with an
-  absolute `memory_pdbs`) alone with Reference on all four conformers, the `build_spec` spec with
-  `system_spec` of the bead system, and a batch of two AWSEM specs with different force lists with each
-  alone. Reference leaves the force it spreads onto a virtual site's parents also on the site's own row;
+  Parity (`tests/torch_potentials/native/kernels/test_custom_compound.py`, which needs the `awsem` extra) compares
+  each force class of villin's bead system (rama, contact, burial, beta, helical, electrostatics, and the
+  associative-memory force with an absolute `memory_pdbs`) with Reference on all four conformers, and the
+  `build_spec` spec with `system_spec` of the bead system by input atom. Reference leaves the force it spreads onto a virtual site's parents also on the site's own row;
   `openmm_terms` zeroes those rows, since the native gradient has none.
 - **Hydrogen placement.** `HydrogenPlacement.from_system(system, topology, *, rotors="staggered")` in
   `torch_potentials/hydrogens.py` (torch only; the `System` is read by duck typing) is a module mapping

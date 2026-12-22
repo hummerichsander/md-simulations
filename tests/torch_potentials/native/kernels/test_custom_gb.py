@@ -12,7 +12,7 @@ from md_simulations.torch_potentials.native import collate, energy, system_spec 
 from md_simulations.torch_potentials.native.kernels import custom_gb  # noqa: E402
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError  # noqa: E402
 
-from .parity import (  # noqa: E402
+from ..parity import (  # noqa: E402
     assert_batch_invariance,
     assert_double_backward,
     assert_parity,
@@ -88,8 +88,8 @@ def _energy(system: openmm.System, pos: np.ndarray) -> float:
 
 
 def test_customgb_amber_fixtures_compile_to_one_term(fixture_systems):
-    """OBC2 and GBn2 are one ``custom_gb`` term each, with GBn2's two ``Discrete2D`` tables in ``meta``;
-    a batch of the two fixtures equals each alone, in any order."""
+    """OBC2 and GBn2 are one ``custom_gb`` term each, with GBn2's two ``Discrete2D`` tables in ``meta``; a batch of
+    the two equals each alone in any order, and their near-clash conformers give a finite energy and gradient."""
     specs, positions = [], []
     for name, tables in (("ala2-amber14-obc2", 0), ("villin-amber14-gbn2", 2)):
         fixture = fixture_systems[name]
@@ -102,18 +102,11 @@ def test_customgb_amber_fixtures_compile_to_one_term(fixture_systems):
         ]
         specs.append(spec)
         positions.append(fixture.conformers[0])
-    assert_batch_invariance(specs, positions)
-
-
-def test_customgb_near_clash_gradients_are_finite(fixture_systems):
-    """The near-clash conformers of both GB fixtures give a finite energy and gradient."""
-    for name in ("ala2-amber14-obc2", "villin-amber14-gbn2"):
-        fixture = fixture_systems[name]
-        spec = system_spec(subsystem(fixture.system, CLASS))
         x = torch.tensor(fixture.conformers[3], requires_grad=True)
         e = energy(x, collate([spec])).sum()
         (grad,) = torch.autograd.grad(e, x)
         assert torch.isfinite(e) and torch.isfinite(grad).all(), name
+    assert_batch_invariance(specs, positions)
 
 
 def _burial(n: int, seed: int = 0, cutoff: float | None = 0.9, exclusions=()):
@@ -181,9 +174,10 @@ def test_customgb_pair_value_sums_both_orders():
     assert energies[0] != pytest.approx(energies[1])
 
 
-def test_customgb_pair_energy_term_runs_over_unordered_pairs_once():
-    """A pair energy term counts each pair once; particle 1 is the lower index (``NoCutoff``) or the higher
-    one (``CutoffNonPeriodic``, as in Reference's neighbour list), so ``a1*r+5*a2*r^2`` matches OpenMM either way."""
+def test_customgb_pair_energy_terms_count_each_pair_once_and_respect_exclusions():
+    """A pair energy term counts each pair once, particle 1 being the lower index (``NoCutoff``) or the higher one
+    (``CutoffNonPeriodic``); ``ParticlePair`` drops the excluded pairs and ``ParticlePairNoExclusions`` keeps them;
+    single-particle values chain, a pair term reads them as ``name1``/``name2`` and a constant term broadcasts."""
     n = 6
     values = [("v", "r", NO_EXCLUSIONS)]
     energies = []
@@ -202,45 +196,14 @@ def test_customgb_pair_energy_term_runs_over_unordered_pairs_once():
             energies.append(_energy(system, _positions(n, 0, 0.35)))
     assert len({round(e, 6) for e in energies}) == len(energies)  # all four configurations differ
 
-
-def test_customgb_pair_and_no_exclusion_types_differ_by_the_excluded_pairs():
-    """``ParticlePair`` drops the excluded pairs of a value and of an energy term, ``ParticlePairNoExclusions``
-    keeps them, with and without a cutoff."""
-    n = 6
-    pos = _positions(n, 3, 0.3)
-    for cutoff in (None, 0.7):
-        energies = {}
-        for kind in (PAIR, NO_EXCLUSIONS):
-            force = _force(
-                n,
-                _parameters(n),
-                [("v", "b1*b2*r", kind)],
-                [("v*a", SINGLE), ("a1*a2*exp(-r)", kind)],
-                exclusions=[(0, 1), (2, 4), (4, 5)],
-                cutoff=cutoff,
-            )
-            system = _system(n, force)
-            assert_parity(system, pos, CLASS)
-            energies[kind] = _energy(system, pos)
-        assert energies[PAIR] != pytest.approx(energies[NO_EXCLUSIONS])
-
-
-def test_customgb_single_particle_chain_and_globals():
-    """Single-particle values read earlier values by name, a pair energy term reads them as ``name1``/``name2``,
-    a global parameter enters at its default value and a constant energy term broadcasts."""
-    n = 5
-    force = _force(
-        n,
-        _parameters(n),
-        [
-            ("v", "b2*exp(-r)", PAIR),
-            ("w", "v*lam+a", SINGLE),
-            ("u", "w*v+b", SINGLE),
-        ],
+    chain = _force(
+        5,
+        _parameters(5),
+        [("v", "b2*exp(-r)", PAIR), ("w", "v*lam+a", SINGLE), ("u", "w*v+b", SINGLE)],
         [("u*w", SINGLE), ("lam*u1*u2/(1+r)+w1*v2", PAIR), ("2", SINGLE)],
         globals_={"lam": 0.7},
     )
-    _check(_system(n, force), n)
+    _check(_system(5, chain), 5)
 
 
 def test_customgb_forces_are_the_energy_gradient_where_reference_is_not():

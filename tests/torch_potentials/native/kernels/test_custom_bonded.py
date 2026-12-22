@@ -11,7 +11,7 @@ from md_simulations.torch_potentials.native import collate, energy, system_spec 
 from md_simulations.torch_potentials.native.kernels import custom_bonded  # noqa: E402
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError  # noqa: E402
 
-from .parity import assert_batch_invariance, assert_double_backward, assert_parity  # noqa: E402
+from ..parity import assert_batch_invariance, assert_double_backward, assert_parity  # noqa: E402
 
 
 def _system(n: int, *forces) -> openmm.System:
@@ -29,14 +29,17 @@ def _positions(n: int, seed: int = 0) -> np.ndarray:
     return np.random.default_rng(seed).normal(0.0, 0.25, (n, 3))
 
 
-def test_villin_charmm36_has_the_custom_forces(fixture_systems):
-    """The CHARMM fixture carries the Urey-Bradley-type bond and the improper torsion the parity cases cover."""
-    classes = {type(f).__name__ for f in fixture_systems["villin-charmm36-vac"].system.getForces()}
+def test_villin_charmm36_custom_bonds_and_torsions_match_openmm(fixture_systems):
+    """The CHARMM fixture's Urey-Bradley-type bonds and improper torsions equal OpenMM on a real conformer."""
+    fixture = fixture_systems["villin-charmm36-vac"]
+    classes = {type(f).__name__ for f in fixture.system.getForces()}
     assert {"CustomBondForce", "CustomTorsionForce"} <= classes
+    for name in ("CustomBondForce", "CustomTorsionForce"):
+        assert_parity(fixture.system, fixture.conformers[0], name)
 
 
-def test_custom_bond_globals_and_parameters():
-    """A global and a per-bond parameter, with sqrt and an exponential, match OpenMM and differentiate twice."""
+def test_globals_and_per_term_parameters_match_openmm_for_bonds_and_angles():
+    """Bond and angle expressions with globals, per-term parameters, sqrt, exp and cos match OpenMM, twice differentiable."""
     force = openmm.CustomBondForce("scale*k*(r-r0)^2 + exp(-r/lam) + sqrt(r)")
     force.addGlobalParameter("scale", 0.7)
     force.addGlobalParameter("lam", 0.3)
@@ -47,6 +50,16 @@ def test_custom_bond_globals_and_parameters():
     force.addBond(2, 3, [10.0, 0.05])
     system, pos = _system(4, force), _positions(4)
     assert_parity(system, pos, "CustomBondForce")
+    assert_double_backward(system_spec(system), pos)
+
+    force = openmm.CustomAngleForce("0.5*k*(theta-theta0)^2 + shift*cos(theta)")
+    force.addGlobalParameter("shift", 3.0)
+    force.addPerAngleParameter("k")
+    force.addPerAngleParameter("theta0")
+    force.addAngle(0, 1, 2, [400.0, 1.9])
+    force.addAngle(1, 2, 3, [90.0, 2.4])
+    system, pos = _system(4, force), _positions(4, 1)
+    assert_parity(system, pos, "CustomAngleForce")
     assert_double_backward(system_spec(system), pos)
 
 
@@ -66,19 +79,6 @@ def test_per_term_parameter_beats_global_and_geometry_beats_both():
     r = float(np.linalg.norm(pos[0] - pos[1]))
     e = energy(torch.tensor(pos), collate([system_spec(clash_system)]))
     assert e.item() == pytest.approx(2.0 * r)  # not 5 r
-
-
-def test_custom_angle_with_globals():
-    """``CustomAngleForce`` with a global, a per-angle parameter and a cosine matches OpenMM, twice differentiable."""
-    force = openmm.CustomAngleForce("0.5*k*(theta-theta0)^2 + shift*cos(theta)")
-    force.addGlobalParameter("shift", 3.0)
-    force.addPerAngleParameter("k")
-    force.addPerAngleParameter("theta0")
-    force.addAngle(0, 1, 2, [400.0, 1.9])
-    force.addAngle(1, 2, 3, [90.0, 2.4])
-    system, pos = _system(4, force), _positions(4, 1)
-    assert_parity(system, pos, "CustomAngleForce")
-    assert_double_backward(system_spec(system), pos)
 
 
 @pytest.mark.parametrize("offset", [-0.02, 0.02, 0.0])

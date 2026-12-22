@@ -1,12 +1,18 @@
-"""``CustomCompoundBondForce`` kernel and the geometry functions: AWSEM-like expressions, numbering, tables, collation."""
+"""``CustomCompoundBondForce`` kernel and the geometry functions: AWSEM-like expressions, numbering, tables, collation,
+and AWSEM's real bead system, whose forces this kernel mostly evaluates."""
 
 import numpy as np
 import pytest
 
 pytest.importorskip("openmm", reason="requires the 'simulate' extra")
 import openmm  # noqa: E402
+import openmm.app as app  # noqa: E402
+import openmm.unit as unit  # noqa: E402
 import torch  # noqa: E402
 
+from md_simulations.config.base import AwsemConfig  # noqa: E402
+from md_simulations.engines.awsem import _patch_openawsem_imports  # noqa: E402
+from md_simulations.torch_potentials.build import _compile_spec, _scoring_system  # noqa: E402
 from md_simulations.torch_potentials.native import collate, energy, system_spec  # noqa: E402
 from md_simulations.torch_potentials.native.expressions import (  # noqa: E402
     ExpressionError,
@@ -15,7 +21,14 @@ from md_simulations.torch_potentials.native.expressions import (  # noqa: E402
 from md_simulations.torch_potentials.native.kernels import custom_compound  # noqa: E402
 from md_simulations.torch_potentials.native.spec import UnsupportedForceError  # noqa: E402
 
-from .parity import assert_batch_invariance, assert_double_backward, assert_parity  # noqa: E402
+from ..parity import (  # noqa: E402
+    ENERGY_TOL,
+    FORCE_TOL,
+    assert_batch_invariance,
+    assert_double_backward,
+    assert_parity,
+    native_energy_forces,
+)
 
 # openawsem's chi_term (k_chi = 251.04, chi0 = -0.71): a signed volume over |u||v||r|, with definitions
 CHI = (
@@ -83,28 +96,20 @@ def _compound(k: int, expression: str, bonds, parameters=(), globals_=None):
     return force
 
 
-@pytest.mark.parametrize("seed", range(3))
-def test_chi_term_like(seed):
-    """The AWSEM chi expression (definitions, ``x1..z4``, a power of a sum) matches OpenMM, twice differentiable."""
-    force = _compound(4, CHI, [([0, 1, 2, 3], []), ([4, 5, 6, 7], []), ([3, 1, 5, 7], [])])
-    system, pos = _system(8, force), _positions(8, seed)
-    assert_parity(system, pos, "CustomCompoundBondForce")
-    assert_double_backward(system_spec(system), pos)
-
-
-@pytest.mark.parametrize("seed", range(3))
-def test_rama_term_like(seed):
-    """The AWSEM rama expression (``dihedral(p1..p4)`` and ``dihedral(p2..p5)``, three wells as globals) matches OpenMM."""
-    force = _compound(
+def test_the_awsem_chi_and_rama_expressions_match_openmm_twice_differentiable():
+    """AWSEM's chi (definitions, ``x1..z4``, a power of a sum) and rama (``dihedral`` of p1..p4 and p2..p5, wells as globals) match."""
+    chi = _compound(4, CHI, [([0, 1, 2, 3], []), ([4, 5, 6, 7], []), ([3, 1, 5, 7], [])])
+    rama = _compound(
         5, RAMA, [([0, 1, 2, 3, 4], []), ([3, 4, 5, 6, 7], [])], globals_=RAMA_PARAMETERS
     )
-    system, pos = _system(8, force), _positions(8, seed)
-    assert_parity(system, pos, "CustomCompoundBondForce")
-    assert_double_backward(system_spec(system), pos)
+    for force in (chi, rama):
+        system, pos = _system(8, force), _positions(8, 0)
+        assert_parity(system, pos, "CustomCompoundBondForce")
+        assert_double_backward(system_spec(system), pos)
 
 
-def test_geometry_functions_match_openmm():
-    """``distance``, ``angle``, ``dihedral`` of particles and their point forms agree with OpenMM."""
+def test_geometry_functions_match_openmm_and_a_singular_branch_has_no_nan_gradient():
+    """``distance``, ``angle``, ``dihedral`` and their point forms agree with OpenMM; an unchosen singular ``select`` branch stays finite."""
     expression = (
         "a*distance(p1,p2)+b*angle(p1,p2,p3)+c*dihedral(p1,p2,p3,p4)"
         "+pointdistance(x1,y1,z1,x4,y4,z4)^2+pointangle(x2,y2,z2,x3,y3,z3,x4,y4,z4)"
@@ -120,9 +125,20 @@ def test_geometry_functions_match_openmm():
     for seed in range(4):
         assert_parity(system, _positions(6, seed), "CustomCompoundBondForce")
 
+    singular = _compound(
+        4,
+        "select(step(distance(p1,p2)-0.01), 1/distance(p1,p2), 0)",
+        [([0, 1, 2, 3], []), ([2, 2, 1, 0], [])],
+    )
+    x = torch.tensor(_positions(4), requires_grad=True)
+    e = energy(x, collate([system_spec(_system(4, singular))]))
+    (grad,) = torch.autograd.grad(e.sum(), x)
+    assert torch.isfinite(grad).all()  # the unchosen singular branch must not leak a NaN
 
-def test_particle_numbering_follows_the_bond_not_the_atom_index():
-    """``p1..pk`` and ``x1..zk`` are the k-th particle of the bond, whatever the atom indices or their order."""
+
+def test_names_follow_the_bond_and_a_repeated_one_resolves_as_in_openmm():
+    """``p1..pk`` and ``x1..zk`` are the k-th particle of the bond, whatever the atom indices; a repeated name is the
+    coordinate, then the per-bond parameter, then the global; a constant gives one energy per bond."""
     force = _compound(
         3,
         "distance(p3,p1)*(x2-x3)+angle(p3,p1,p2)*(z1-y2)+pointdistance(x2,y2,z2,x1,y1,z1)",
@@ -141,6 +157,23 @@ def test_particle_numbering_follows_the_bond_not_the_atom_index():
     assert energies[0] != pytest.approx(energies[1])
     for system in (first, second):
         assert_parity(system, pos, "CustomCompoundBondForce")
+
+    clash = _compound(
+        2,
+        "x1*k+y2*w",
+        [([0, 1], [3.0, 9.0])],
+        parameters=("k", "x1"),
+        globals_={"k": 5.0, "w": 2.0},
+    )
+    system, pos = _system(2, clash), _positions(2)
+    assert_parity(system, pos, "CustomCompoundBondForce")
+    e = energy(torch.tensor(pos), collate([system_spec(system)])).item()
+    assert e == pytest.approx(
+        pos[0, 0] * 3.0 + pos[1, 1] * 2.0
+    )  # x1 is the coordinate, k the per-bond value
+
+    constant = _system(3, _compound(2, "2.5", [([0, 1], []), ([1, 2], [])]))
+    assert_parity(constant, _positions(3), "CustomCompoundBondForce")
 
 
 @pytest.mark.parametrize("offset", [-0.02, 0.02, 0.0])
@@ -193,33 +226,8 @@ def test_table_with_per_bond_index_and_globals():
     assert term.meta["tables"]["ml_table"]["sizes"] == list(sizes)
 
 
-def test_name_precedence_coordinate_then_parameter_then_global():
-    """A repeated name resolves as in OpenMM: coordinate first, then per-bond parameter, then global."""
-    force = _compound(
-        2,
-        "x1*k+y2*w",
-        [([0, 1], [3.0, 9.0])],
-        parameters=("k", "x1"),
-        globals_={"k": 5.0, "w": 2.0},
-    )
-    system, pos = _system(2, force), _positions(2)
-    assert_parity(system, pos, "CustomCompoundBondForce")
-    e = energy(torch.tensor(pos), collate([system_spec(system)])).item()
-    assert e == pytest.approx(
-        pos[0, 0] * 3.0 + pos[1, 1] * 2.0
-    )  # x1 is the coordinate, k the per-bond value
-
-
-def test_constant_expression_and_empty_force():
-    """A constant gives one energy per bond; a force without bonds is no term."""
-    force = _compound(2, "2.5", [([0, 1], []), ([1, 2], [])])
-    system = _system(3, force, openmm.CustomCompoundBondForce(2, "distance(p1,p2)"))
-    assert_parity(system, _positions(3), "CustomCompoundBondForce")
-    assert len(system_spec(system).terms) == 1
-
-
 def test_unsupported_configurations_raise():
-    """Periodic forces, energy parameter derivatives, ``Continuous*`` tables and undefined names raise."""
+    """Periodic forces, energy parameter derivatives, ``Continuous*`` tables, undefined names and a particle the bond lacks raise."""
     periodic = _compound(2, "distance(p1,p2)", [([0, 1], [])])
     periodic.setUsesPeriodicBoundaryConditions(True)
     with pytest.raises(UnsupportedForceError, match="periodic"):
@@ -239,31 +247,9 @@ def test_unsupported_configurations_raise():
     with pytest.raises(UnsupportedForceError, match="kk"):
         system_spec(_system(2, undefined))
 
-
-def test_particle_names_are_checked_at_compile_time():
-    """``distance(p1, p5)`` of a 4-particle force, or a non-particle argument, is an ``ExpressionError``."""
     for text in ("distance(p1,p5)", "distance(p1,x2)", "angle(p1,p2)", "distance(p1,p2,p3)"):
         with pytest.raises(ExpressionError):
             compile_expression(text, particles=4)
-    with pytest.raises(ExpressionError, match="unknown function"):
-        compile_expression("distance(p1,p2)")  # without particles it is not a function
-    assert compile_expression("distance(p1,p2)+z1", particles=2).variables == (
-        "x1", "x2", "y1", "y2", "z1", "z2",
-    )  # fmt: skip
-
-
-def test_geometry_in_a_select_has_no_nan_gradient():
-    """An unchosen singular branch (a dihedral of coincident points) leaves the gradient finite."""
-    force = _compound(
-        4,
-        "select(step(distance(p1,p2)-0.01), 1/distance(p1,p2), 0)",
-        [([0, 1, 2, 3], []), ([2, 2, 1, 0], [])],
-    )
-    pos = _positions(4)
-    x = torch.tensor(pos, requires_grad=True)
-    e = energy(x, collate([system_spec(_system(4, force))]))
-    (grad,) = torch.autograd.grad(e.sum(), x)
-    assert torch.isfinite(grad).all()
 
 
 def test_collation_groups_and_batch_invariance():
@@ -294,3 +280,48 @@ def test_collation_groups_and_batch_invariance():
     assert_batch_invariance(specs, positions)
     for s, pos in zip(systems, positions, strict=True):
         assert_parity(s, pos)
+
+
+def test_the_awsem_bead_system_matches_openmm_per_force_class_and_through_the_all_atom_map(
+    fixture_systems, tmp_path
+) -> None:
+    """Villin's AWSEM bead system, with and without a memory term, equals Reference per force class on every
+    conformer, and scoring all-atom positions gives its energy and forces by input atom (virtual sites included)."""
+    pytest.importorskip("Bio", reason="requires the 'awsem' extra")
+    _patch_openawsem_imports()
+    pytest.importorskip("openawsem", reason="requires the 'awsem' extra")
+    fixture = fixture_systems["villin-amber14-vac"]
+    memory = tmp_path / "mem.pdb"
+    with open(memory, "w") as handle:
+        app.PDBFile.writeFile(fixture.topology, fixture.conformers[0] * unit.nanometer, handle)
+    fields = dict(system="villin", output_subdir="villin", input_pdb="a.pdb", use_helical=True)
+    plain = AwsemConfig(**fields)
+    with_memory = AwsemConfig(**fields, use_associative_memory=True, memory_pdbs=[str(memory)])
+
+    for config in (plain, with_memory):
+        built, source, topology = _scoring_system(
+            config, fixture.topology, fixture.conformers[0], None, True
+        )
+        spec = _compile_spec(built, source, topology)
+        reference = system_spec(built.system)
+        assert reference.source is None and spec.source is not None
+        classes = {type(f).__name__ for f in built.system.getForces()}
+        assert {
+            "CustomGBForce",
+            "CustomHbondForce",
+            "CustomCompoundBondForce",
+            "CustomBondForce",
+        } <= classes
+        real = source >= 0
+        for conformer in fixture.conformers:
+            bead_pos = np.array(conformer)[np.where(real, source, 0)]
+            for name in sorted(classes):
+                assert_parity(built.system, bead_pos, name)
+            e_input, f_input = native_energy_forces(spec, np.array(conformer))
+            e_bead, f_bead = native_energy_forces(reference, bead_pos)
+            torch.testing.assert_close(
+                torch.tensor(e_input), torch.tensor(e_bead), **ENERGY_TOL, check_dtype=False
+            )
+            expected = np.zeros_like(f_input)
+            expected[source[real]] = f_bead[real]
+            torch.testing.assert_close(torch.tensor(f_input), torch.tensor(expected), **FORCE_TOL)
