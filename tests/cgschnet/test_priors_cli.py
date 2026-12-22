@@ -36,7 +36,9 @@ def peptide_inputs(tmp_path: Path) -> tuple[Path, Path]:
     return pdbs, trajectories
 
 
-def test_main_fits_a_dataset_and_writes_its_artifacts(tmp_path: Path, monkeypatch) -> None:
+def test_main_fits_a_dataset_and_writes_its_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """``--n-blocks`` and ``--n-configurations`` reach the fit, and the artifacts land in the dataset."""
     h5py = pytest.importorskip("h5py")
     write_toy_dataset(tmp_path, [60])
@@ -53,7 +55,7 @@ def test_main_fits_a_dataset_and_writes_its_artifacts(tmp_path: Path, monkeypatc
     assert (tmp_path / "priors.pt").exists() and (tmp_path / "cg_delta_forces.npy").exists()
 
 
-def test_main_rejects_an_unknown_scheme(tmp_path: Path, monkeypatch) -> None:
+def test_main_rejects_an_unknown_scheme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A scheme other than ``graph`` or ``protein`` is a usage error."""
     argv = ["md-sim-cgschnet-priors", "--dataset", str(tmp_path), "--scheme", "mystery"]
     monkeypatch.setattr(sys, "argv", argv)
@@ -63,7 +65,7 @@ def test_main_rejects_an_unknown_scheme(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_transferable_main_writes_priors_and_a_json_envelope(
-    tmp_path: Path, peptide_inputs: tuple[Path, Path], monkeypatch, capsys
+    tmp_path: Path, peptide_inputs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     """``--json`` prints one ``ok`` object without the molecule list, and the priors land in ``--out``."""
     pdbs, trajectories = peptide_inputs
@@ -80,7 +82,7 @@ def test_transferable_main_writes_priors_and_a_json_envelope(
 
 
 def test_transferable_main_fails_with_the_envelope_on_a_usage_error(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     """Merging without a reference exits 1 and names the missing flag in the JSON error."""
     argv = ["md-sim-cgschnet-transferable-priors", "--trajectories", "*.npz", "--pdb-dir"]

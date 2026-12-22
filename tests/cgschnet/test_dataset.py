@@ -171,6 +171,20 @@ def test_a_dataset_is_in_the_models_unit_throughout(
         assert written["energy_unit"] == unit
 
 
+def test_a_run_without_facts_falls_back_to_its_summary_text(tmp_path: Path) -> None:
+    """Older runs have no ``run_facts.json``, and the summary's thousands separator is not a decimal point.
+
+    A misread constraint count is a plausible wrong number in the dataset's metadata, not an error."""
+    (tmp_path / "simulation_summary.txt").write_text("Temperature: 310.0 K\nConstraints:  1,234\n")
+    assert RunLayout(tmp_path).read_facts() is None
+    assert dataset_module._run_temperature(tmp_path) == 310.0
+    assert dataset_module._run_constraints(tmp_path) == 1234
+
+    (tmp_path / "simulation_summary.txt").write_text("nothing here\n")
+    assert dataset_module._run_temperature(tmp_path) is None
+    assert dataset_module._run_constraints(tmp_path) is None
+
+
 def test_a_cg_bead_missing_from_the_all_atom_topology_raises() -> None:
     """A bead with no all-atom atom of that name cannot be mapped."""
     aa, _ = _topologies(n_res=2)

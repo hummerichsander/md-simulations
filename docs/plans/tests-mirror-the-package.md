@@ -201,6 +201,30 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    test: the raise comes from inside openawsem, which is not installed here, so the assertion would be a blind
    guess behind a permanent skip; the half that is this repo's own — the `_working_directory` chdir the tables
    need — is asserted in `tests/engines/test_awsem.py`. Z20 names the beta table in its gap list.
+18. **Two of G21's sub-items describe behaviour the source does not have** (your decision, from G21's review):
+   step 3's "a residue with no CA raises; caps are exempt" is not `topology.py`'s behaviour — `protein_beads`
+   raises only on a residue that is neither standard nor in `RESIDUE_ALIASES`, and the caps are not exempt from
+   that (`ACE` and `NME` have no alias, so they raise too); a residue that merely lacks its CA fails later in
+   `protein_neighbor_lists` with a bare `KeyError`, which is not an error mode the interface documents. Step 5's
+   "fine-tuning ... freezes what the config says" is not `finetune.py`'s behaviour either: the module takes a
+   model file rather than a config and never touches `requires_grad` (the freezing in this repo is
+   `cgschnet/native.py` and `potential.py`, for evaluation). G21 wrote both files to the source and left `src/`
+   alone, which is right; the plan's steps were the inaccuracy and are corrected, as in decision 14.
+19. **The empty-dihedral crash G21 found is a real bug, fixed in the review's commit** (your decision, from
+   G21's review): `prior_neighbor_lists` built its omega mask as `torch.tensor([...])`, which is float32 when
+   the list is empty, so a molecule with no dihedral — fewer than four beads in a chain — died at `~omega` with
+   `TypeError: ~ (operator.invert) is only implemented on integer and Boolean-type tensors`, on the
+   `build_dataset` and `build_priors` paths. The fix is `dtype=torch.bool` on that one call (the list already
+   holds Python bools, so nothing else moves), and the assertion rides in `test_omega_is_its_own_term`, which
+   keeps `tests/cgschnet/test_topology.py` at eight tests. G21 was right to use four beads and leave `src/`
+   alone under the ticket; the Goal allows the fix its own commit, as C20 had.
+20. **`tests/test_cgschnet_masses.py` is G21's to move** (your decision, from G21's review): no ticket's Touches
+   names it, so the last thematic file of the cgschnet area would have survived the plan at the top level.
+   `cgschnet/masses.py` is a cgschnet module, so `tests/cgschnet/test_masses.py` is its home under the mirror
+   rule, and G21 moved the file unchanged (a pure rename, 51 lines, five tests). The review also restored the
+   one invariant G21's thinning left nowhere: `dataset.py`'s summary-text fallback for a run without
+   `run_facts.json`, whose thousands separator is a silent wrong number, is asserted again in
+   `tests/cgschnet/test_dataset.py` as its eighth test.
 
 ## H. Harness
 
@@ -492,9 +516,11 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
 - **Touches:** new `tests/cgschnet/test_dataset.py`, `test_dataset_io.py`, `test_topology.py`, `test_priors.py`,
   `test_priors_merge.py`, `test_priors_cli.py`, `test_finetune.py`; deletes `tests/test_cgschnet_dataset.py` (518,
   30 tests, 13 s), `tests/test_cgschnet_priors.py` (522, 22 tests), `tests/test_cgschnet_finetune.py` (129),
-  `tests/torch_potentials/test_cgschnet_dataset_checkpoint.py` (103).
+  `tests/torch_potentials/test_cgschnet_dataset_checkpoint.py` (103); moves `tests/test_cgschnet_masses.py`
+  unchanged to `tests/cgschnet/test_masses.py` (decision 20).
 - **Read:** `docs/engines.md` § fine-tuning; `CLAUDE.md` § `cgschnet/`.
-- **Check:** `.venv/bin/python -m pytest -q tests/cgschnet` (G20 + G21 together under 20 s).
+- **Check:** `.venv/bin/python -m pytest -q tests/cgschnet` (G20 + G21 together under 20 s; measured 21–31 s,
+  ~8 s of it mlcg's first import, which the Brief's import allowance covers — Z20 records the number).
 - **Done:** seven files, 4–8 tests each; `topology.py`, `priors_merge.py`, `priors_cli.py` have a file for the
   first time; the `.h5` energy-unit contract is tested once, in `test_dataset_io.py`.
 - **Risks:** the `.h5` `energy_unit` attribute and the arrays must be in the model's unit — a mismatch is a silent
@@ -510,12 +536,13 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
    datasets mlcg requires.
 2. `test_dataset_io.py` (5): `cg_embeddings`, `prior_forces_from_config`, the `energy_unit` attribute, and the
    checkpoint cases now in `test_cgschnet_dataset_checkpoint.py`.
-3. `test_topology.py` (6): beads and the neighbour list of a two-residue molecule by hand; a residue with no CA
-   raises; caps are exempt.
+3. `test_topology.py` (6): beads and the neighbour list of a two-residue molecule by hand; a residue that is
+   neither standard nor aliased raises (decision 18).
 4. `test_priors.py` (6) and `test_priors_merge.py` (5): one fit against a hand-made histogram with a known
    minimum; pooling across lengths; merging keeps the refit and fills the gaps; coverage reports what is missing.
 5. `test_priors_cli.py` (4) and `test_finetune.py` (5): the two mains parse their arguments and write their
-   artifacts into a `tmp_path`; fine-tuning restores the model and freezes what the config says.
+   artifacts into a `tmp_path`; fine-tuning hands back the checkpoint's own SchNet term and the priors without
+   it (decision 18).
 
 ## P. Torch potentials
 

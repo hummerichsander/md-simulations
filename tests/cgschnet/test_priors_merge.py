@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from torch.nn import ModuleDict
 
 from md_simulations.cgschnet import priors as cgp
 from md_simulations.cgschnet import priors_merge as pm
@@ -22,18 +23,18 @@ CB_THR_CA = (cgt.CB_TYPES["THR"], cgt.BACKBONE_TYPES["CA"])
 
 
 @pytest.fixture(scope="module")
-def rich() -> torch.nn.ModuleDict:
+def rich() -> ModuleDict:
     """Priors fitted on ALA-VAL-THR-SER, which has the CB(THR)-CA bond."""
     return cgp.fit_transferable_priors([molecule(["ALA", "VAL", "THR", "SER"])], 310.0)
 
 
 @pytest.fixture(scope="module")
-def poor() -> torch.nn.ModuleDict:
+def poor() -> ModuleDict:
     """Priors fitted on ALA-ALA-ALA-ALA, which lacks every other residue's tuples."""
     return cgp.fit_transferable_priors([molecule(["ALA"] * 4, seed=3)], 310.0)
 
 
-def test_prior_modules_unwrap_the_analytic_terms_and_skip_the_rest(rich) -> None:
+def test_prior_modules_unwrap_the_analytic_terms_and_skip_the_rest(rich: ModuleDict) -> None:
     """A ``GradientsOut`` unwraps to its prior and a combined checkpoint's trainable term is skipped."""
     combined = SimpleNamespace(models={**dict(rich), "SchNet": torch.nn.Linear(1, 1)})
     unwrapped = pm.prior_modules(combined)
@@ -43,7 +44,7 @@ def test_prior_modules_unwrap_the_analytic_terms_and_skip_the_rest(rich) -> None
     assert CB_ALA_CA in pm.populated_keys(unwrapped["n_term_bonds"])
 
 
-def test_coverage_reports_what_a_refit_missed(rich, poor) -> None:
+def test_coverage_reports_what_a_refit_missed(rich: ModuleDict, poor: ModuleDict) -> None:
     """A fit on one sequence covers its own tuples and reports the richer set's as missing."""
     assert pm.prior_coverage(rich, rich)["n_missing"] == 0
 
@@ -55,7 +56,7 @@ def test_coverage_reports_what_a_refit_missed(rich, poor) -> None:
     assert "THR_phi" in coverage["missing_terms_absent"]
 
 
-def test_merge_fills_the_gaps_and_keeps_the_refit(rich, poor) -> None:
+def test_merge_fills_the_gaps_and_keeps_the_refit(rich: ModuleDict, poor: ModuleDict) -> None:
     """The union merge takes the refit's value where it has one and the reference's elsewhere."""
     merged = pm.merge_priors(poor, rich)
 
@@ -73,7 +74,7 @@ def test_merge_fills_the_gaps_and_keeps_the_refit(rich, poor) -> None:
     assert bulk["poor"] == 0.0 < bulk["rich"] == bulk["merged"]
 
 
-def test_unfit_type_tuples_are_zeroed_and_forgotten(rich) -> None:
+def test_unfit_type_tuples_are_zeroed_and_forgotten(rich: ModuleDict) -> None:
     """A tuple whose fit returned NaN is dropped, so it cannot poison the forces its term touches."""
     bonds = deepcopy(pm.prior_modules(rich)["bulk_bonds"])
     assert pm.drop_unfit_keys(bonds) == 0
@@ -86,7 +87,9 @@ def test_unfit_type_tuples_are_zeroed_and_forgotten(rich) -> None:
     assert pm.canonical_key(CB_THR_CA) not in kept
 
 
-def test_terms_with_different_parameters_cannot_be_merged(rich, poor) -> None:
+def test_terms_with_different_parameters_cannot_be_merged(
+    rich: ModuleDict, poor: ModuleDict
+) -> None:
     """Two priors of one name whose parameter tensors differ raise rather than mixing."""
     other = deepcopy(rich)
     pm.prior_modules(other)["n_term_bonds"].register_buffer("extra", torch.zeros(1))

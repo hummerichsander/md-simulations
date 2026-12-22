@@ -73,7 +73,9 @@ def test_write_prior_model_drops_only_schnet(tmp_path: Path) -> None:
     assert list(load_model(tmp_path / "prior.pt").models) == before[1:]
 
 
-def test_main_writes_the_split_dataset_and_the_prior_model(tmp_path: Path, monkeypatch) -> None:
+def test_main_writes_the_split_dataset_and_the_prior_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The CLI reads a built dataset, names the groups from ``--names``, and writes both artifacts beside it."""
     h5py = pytest.importorskip("h5py")
     coords, delta, embeds, lengths = _frames((3, 2))

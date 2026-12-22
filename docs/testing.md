@@ -33,8 +33,9 @@ counterpart, or the behaviour of an `examples/` script; those belong in a benchm
   the whole tree uses: `sample_configs`, `write_yaml`, `cg_mapping_file`, `data_root` and `ala3_pdb`.
 - A test file never imports another test file. Machinery that is not a fixture is a support module without the
   `test_` prefix, imported relatively: `torch_potentials/native/parity.py`, `torch_potentials/traj_util.py`,
-  `cgschnet/fakes.py`, `cgschnet/peptides.py` (small peptide topologies, molecules and a toy dataset for the topology and prior tests), `core/langevin_reference.py`, `argon.py` (a two-argon OpenMM engine for tests that need a
-  finished run).
+  `cgschnet/fakes.py`, `cgschnet/peptides.py` (small peptide topologies, molecules and a toy dataset for the
+  topology and prior tests), `core/langevin_reference.py`, `argon.py` (a two-argon OpenMM engine for tests that
+  need a finished run).
 - Some invariants return a plausible wrong number instead of raising; those keep their test even where the rules
   above would cut it, and the test says in one line why it exists.
 
