@@ -280,6 +280,25 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    module's raises table, where N20 put it beside the `_with_constraints` `ValueError` of decision 21. N20's
    step 5 listed it in `test_potential.py`; the step was the inaccuracy and is corrected, as in decisions 14 and
    18. `test_potential.py` holds its eight tests without it.
+27. **Of the invariants N21's deletion of `native/test_awsem.py` orphans, two are restored, two go on the gap
+   list** (your decision, from N21's review): restored, because neither needs the `awsem` extra or villin —
+   the glycine and proline bead shapes (`IGL` has no `CB`, `IPR` no `H`), as three assertions of
+   `tests/engines/test_awsem.py::test_each_residue_gives_the_beads_prepare_pdb_would`, which keeps that file at
+   eight tests (precedent decision 20); and, as two lines of N21's own combined test, the three beta
+   `CustomHbondForce`s and the associative-memory term as one force beside the default ones, which the thinning
+   dropped, so a `memory_pdbs` that silently did nothing would have passed. Recorded instead, because both need
+   villin plus the extra, `fixture_systems` lives in `tests/torch_potentials/conftest.py` out of reach of
+   `tests/engines/`, and that file is at its ceiling: `build_system` on a bead PDB giving the force list and
+   energy of `scoring_system` (`test_build_system_and_scoring_build_the_same_system`), and the scoring system's
+   virtual sites being exactly the `source == -1` beads, as three-particle averages. Writing either here would
+   hide it behind a permanent skip, as decisions 17 and 25(a) already settled; Z20's step 4 names both.
+28. **The AWSEM bead-system test stays in `tests/torch_potentials/native/kernels/test_custom_compound.py`**
+   (your decision, from N21's review): it spans four kernels, so under the mirror rule it has no single home,
+   and splitting it per kernel would mean building villin's AWSEM system four times behind a shared
+   `kernels/conftest.py` fixture. `custom_compound` evaluates most of AWSEM's forces, `docs/testing.md` records
+   the placement with its reason, and the deviation costs one test rather than four. N21's `kernels/conftest.py`
+   is likewise not created: `fixture_systems` is inherited from `tests/torch_potentials/conftest.py`
+   (decision 22), so the file would hold nothing (decision 3's rule against a file with no content of its own).
 
 ## H. Harness
 
@@ -691,7 +710,8 @@ rather than a result (finding 7).
 
 ### N21. native/kernels/ gets one file per kernel (sonnet + review) — code — **done**
 
-- **Touches:** new `tests/torch_potentials/native/kernels/` (new directory, `__init__.py`, `conftest.py`) with
+- **Touches:** new `tests/torch_potentials/native/kernels/` (new directory, `__init__.py`; no `conftest.py`,
+  decision 28) with
   `test_bonded.py`, `test_cmap.py`, `test_custom_bonded.py`, `test_custom_compound.py`, `test_custom_gb.py`,
   `test_custom_hbond.py`, `test_custom_nonbonded.py`, `test_nonbonded.py`, `test_zero.py`; moves the nine existing
   `native/test_*.py` kernel files; `native/test_awsem.py` (468, 20 tests) splits between `test_custom_*` kernels
@@ -831,7 +851,9 @@ rather than a result (finding 7).
 4. Report the gap list: any module that still has no file, with the reason, under decision 3, and the behaviours
    left deliberately untested: a missing AWSEM beta table (decision 17); `torch.compile` exercised on ala2 vacuum
    only, so no `custom_gb` group is ever compiled (decision 24); and `energy_terms` over a source-mapped system
-   with virtual sites, which only AWSEM exercises and only with its extra installed (decision 25).
+   with virtual sites, which only AWSEM exercises and only with its extra installed (decision 25); and the two
+   AWSEM invariants of decision 27 — `build_system` on a bead PDB equalling `scoring_system`, and the scoring
+   system's virtual sites being exactly the `source == -1` beads.
 5. Lift `make_config` to `tests/conftest.py` and delete the two copies in `tests/config/conftest.py` and
    `tests/engines/conftest.py` (decision 16), keeping the fuller docstring; add it to the root-fixture list in
    `docs/testing.md`.

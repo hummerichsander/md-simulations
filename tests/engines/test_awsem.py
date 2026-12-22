@@ -68,6 +68,26 @@ def test_each_residue_gives_the_beads_prepare_pdb_would(ala3) -> None:
     _, _, wet_source, wet_sequence = _beads(wet, np.concatenate([xyz, np.full((3, 3), 5.0)]))
     assert wet_sequence == "AAA" and np.array_equal(wet_source, source)  # a water is left out
 
+    other = app.Topology()
+    chain = other.addChain("A")
+    kept = []
+    for residue in topology.residues():
+        name = {1: "GLY", 2: "PRO"}.get(residue.index, residue.name)
+        copy = other.addResidue(name, chain, residue.id)
+        for atom in residue.atoms():
+            if name == "GLY" and atom.name == "CB":
+                continue
+            other.addAtom(atom.name, atom.element, copy)
+            kept.append(atom.index)
+    cg_other, _, _, other_sequence = _beads(other, xyz[kept])
+    assert other_sequence == "AGP"
+    assert [r.name for r in cg_other.residues()] == ["NGP", "IGL", "IPR"]
+    assert [[a.name for a in r.atoms()] for r in cg_other.residues()] == [
+        ["CA", "C", "O", "CB"],
+        ["N", "H", "CA", "C", "O"],  # glycine has no beta bead
+        ["N", "CA", "O", "CB"],  # proline has no amide hydrogen
+    ]
+
 
 def test_a_residue_without_a_bead_type_or_cb_and_a_topology_without_protein_raise(ala3) -> None:
     """The bead mapping refuses an unknown residue name, a non-glycine without CB, and a topology with no CA and O residue."""

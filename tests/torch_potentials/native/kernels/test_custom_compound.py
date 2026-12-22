@@ -298,6 +298,7 @@ def test_the_awsem_bead_system_matches_openmm_per_force_class_and_through_the_al
     plain = AwsemConfig(**fields)
     with_memory = AwsemConfig(**fields, use_associative_memory=True, memory_pdbs=[str(memory)])
 
+    n_forces = []
     for config in (plain, with_memory):
         built, source, topology = _scoring_system(
             config, fixture.topology, fixture.conformers[0], None, True
@@ -305,7 +306,10 @@ def test_the_awsem_bead_system_matches_openmm_per_force_class_and_through_the_al
         spec = _compile_spec(built, source, topology)
         reference = system_spec(built.system)
         assert reference.source is None and spec.source is not None
-        classes = {type(f).__name__ for f in built.system.getForces()}
+        names = [type(f).__name__ for f in built.system.getForces()]
+        n_forces.append(len(names))
+        assert names.count("CustomHbondForce") == 3  # beta terms 1, 2 and 3
+        classes = set(names)
         assert {
             "CustomGBForce",
             "CustomHbondForce",
@@ -325,3 +329,4 @@ def test_the_awsem_bead_system_matches_openmm_per_force_class_and_through_the_al
             expected = np.zeros_like(f_input)
             expected[source[real]] = f_bead[real]
             torch.testing.assert_close(torch.tensor(f_input), torch.tensor(expected), **FORCE_TOL)
+    assert n_forces[1] == n_forces[0] + 1  # the memory term is one force beside the default ones
