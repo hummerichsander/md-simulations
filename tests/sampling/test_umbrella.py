@@ -119,6 +119,31 @@ def test_the_bias_is_the_harmonic_of_the_displacement_from_the_centre(
     assert biased - _energy(vacuum_ala2) == pytest.approx(expected, rel=1e-4)
 
 
+def test_a_centre_at_the_seam_biases_by_the_minimum_image_offset() -> None:
+    """A torsion at +175 against centres at -180 and -170 costs the 5 and 15 degree offsets, not 355 and 345.
+
+    The unwrapped bias returns a plausible wrong number instead of raising, hence this test."""
+    a = math.radians(175.0)
+    system = openmm.System()
+    for _ in range(4):
+        system.addParticle(1.0)
+    positions = [(1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (math.cos(a), math.sin(a), 1.0)]
+    atoms = (0, 1, 2, 3)
+    k = 100.0
+
+    add_umbrella_potential(system, atoms, atoms, -180.0, -170.0, k)
+    context = openmm.Context(
+        system, openmm.VerletIntegrator(0.001), openmm.Platform.getPlatformByName("Reference")
+    )
+    context.setPositions(positions)
+    energy = (
+        context.getState(getEnergy=True).getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+    )
+
+    expected = 0.5 * k * (math.radians(5.0) ** 2 + math.radians(15.0) ** 2)
+    assert energy == pytest.approx(expected, rel=1e-9)
+
+
 def test_the_grid_runs_every_window_on_the_full_circle(
     vacuum_ala2: BuiltSystem, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

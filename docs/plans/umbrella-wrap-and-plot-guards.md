@@ -103,7 +103,7 @@ guarded by an exact test, so a review would read as much as the ticket wrote.
 
 ## W. Umbrella sampling
 
-### W30. The umbrella bias wraps at the seam (sonnet) — reproduced
+### W30. The umbrella bias wraps at the seam (sonnet) — reproduced — **done**
 
 - **Touches:** `src/md_simulations/sampling/umbrella.py` (`add_umbrella_potential` 120-150: the expression at l. 138
   and the docstring at l. 128-132); `tests/sampling/test_umbrella.py` (6 tests, one added).

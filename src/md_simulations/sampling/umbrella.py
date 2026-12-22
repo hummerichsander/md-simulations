@@ -127,6 +127,8 @@ def add_umbrella_potential(
 ) -> openmm.System:
     """Add harmonic umbrella biases on the phi and psi angles to *system* in place.
 
+    The offset is the minimum-image angular difference, so a centre anywhere on the circle is valid.
+
     :param phi_0_deg: Centre of the phi umbrella in degrees.
     :param psi_0_deg: Centre of the psi umbrella in degrees.
     :param force_constant: Force constant k in kJ/mol/rad²."""
@@ -135,7 +137,9 @@ def add_umbrella_potential(
     k = force_constant * unit.kilojoule_per_mole
 
     for atoms, theta0 in ((phi_atoms, phi_0), (psi_atoms, psi_0)):
-        force = openmm.CustomTorsionForce("0.5 * k * (theta - theta0)^2")
+        force = openmm.CustomTorsionForce(
+            "0.5 * k * dtheta^2; dtheta = atan2(sin(theta - theta0), cos(theta - theta0))"
+        )
         force.addGlobalParameter("k", k)
         force.addPerTorsionParameter("theta0")
         force.addTorsion(int(atoms[0]), int(atoms[1]), int(atoms[2]), int(atoms[3]), [theta0])
