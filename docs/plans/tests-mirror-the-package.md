@@ -739,7 +739,7 @@ rather than a result (finding 7).
    `tests/engines/test_awsem.py` (decision 15); fold its two extra assertions (the `KeyError` on an unknown
    code, `three_to_one("TRP")`) into the surviving one.
 
-### N22. native/expressions/ gets three files (sonnet) — code
+### N22. native/expressions/ gets three files (sonnet) — code — **done**
 
 - **Touches:** new `tests/torch_potentials/native/expressions/` (`__init__.py`, `test_parser.py`,
   `test_compile.py`, `test_tables.py`); deletes `tests/torch_potentials/native/test_expressions.py` (815, 36 tests).
