@@ -186,9 +186,6 @@ ignore = ["B905"]
 "*.ipynb" = ["E402"]
 # Test modules that `pytest.importorskip` an optional dependency before importing the code under test.
 "tests/test_analysis.py" = ["E402"]
-"tests/test_cgschnet_dataset.py" = ["E402"]
-"tests/test_cgschnet_finetune.py" = ["E402"]
-"tests/test_cgschnet_priors.py" = ["E402"]
 "tests/test_cvs.py" = ["E402"]
 "tests/core/test_torch_integrators.py" = ["E402"]
 

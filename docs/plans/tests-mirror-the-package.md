@@ -487,7 +487,7 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
    `checkpoint_dir` fixtures. Delete the two example-script files outright (finding 6); the benchmark scripts stay
    in `examples/` and are run by hand.
 
-### G21. cgschnet dataset, priors and fine-tuning (sonnet + review) — code
+### G21. cgschnet dataset, priors and fine-tuning (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/cgschnet/test_dataset.py`, `test_dataset_io.py`, `test_topology.py`, `test_priors.py`,
   `test_priors_merge.py`, `test_priors_cli.py`, `test_finetune.py`; deletes `tests/test_cgschnet_dataset.py` (518,
