@@ -439,7 +439,7 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 
 ## G. CGSchNet
 
-### G20. cgschnet potential, fast forces and engine (sonnet + review) — code
+### G20. cgschnet potential, fast forces and engine (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/cgschnet/test_potential.py`, `test_fast_forces.py`, `test_native.py`, `test_engine.py`,
   `test_map.py`, `test_embeddings.py`, `test_reexport.py`, new `tests/cgschnet/conftest.py`; deletes

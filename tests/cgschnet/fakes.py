@@ -1,12 +1,20 @@
 """Fake mlcg modules for the hermetic CGSchNet potential tests.
 
 Stand-ins for ``mlcg.data.AtomicData``, the SchNet and bond terms, the force heads
-and the checkpoint wrapper, plus the bead topology and one-frame template builders.
-Shared by ``test_cgschnet_potential.py`` and ``test_cgschnet_dataset_checkpoint.py``."""
+and the checkpoint wrapper, plus the bead topology, one-frame template and fake checkpoint builders.
+Shared by the ``tests/cgschnet`` fixtures and the tests that need a checkpoint on disk."""
+
+from pathlib import Path
 
 import mdtraj as md
 import torch
 from torch import Tensor, nn
+
+from md_simulations.cgschnet.potential import CGSchNetPotential
+from md_simulations.config.base import CGSchNetConfig
+
+MODEL_ORDER = ("N", "CA", "CB", "C", "O")
+CALLER_ORDER = ("N", "CA", "C", "O", "CB")
 
 
 def _scatter_sum(src: Tensor, index: Tensor) -> Tensor:
@@ -190,3 +198,68 @@ def _system(n_atoms: int, empty_term: bool = False) -> tuple[dict, _FakeAtomicDa
         neighbor_list=neighbor_list,
     )
     return models, template
+
+
+def _six_bead_potential(*, excluding: bool = False, **kwargs) -> CGSchNetPotential:
+    """A 6-bead potential in float64 and kJ/mol, with no permutation.
+
+    :param excluding: Swap SchNet for a radius-graph term that leaves out the bonded pairs, as
+        mlcg 0.3.0 does with ``excluded_pairs``."""
+    models, template = _system(6)
+    if excluding:
+        models["SchNet"] = _FakeExcludingSchNet()
+        template.excluded_pairs = {
+            "excluded_order": 2,
+            "index_mapping": template.neighbor_list["bonds"]["index_mapping"].clone(),
+        }
+    return CGSchNetPotential(
+        models,
+        template,
+        _topology(["ALA", "ALA"], MODEL_ORDER[:3]),
+        dtype=torch.float64,
+        energy_to_kjmol=1.0,
+        **kwargs,
+    )
+
+
+def _bead_types(i: int) -> Tensor:
+    """Embedding indices of configuration ``i``: residue-independent per bead name, offset by ``10 * i``."""
+    return torch.tensor([1, 2, 3, 1, 2, 3]) + 10 * i
+
+
+def _write_checkpoint(
+    directory: Path, *, n_configurations: int = 2, with_schnet: bool = True
+) -> None:
+    """Write ``model.pt``, ``configs.pt`` and ``cg.pdb`` for a 6-bead fake system.
+
+    Configuration ``i`` has ``atom_types`` starting at ``10 * i + 1``, so a copy is identifiable.
+
+    :param n_configurations: How many configurations ``configs.pt`` holds; 0 writes one bare
+        ``AtomicData`` instead of a list.
+    :param with_schnet: Keep the ``SchNet`` term; ``False`` writes a priors-only checkpoint."""
+    models, _ = _system(6)
+    if not with_schnet:
+        models.pop("SchNet")
+    torch.save(_FakeSumOut(models), directory / "model.pt")
+
+    configurations = []
+    for i in range(max(n_configurations, 1)):
+        _, template = _system(6)
+        template.atom_types = _bead_types(i)
+        configurations.append(template)
+    torch.save(configurations if n_configurations else configurations[0], directory / "configs.pt")
+
+    top = _topology(["ALA", "ALA"], MODEL_ORDER[:3])
+    md.Trajectory(torch.zeros(1, 6, 3).numpy(), top).save_pdb(str(directory / "cg.pdb"))
+
+
+def _checkpoint_config(**overrides) -> CGSchNetConfig:
+    """A cgschnet config pointing at the files :func:`_write_checkpoint` writes."""
+    return CGSchNetConfig(
+        system="fake",
+        output_subdir="fake/CGSchNet",
+        input_pdb="cg.pdb",
+        model_file="model.pt",
+        configurations_file="configs.pt",
+        **overrides,
+    )

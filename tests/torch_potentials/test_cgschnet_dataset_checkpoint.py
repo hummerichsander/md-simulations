@@ -1,6 +1,6 @@
 """The dataset steps that start from a CGSchNet checkpoint: prior forces and bead embeddings.
 
-They reuse the fake checkpoint of ``test_cgschnet_potential`` (no mlcg, no data files)."""
+They reuse the fake checkpoint of ``tests/cgschnet/fakes.py`` (no mlcg, no data files)."""
 
 from pathlib import Path
 
@@ -14,7 +14,7 @@ from md_simulations.cgschnet.dataset_io import (
     prior_forces_from_config,
 )
 
-from .test_cgschnet_potential import _bead_types, _checkpoint_config, _write_checkpoint
+from ..cgschnet.fakes import _bead_types, _checkpoint_config, _write_checkpoint
 
 
 def _config_file(directory: Path, **overrides) -> Path:

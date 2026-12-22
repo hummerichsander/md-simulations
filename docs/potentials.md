@@ -363,7 +363,7 @@ grow with frame count. A model trained with `excluded_order > 1` leaves some bea
 radius graph (mlcg 0.3.0's `excluded_pairs`); a frame batch gives each frame its own offset copy,
 so every frame excludes its own pairs, not only the first. Against mlcg's own simulation output it agrees to ~2e-3 kJ/mol on
 energies and ~1e-4 relative on forces at float32
-(`tests/torch_potentials/test_cgschnet_regression.py`).
+(`tests/cgschnet/test_potential.py`).
 
 #### Fast forces for MD
 
