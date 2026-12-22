@@ -102,6 +102,7 @@ def test_batched_energies_and_forces_equal_per_frame(coords: Tensor, excluding: 
 def test_energies_and_forces_match_mlcg(trpcage: SimpleNamespace) -> None:
     """Energies and autograd forces reproduce mlcg's own ``LangevinSimulation`` output, which takes another code path."""
     potential = trpcage.build()
+    assert potential.permutation is None  # the reference arrays are in the model's bead order
     x = torch.tensor(trpcage.coords_ang / NM_TO_ANG, dtype=torch.float32, requires_grad=True)
     energy = potential(x)
     forces = -torch.autograd.grad(energy.sum(), x)[0].numpy()

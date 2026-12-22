@@ -64,6 +64,8 @@ def trpcage_cuda(trpcage: SimpleNamespace) -> SimpleNamespace:
     if not torch.cuda.is_available():
         pytest.skip("needs a CUDA device")
     potential = trpcage.build(fast_forces=False)
+    # FastForces works in the model's bead order; the reference frames are in it too.
+    assert potential.permutation is None
     return SimpleNamespace(
         potential=potential, x=torch.tensor(trpcage.coords_ang[:3], dtype=torch.float32)
     )
