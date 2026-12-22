@@ -185,7 +185,8 @@ stays off (decision 42 (c)).
   therefore wrapped in an autograd function whose backward raises `RuntimeError("... use compile=False for a second
   derivative ...")` when `create_graph=True` (Hessians, force matching); a plain backward pass (forces) works, and a
   pass that needs no gradient (or runs under `torch.inference_mode`) is simply compiled. Parameters are not
-  differentiated through the compiled graph either (only the positions are). `test_compile.py` pins both.
+  differentiated through the compiled graph either (only the positions are). `native/test_potential.py` pins the
+  refusal of a second derivative.
 - **Batch of one falls back.** On torch 2.13 CPU, inductor cannot build an `index_add` into a one-element float64
   tensor (`AssertionError` in `cpp.py` `store`; a pure-torch reproduction, not this code), i.e. any kernel at
   B = 1. A compiler failure (a `torch._dynamo.exc.TorchDynamoException`, which inductor's `BackendCompilerFailed`
@@ -264,8 +265,9 @@ about `"double"` only. Mixed is an accuracy-for-memory trade, not a parity mode.
   float32 positions, `to(dtype=float32)` or `dtype=float32`); `build_potential(precision="mixed")` raises
   `ValueError` where the route is not native (`backend="ase"`, an `"auto"` fallback to ASE, `cgschnet`, which
   has no such option). The precision is fixed per `NativePotential`, so it is not in the batch cache key.
-- **Measured error** (`test_precision.py`, Apple M3 CPU, mixed against double on the input and its two 0.02 nm
-  Gaussian perturbations of each fixture): energies at most 3.2e-3 kJ/mol (villin GBn2; below the 0.02 target and an
+- **Measured error** (measured once on an Apple M3 CPU when the mode was added; the suite keeps one case, in
+  `native/test_batch.py`; mixed against double on the input and its two 0.02 nm Gaussian perturbations of each
+  fixture): energies at most 3.2e-3 kJ/mol (villin GBn2; below the 0.02 target and an
   order below float32's 0.2), forces at most 2.4e-2 kJ/mol/nm on forces up to 1e5 (villin). Per fixture the largest
   `|dE|` is 7e-5 (ala2 vacuum), 7e-5 (ala2 OBC2), 1.1e-4 (ala2 cutoff with switch), 1.1e-3 (villin vacuum, amber14
   and amber19 alike), 7.9e-4 (villin charmm36), 2.8e-3 (villin OBC2), 3.2e-3 (villin GBn2) and 2e-5 kJ/mol (AWSEM
@@ -812,10 +814,10 @@ e = energy(torch.cat([x_a, x_b]), batch)                 # flat (ΣN, 3) nm in, 
   energy and forces of one force class with the same forces on a Reference `Context`
   (`rtol=1e-7, atol=1e-6` kJ/mol; forces `rtol=1e-6, atol=1e-5` kJ/mol/nm), and
   `assert_batch_invariance` and `assert_double_backward` cover batching and second derivatives.
-  The class subset keeps virtual sites, which OpenMM places from their parents. `test_parity.py` has
-  one case per (system, force class), parity plus double backward; a class whose kernel rejects that
-  force's configuration is skipped with the `UnsupportedForceError` message (`pytest -rs` lists it), and
-  no fixture case is skipped today.
+  The class subset keeps virtual sites, which OpenMM places from their parents. Each kernel's file
+  (`test_bonded.py`, `test_nonbonded.py`, ...) holds its force class's parity cases, and `test_energy.py` the
+  whole-system parity, batch invariance and double backward on ala2 and villin; no case is skipped for a force
+  class (`pytest -rs` lists any).
 - **`NativePotential`.** `NativePotential(spec, topology, device=None, dtype=None, compile=False, precision="double")` in
   `native/potential.py` binds a `SystemSpec` to the mdtraj `Topology` of its input atoms
   (`topology.n_atoms == spec.n_input`, else `ValueError`) and satisfies `PotentialLike`:

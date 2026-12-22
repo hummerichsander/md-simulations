@@ -91,6 +91,25 @@ def test_scoring_system_has_the_energy_of_the_engines_own(
         assert energies[0] == pytest.approx(energies[1], rel=1e-9)
 
 
+def test_an_explicit_solvent_config_scores_in_vacuum_under_its_constraints_at_the_given_positions(
+    ala3_amber: Callable[..., AmberEngine],
+) -> None:
+    """Scoring ignores the water and box an explicit-solvent config asks for, keeps its constraints and the positions.
+
+    It exists because a scoring system that solvated or dropped a constraint still returns a plausible energy."""
+    own = ala3_amber("hbonds").build_system()
+    built, _ = ala3_amber(
+        "hbonds", implicit_solvent=False, forcefield=["amber14-all.xml", "amber14/tip3pfb.xml"]
+    ).scoring_system(own.topology, own.positions)
+
+    assert built.system.getNumParticles() == own.topology.getNumAtoms()
+    assert not built.system.usesPeriodicBoundaryConditions()
+    assert "CustomGBForce" not in {type(f).__name__ for f in built.system.getForces()}
+    assert 0 < built.system.getNumConstraints() == own.system.getNumConstraints()
+    given = np.asarray(own.positions.value_in_unit(unit.nanometer))
+    assert np.array_equal(np.asarray(built.positions.value_in_unit(unit.nanometer)), given)
+
+
 def test_scoring_a_topology_without_hydrogens_raises(
     ala3_amber: Callable[..., AmberEngine], tmp_path: Path
 ) -> None:

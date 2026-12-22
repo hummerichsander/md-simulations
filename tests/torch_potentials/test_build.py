@@ -41,6 +41,13 @@ _CGSCHNET = CGSchNetConfig(
     configurations_file="c.pt",
 )
 _AWSEM = AwsemConfig(system="t", output_subdir="t", input_pdb="a.pdb")
+_EXPLICIT = AmberConfig(
+    system="t",
+    output_subdir="t",
+    input_pdb="a.pdb",
+    forcefield=["amber14-all.xml"],
+    implicit_solvent=False,
+)
 
 
 def _diatomic_system(with_second_bond: bool = False) -> tuple[app.Topology, openmm.System]:
@@ -262,6 +269,8 @@ def test_virtual_hydrogens_wrap_the_route_in_a_mapped_potential(
         ({"hydrogens": "virtual", "rotors": "minimize"}, ValueError, "rotors must be"),
         ({"hydrogens": "virtual", "config": _AWSEM}, ValueError, "needs engine 'amber'"),
         ({"constraints": "sometimes"}, ValueError, "constraints"),
+        ({"config": _AWSEM, "constraints": "none"}, ValueError, "no 'constraints' setting"),
+        ({"backend": "native", "config": _EXPLICIT}, NotImplementedError, "explicit solvent"),
         ({"backend": "ase", "precision": "mixed"}, ValueError, "precision='mixed'"),
         ({"backend": "ase", "compile": True}, ValueError, "compile=True"),
         ({"config": _CGSCHNET, "compile": True}, ValueError, "compile=True"),

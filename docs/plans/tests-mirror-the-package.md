@@ -609,7 +609,7 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
    `calculators/test_openmm.py`: keep what matches a slot, cut to 8, and move every test that is really about
    another module to that module's file.
 
-### N20. native/ core modules (sonnet + review) — real data
+### N20. native/ core modules (sonnet + review) — real data — **done**
 
 - **Touches:** new `tests/torch_potentials/native/test_spec.py`, `test_pairs.py`, `test_energy.py`,
   `test_geometry.py`, `test_registry.py`, `test_virtual_sites.py`; rewrites `native/test_batch.py` (619, 28 tests),
