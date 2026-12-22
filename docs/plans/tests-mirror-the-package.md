@@ -179,6 +179,28 @@ other once H20 is in, but they share `pyproject.toml`, so run them one at a time
    inaccuracy and is corrected. With no `raise` to cover, the third slot is empty and
    `tests/forcefields/test_init.py` holds two tests rather than four: the module has one function and two
    behaviours, and a third test would restate one of them. Z20 does not pad it.
+15. **The openawsem import shim is tested in `tests/engines/test_awsem.py`, and N21 deletes the native copy**
+   (your decision, from E20's review): E20 wrote `test_the_import_shim_restores_the_names_openawsem_expects`
+   while `tests/torch_potentials/native/test_awsem.py::test_import_shim_restores_the_removed_names` still holds
+   a near-copy. `_patch_openawsem_imports` lives in `engines/awsem.py`, so the engines file is its home under
+   the mirror rule, and E20 rightly left the native file alone — N21 owns its split. N21's step 3 and Done now
+   name the deletion; the one surviving test keeps the native copy's two extra assertions (the `KeyError` on an
+   unknown code, and `three_to_one("TRP")`).
+16. **`make_config` is one fixture in `tests/conftest.py`, lifted by Z20** (your decision, from E20's review):
+   K20 put it in `tests/config/conftest.py` and E20 copied it into `tests/engines/conftest.py`, since neither
+   ticket may touch a file outside its Touches. Two packages need it, so the narrowest directory is `tests/`;
+   the Brief's list of root fixtures gains it. Z20's Touches and a new step carry the lift, keeping the fuller
+   docstring (the `:param kind:` line the engines copy dropped), and `docs/testing.md` lists it with the other
+   root fixtures.
+17. **Two of E20's sub-items are covered elsewhere or deliberately untested** (your decision, from E20's
+   review): step 2's "`ModuleNotFoundError` from a missing extra carries `EXTRA_HINT`" is not `base.py`'s
+   behaviour at all — it is `engines/__init__.py`'s `reraise_missing_extra` guard, asserted by
+   `tests/test_packaging.py::test_engines_without_openmm_names_the_simulate_extra` (in a subprocess, the only
+   honest way to block openmm) and by `tests/test_extras.py`'s two `reraise_missing_extra` tests. It is covered,
+   and E20 was right not to add a third, reload-based copy. Step 5's "a missing beta table raises there" has no
+   test: the raise comes from inside openawsem, which is not installed here, so the assertion would be a blind
+   guess behind a permanent skip; the half that is this repo's own — the `_working_directory` chdir the tables
+   need — is asserted in `tests/engines/test_awsem.py`. Z20 names the beta table in its gap list.
 
 ## H. Harness
 
@@ -587,7 +609,8 @@ rather than a result (finding 7).
 - **Check:** `.venv/bin/python -m pytest -q tests/torch_potentials/native/kernels` (under 12 s);
   `.venv/bin/python -m pytest -rs tests/torch_potentials/native` lists no skip naming a force class.
 - **Done:** nine files, 4–8 tests each, each importing `..parity` relatively; `zero.py` has a file for the first
-  time; every force class a kernel claims still has a parity test.
+  time; every force class a kernel claims still has a parity test; `native/test_awsem.py` is gone, its
+  `test_import_shim_restores_the_removed_names` deleted rather than moved (decision 15).
 - **Risks:** dropping a parity case silently loses coverage of a force class → check `FORCE_CLASSES` of each
   kernel against the tests in its file; a kernel that offsets indices itself → `test_indices_are_not_offset`;
   `Discrete*` tables rounding half away from zero → `test_custom_compound`'s table case.
@@ -600,7 +623,10 @@ rather than a result (finding 7).
 2. `conftest.py` in the new directory holds nothing new — `fixture_systems` stays in
    `tests/torch_potentials/native/conftest.py` and is inherited.
 3. `test_awsem.py`'s content splits: the virtual-site and bead-mapping tests go to E20's `tests/engines/
-   test_awsem.py`, the per-force parity cases to the kernel that evaluates them.
+   test_awsem.py`, the per-force parity cases to the kernel that evaluates them. Its
+   `test_import_shim_restores_the_removed_names` is deleted, not moved — E20 already wrote that test in
+   `tests/engines/test_awsem.py` (decision 15); fold its two extra assertions (the `KeyError` on an unknown
+   code, `three_to_one("TRP")`) into the surviving one.
 
 ### N22. native/expressions/ gets three files (sonnet) — code
 
@@ -697,7 +723,9 @@ rather than a result (finding 7).
 ### Z20. Docs, CLAUDE.md and the measured budget (sonnet) — code
 
 - **Touches:** `docs/testing.md`, `docs/potentials.md` (l. 366, 706–708, 780), `docs/mlcg-0.3.0-upgrade.md`
-  (l. 157), `docs/index.md`, `CLAUDE.md` (the test paths it names), `pyproject.toml` (`per-file-ignores`).
+  (l. 157), `docs/index.md`, `CLAUDE.md` (the test paths it names), `pyproject.toml` (`per-file-ignores`);
+  `tests/conftest.py`, `tests/config/conftest.py`, `tests/engines/conftest.py` (the `make_config` lift,
+  decision 16).
 - **Check:** `.venv/bin/ruff check . && .venv/bin/ruff format --check .`;
   `.venv/bin/python -m pytest -q` (wall time under 120 s); `.venv/bin/python -m pytest -rs` (no skip naming a
   native force class); the two layout commands of `docs/testing.md` § Checking the layout print nothing.
@@ -709,7 +737,11 @@ rather than a result (finding 7).
    `tests/test_cli.py` and `tests/torch_potentials/native/parity.py`.
 2. Drop the `per-file-ignores` entries that no longer have a file.
 3. Record the measured wall time in `docs/testing.md`, with the per-area numbers, replacing the 255 s baseline.
-4. Report the gap list: any module that still has no file, with the reason, under decision 3.
+4. Report the gap list: any module that still has no file, with the reason, under decision 3, and the one
+   behaviour left deliberately untested: a missing AWSEM beta table (decision 17).
+5. Lift `make_config` to `tests/conftest.py` and delete the two copies in `tests/config/conftest.py` and
+   `tests/engines/conftest.py` (decision 16), keeping the fuller docstring; add it to the root-fixture list in
+   `docs/testing.md`.
 
 ## Breaking changes
 

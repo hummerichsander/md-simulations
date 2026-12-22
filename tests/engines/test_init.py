@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -36,7 +37,7 @@ def test_each_config_gets_its_own_engine_class(
 
 
 def test_the_engine_keeps_what_the_factory_was_given(
-    make_config: Callable[..., SimulationConfig], tmp_path
+    make_config: Callable[..., SimulationConfig], tmp_path: Path
 ) -> None:
     """Config, data root, logger, resume flag and tracker reach the engine; the tracker defaults to CSV."""
     config, tracker = make_config("amber"), CsvTracker()
