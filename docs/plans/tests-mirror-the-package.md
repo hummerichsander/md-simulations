@@ -762,7 +762,7 @@ rather than a result (finding 7).
 
 ## A. Analysis, sampling, prep
 
-### A20. analysis/ gets one file per module (sonnet) — code
+### A20. analysis/ gets one file per module (sonnet) — code — **done**
 
 - **Touches:** new `tests/analysis/test_basins.py`, `test_basins_kinetics.py`, `test_basins_plots.py`,
   `test_cvs.py`, `test_fes.py`, `test_tica.py`, new `tests/analysis/__init__.py`, new `tests/analysis/conftest.py`; deletes

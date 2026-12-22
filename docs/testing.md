@@ -33,6 +33,10 @@ counterpart, or the behaviour of an `examples/` script; those belong in a benchm
   the whole tree uses: `sample_configs`, `write_yaml`, `cg_mapping_file`, `data_root` and `ala3_pdb`.
   `torch_potentials/conftest.py` holds the fixtures its native and top-level files share: `fixture_systems` (the
   OpenMM systems of `native/parity.py`, built once per session), `fixtures_dir`, `ala2_config` and `ala2_built`.
+  `analysis/conftest.py` holds `ca_trajectory` (a Cα-only mdtraj trajectory from coordinates), `no_latex` (appends
+  scienceplots' `no-latex` style to whatever style a plot selects, since the nodes have no LaTeX) and an autouse
+  `scipy` guard. `analysis/basins.py` is the one module whose file holds `dwell_times` and `basin_populations`: they
+  live in `basins.py`, not `basins_kinetics.py`, so `test_basins.py` owns them.
 - A test file never imports another test file. Machinery that is not a fixture is a support module without the
   `test_` prefix, imported relatively: `torch_potentials/native/parity.py`, `torch_potentials/traj_util.py`,
   `cgschnet/fakes.py`, `cgschnet/peptides.py` (small peptide topologies, molecules and a toy dataset for the
