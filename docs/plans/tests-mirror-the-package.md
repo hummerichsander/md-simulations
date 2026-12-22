@@ -375,7 +375,7 @@ simulation, and `test_samples_follow_the_canonical_ensemble_at_every_temperature
 
 ## E. Engines
 
-### E20. engines/ gets one file per engine (sonnet + review) — code
+### E20. engines/ gets one file per engine (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/engines/test_init.py`, `test_amber.py`, `test_awsem.py`, `test_base.py`,
   `test_constraints.py`, `test_gromacs_input.py`, `test_gromacs_native.py`, `test_martini_openmm.py`,
