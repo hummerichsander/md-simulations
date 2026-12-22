@@ -546,7 +546,7 @@ The 62 tests of `test_cgschnet_potential.py` cover four different modules: the p
 
 ## P. Torch potentials
 
-### P20. torch_potentials/ gets one file per module (sonnet + review) — code
+### P20. torch_potentials/ gets one file per module (sonnet + review) — code — **done**
 
 - **Touches:** new `tests/torch_potentials/test_mapped.py`, `test_protocol.py`, `test_hydrogens.py`; rewrites
   `tests/torch_potentials/test_batch.py` (67), `test_bridge.py` (76), `test_build.py` (348), `test_potential.py`

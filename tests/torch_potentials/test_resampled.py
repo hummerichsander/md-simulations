@@ -1,4 +1,4 @@
-"""Tests for the density of a trajectory whose constrained bonds were redrawn."""
+"""``ResampledBondPotential``: the exact density of a trajectory whose constrained bonds were redrawn."""
 
 import logging
 from pathlib import Path
@@ -36,105 +36,97 @@ def _two_bonds() -> dict:
     }
 
 
-class TestResampledBondPotential:
-    """Tests for the projection and the bond-length density."""
+def test_scores_the_projected_frame_plus_the_bond_density():
+    """The energy is the potential at ``r0`` plus ``kT`` times the Gaussian and Jacobian terms."""
+    bonds = _two_bonds()
+    pot = ResampledBondPotential(_directional, **bonds)
+    x = torch.randn(5, 4, 3) * 0.1
 
-    def test_scores_the_projected_frame_plus_the_bond_density(self):
-        """The energy is the potential at ``r0`` plus ``kT`` times the Gaussian and Jacobian terms."""
-        bonds = _two_bonds()
-        pot = ResampledBondPotential(_directional, **bonds)
-        x = torch.randn(5, 4, 3) * 0.1
+    axis = x[:, bonds["movers"]] - x[:, bonds["anchors"]]
+    d = axis.norm(dim=-1)
+    r0, sigma = torch.tensor(bonds["r0"]), torch.tensor(bonds["sigma"])
+    projected = x.clone()
+    projected[:, bonds["movers"]] = x[:, bonds["anchors"]] + r0[:, None] * axis / d[..., None]
+    expected = _directional(projected) + BOLTZMANN * 300.0 * (
+        ((d - r0) / sigma) ** 2 / 2 + 2 * torch.log(d)
+    ).sum(-1)
 
-        axis = x[:, bonds["movers"]] - x[:, bonds["anchors"]]
-        d = axis.norm(dim=-1)
-        r0, sigma = torch.tensor(bonds["r0"]), torch.tensor(bonds["sigma"])
-        projected = x.clone()
-        projected[:, bonds["movers"]] = x[:, bonds["anchors"]] + r0[:, None] * axis / d[..., None]
-        expected = _directional(projected) + BOLTZMANN * 300.0 * (
-            ((d - r0) / sigma) ** 2 / 2 + 2 * torch.log(d)
-        ).sum(-1)
-
-        assert torch.allclose(pot(x), expected)
-
-    def test_a_radial_move_changes_only_the_bond_density(self):
-        """Sliding a free atom along its bond leaves the projected frame unchanged."""
-        bonds = _two_bonds()
-        pot = ResampledBondPotential(_directional, **bonds)
-        x = torch.randn(1, 4, 3) * 0.1
-        y = x.clone()
-        y[:, 1] = x[:, 0] + 1.3 * (x[:, 1] - x[:, 0])
-
-        d_x, d_y = ((z[:, 1] - z[:, 0]).norm(dim=-1) for z in (x, y))
-        kT, r0, sigma = BOLTZMANN * 300.0, 0.10, 0.003
-
-        def term(d):
-            return kT * (((d - r0) / sigma) ** 2 / 2 + 2 * torch.log(d))
-
-        assert torch.allclose(pot(y) - pot(x), term(d_y) - term(d_x))
-
-    def test_stein_identity_holds_on_resampled_frames(self):
-        """On frames drawn from a flat potential, E[s_i . (x_i - x_j)] = -3 for every bonded pair, as Stein's identity requires."""
-        rng = np.random.default_rng(0)
-        bonds = _two_bonds()
-        F = 200_000
-
-        positions = np.zeros((F, 4, 3))
-        positions[:, 2] = rng.normal(size=(F, 3))
-        for mover, anchor, r0 in zip(bonds["movers"], bonds["anchors"], bonds["r0"]):
-            u = rng.normal(size=(F, 3))
-            positions[:, mover] = (
-                positions[:, anchor] + r0 * u / np.linalg.norm(u, axis=-1)[:, None]
-            )
-        positions = resample_bond_lengths(
-            positions, bonds["movers"], bonds["anchors"], bonds["r0"], bonds["sigma"], rng
-        )
-
-        pot = ResampledBondPotential(lambda x, *_: 0.0 * x.sum((-1, -2)), **bonds)
-        x = torch.tensor(positions, requires_grad=True)
-        pot(x).sum().backward()
-        score = -x.grad / (BOLTZMANN * 300.0)
-
-        for i, j in ((1, 0), (0, 1), (3, 2), (2, 3)):
-            stein = (score[:, i] * (x[:, i] - x[:, j])).sum(-1).detach()
-            assert abs(stein.mean().item() + 3.0) < 4 * stein.std().item() / F**0.5
+    assert torch.allclose(pot(x), expected)
 
 
-class TestBuild:
-    """Tests for building the potential from the config the resampler used."""
+def test_a_radial_move_changes_only_the_bond_density():
+    """Sliding a free atom along its bond leaves the projected frame unchanged."""
+    bonds = _two_bonds()
+    pot = ResampledBondPotential(_directional, **bonds)
+    x = torch.randn(1, 4, 3) * 0.1
+    y = x.clone()
+    y[:, 1] = x[:, 0] + 1.3 * (x[:, 1] - x[:, 0])
 
-    def test_matches_the_force_field_at_equilibrium_lengths(
-        self, tmp_path: Path, write_yaml, ala3_pdb: str
-    ):
-        """At ``d = r0`` the energy is the unconstrained force field's plus a constant."""
-        from md_simulations.torch_potentials import (
-            build_potential,
-            build_resampled_bond_potential,
-        )
+    d_x, d_y = ((z[:, 1] - z[:, 0]).norm(dim=-1) for z in (x, y))
+    kT, r0, sigma = BOLTZMANN * 300.0, 0.10, 0.003
 
-        (tmp_path / "ala3.pdb").write_text(ala3_pdb)
-        config = AmberConfig(
-            system="ala3",
-            output_subdir="ala3",
-            input_pdb="ala3.pdb",
-            forcefield=["amber14-all.xml", "implicit/gbn2.xml"],
-            implicit_solvent=True,
-            nonbonded_cutoff=2.0,
-            constraints="none",
-        )
-        path = write_yaml(config.model_dump(mode="json"))
+    def term(d):
+        return kT * (((d - r0) / sigma) ** 2 / 2 + 2 * torch.log(d))
 
-        try:
-            # the engine adds the hydrogens, so the system's own topology and positions are used.
-            built = build_engine(config, tmp_path, logging.getLogger("test")).build_system()
-            top = md.Topology.from_openmm(built.topology)
-            pot = build_resampled_bond_potential(top, path, data_root=tmp_path)
-        except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
-            pytest.skip(f"amber14 force field unavailable: {exc}")
-        flexible = build_potential(top, path, data_root=tmp_path)
+    assert torch.allclose(pot(y) - pot(x), term(d_y) - term(d_x))
 
-        x = torch.tensor(np.array(built.positions.value_in_unit(nanometer)))[None]
-        axis = x[:, pot.movers] - x[:, pot.anchors]
-        x[:, pot.movers] = x[:, pot.anchors] + pot.r0[:, None] * axis / axis.norm(dim=-1)[..., None]
 
-        jacobian = 2 * pot.kT * torch.log(pot.r0).sum()
-        assert torch.allclose(pot(x), flexible(x) + jacobian, atol=1e-4)
+def test_stein_identity_holds_on_resampled_frames():
+    """On frames drawn from a flat potential, E[s_i . (x_i - x_j)] = -3 for every bonded pair, as Stein's identity requires."""
+    rng = np.random.default_rng(0)
+    bonds = _two_bonds()
+    F = 200_000
+
+    positions = np.zeros((F, 4, 3))
+    positions[:, 2] = rng.normal(size=(F, 3))
+    for mover, anchor, r0 in zip(bonds["movers"], bonds["anchors"], bonds["r0"]):
+        u = rng.normal(size=(F, 3))
+        positions[:, mover] = positions[:, anchor] + r0 * u / np.linalg.norm(u, axis=-1)[:, None]
+    positions = resample_bond_lengths(
+        positions, bonds["movers"], bonds["anchors"], bonds["r0"], bonds["sigma"], rng
+    )
+
+    pot = ResampledBondPotential(lambda x, *_: 0.0 * x.sum((-1, -2)), **bonds)
+    x = torch.tensor(positions, requires_grad=True)
+    pot(x).sum().backward()
+    score = -x.grad / (BOLTZMANN * 300.0)
+
+    for i, j in ((1, 0), (0, 1), (3, 2), (2, 3)):
+        stein = (score[:, i] * (x[:, i] - x[:, j])).sum(-1).detach()
+        assert abs(stein.mean().item() + 3.0) < 4 * stein.std().item() / F**0.5
+
+
+def test_matches_the_force_field_at_equilibrium_lengths(tmp_path: Path, write_yaml, ala3_pdb: str):
+    """At ``d = r0`` the energy is the unconstrained force field's plus a constant."""
+    from md_simulations.torch_potentials import (
+        build_potential,
+        build_resampled_bond_potential,
+    )
+
+    (tmp_path / "ala3.pdb").write_text(ala3_pdb)
+    config = AmberConfig(
+        system="ala3",
+        output_subdir="ala3",
+        input_pdb="ala3.pdb",
+        forcefield=["amber14-all.xml", "implicit/gbn2.xml"],
+        implicit_solvent=True,
+        nonbonded_cutoff=2.0,
+        constraints="none",
+    )
+    path = write_yaml(config.model_dump(mode="json"))
+
+    try:
+        # the engine adds the hydrogens, so the system's own topology and positions are used.
+        built = build_engine(config, tmp_path, logging.getLogger("test")).build_system()
+        top = md.Topology.from_openmm(built.topology)
+        pot = build_resampled_bond_potential(top, path, data_root=tmp_path)
+    except (OSError, ValueError, KeyError) as exc:  # pragma: no cover - needs the shipped XMLs
+        pytest.skip(f"amber14 force field unavailable: {exc}")
+    flexible = build_potential(top, path, data_root=tmp_path)
+
+    x = torch.tensor(np.array(built.positions.value_in_unit(nanometer)))[None]
+    axis = x[:, pot.movers] - x[:, pot.anchors]
+    x[:, pot.movers] = x[:, pot.anchors] + pot.r0[:, None] * axis / axis.norm(dim=-1)[..., None]
+
+    jacobian = 2 * pot.kT * torch.log(pot.r0).sum()
+    assert torch.allclose(pot(x), flexible(x) + jacobian, atol=1e-4)

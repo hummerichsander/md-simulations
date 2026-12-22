@@ -31,6 +31,8 @@ counterpart, or the behaviour of an `examples/` script; those belong in a benchm
 
 - A fixture lives in the `conftest.py` of the narrowest directory that needs it. `tests/conftest.py` holds only what
   the whole tree uses: `sample_configs`, `write_yaml`, `cg_mapping_file`, `data_root` and `ala3_pdb`.
+  `torch_potentials/conftest.py` holds the fixtures its native and top-level files share: `fixture_systems` (the
+  OpenMM systems of `native/parity.py`, built once per session), `fixtures_dir`, `ala2_config` and `ala2_built`.
 - A test file never imports another test file. Machinery that is not a fixture is a support module without the
   `test_` prefix, imported relatively: `torch_potentials/native/parity.py`, `torch_potentials/traj_util.py`,
   `cgschnet/fakes.py`, `cgschnet/peptides.py` (small peptide topologies, molecules and a toy dataset for the

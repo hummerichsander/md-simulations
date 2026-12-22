@@ -1,8 +1,7 @@
-"""OpenMM reference-backend tests through the ``Potential`` frontend.
+"""``OpenMMCalculator``: an ASE calculator over an OpenMM ``Context``, driven through ``Potential``.
 
-Proves the torch + mdtraj frontend drives a real OpenMM engine: a tight
-``gradcheck`` on a smooth programmatic system, force-group subsetting, and an
-all-atom AMBER (TIP3P) smoke test."""
+OpenMM works in nm and kJ/mol, ASE in A and eV, so the unit tests compare the torch result with a
+second ``Context`` of the same system rather than with ASE's own numbers."""
 
 import numpy as np
 import pytest
@@ -18,10 +17,9 @@ from openmm import (
 )
 
 from md_simulations.torch_potentials import Potential
-from md_simulations.torch_potentials.bridge import FORCE_EV_ANG_TO_KJMOL_NM
 from md_simulations.torch_potentials.calculators.openmm import OpenMMCalculator
 
-from .traj_util import make_traj
+from ..traj_util import make_traj
 
 DIATOMIC_POS_NM = np.array([[0.0, 0.0, 0.0], [0.17, 0.01, 0.0]])
 
@@ -63,27 +61,34 @@ def diatomic_pot() -> Potential:
 def test_openmm_gradcheck(diatomic_pot: Potential) -> None:
     """``gradcheck`` through the real OpenMM context validates units and sign."""
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64, requires_grad=True)
+
     assert torch.autograd.gradcheck(diatomic_pot, (x,), atol=1e-5)
 
 
-def test_openmm_grad_matches_forces(diatomic_pot: Potential) -> None:
-    """``-x.grad`` matches the OpenMM forces (sign + unit convention)."""
+def test_energy_and_forces_are_openmms_in_kjmol_and_nm(diatomic_pot: Potential) -> None:
+    """The torch energy and ``-x.grad`` equal a plain OpenMM context's energy and forces."""
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64, requires_grad=True)
     energy = diatomic_pot(x)
-    assert np.isfinite(energy.item())
-
     energy.backward()
-    forces = diatomic_pot.atoms.get_forces() * FORCE_EV_ANG_TO_KJMOL_NM
-    np.testing.assert_allclose(-x.grad.numpy(), forces, atol=1e-6)
+
+    reference = _reference_context(_diatomic_system())
+    reference.setPositions(DIATOMIC_POS_NM * unit.nanometer)
+    state = reference.getState(getEnergy=True, getForces=True)
+    e_ref = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+    f_ref = state.getForces(asNumpy=True).value_in_unit(unit.kilojoule_per_mole / unit.nanometer)
+
+    assert np.isclose(energy.item(), e_ref, rtol=1e-6)
+    np.testing.assert_allclose(-x.grad.numpy(), f_ref, rtol=1e-6, atol=1e-6)
 
 
 def test_from_system_matches_manual_context() -> None:
     """``OpenMMCalculator.from_system`` matches a hand-wired context."""
-    system = _diatomic_system()
     traj = make_traj(["O", "O"], DIATOMIC_POS_NM)
     x = torch.tensor(DIATOMIC_POS_NM, dtype=torch.float64)
 
-    manual = Potential(traj.topology, OpenMMCalculator(_reference_context(system)))(x).item()
+    manual = Potential(traj.topology, OpenMMCalculator(_reference_context(_diatomic_system())))(
+        x
+    ).item()
     from_sys = Potential(
         traj.topology,
         OpenMMCalculator.from_system(
@@ -108,48 +113,27 @@ def test_force_group_subset() -> None:
     assert np.isclose(e_all, e_bond + e_nb, atol=1e-6)
 
 
-def _build_water() -> tuple[Context, list[str], np.ndarray]:
-    """Build a 3-water TIP3P (AMBER-family) OpenMM context.
+def test_the_periodic_box_reaches_the_context() -> None:
+    """A box given to ``Potential`` replaces the system's default one in the context."""
+    box = np.eye(3)  # nm; the system's own default box is twice as large
+    positions = np.array([[0.0, 0.0, 0.0], [0.9, 0.0, 0.0]])  # 0.1 nm apart through the boundary
+    system = _diatomic_system()
+    nonbonded = next(f for f in system.getForces() if isinstance(f, NonbondedForce))
+    nonbonded.setNonbondedMethod(NonbondedForce.CutoffPeriodic)
+    nonbonded.setCutoffDistance(0.45)
+    system.setDefaultPeriodicBoxVectors(*(2 * np.eye(3)))
 
-    :return: ``(context, symbols, positions_nm)`` in the engine's atom order."""
-    from openmm import app
+    reference = _reference_context(system)
+    reference.setPeriodicBoxVectors(*box)
+    reference.setPositions(positions * unit.nanometer)
+    state = reference.getState(getEnergy=True)
+    e_ref = state.getPotentialEnergy().value_in_unit(unit.kilojoule_per_mole)
+    topology = make_traj(["O", "O"], positions).topology
+    pot = Potential(topology, OpenMMCalculator(_reference_context(system)))
+    x = torch.tensor(positions, dtype=torch.float64)
 
-    base = np.array(
-        [[0.0, 0.0, 0.0], [0.09572, 0.0, 0.0], [-0.0239987, 0.0926627, 0.0]]
-    )  # nm: O, H1, H2
-    offsets = np.array([[0.0, 0.0, 0.0], [0.32, 0.0, 0.0], [0.0, 0.31, 0.05]])
+    in_default_box = pot(x).item()
+    in_small_box = pot(x, unitcell_lengths=torch.ones(3)).item()
 
-    top = app.Topology()
-    chain = top.addChain()
-    positions_nm = []
-    for off in offsets:
-        res = top.addResidue("HOH", chain)
-        o = top.addAtom("O", app.element.oxygen, res)
-        h1 = top.addAtom("H1", app.element.hydrogen, res)
-        h2 = top.addAtom("H2", app.element.hydrogen, res)
-        top.addBond(o, h1)
-        top.addBond(o, h2)
-        positions_nm.extend(base + off)
-
-    ff = app.ForceField("amber14/tip3p.xml")
-    system = ff.createSystem(top, nonbondedMethod=app.NoCutoff, rigidWater=True)
-    context = _reference_context(system)
-    return context, ["O", "H", "H"] * 3, np.array(positions_nm)
-
-
-def test_amber_water_smoke() -> None:
-    """All-atom AMBER (TIP3P) smoke test: finite energy and force matching."""
-    try:
-        context, symbols, positions_nm = _build_water()
-    except Exception as exc:  # pragma: no cover - depends on shipped ff files
-        pytest.skip(f"TIP3P force field unavailable: {exc}")
-
-    pot = Potential(make_traj(symbols, positions_nm).topology, OpenMMCalculator(context))
-    x = torch.tensor(positions_nm, dtype=torch.float64, requires_grad=True)
-
-    energy = pot(x)
-    assert np.isfinite(energy.item())
-
-    energy.backward()
-    forces = pot.atoms.get_forces() * FORCE_EV_ANG_TO_KJMOL_NM
-    np.testing.assert_allclose(-x.grad.numpy(), forces, atol=1e-6)
+    assert np.isclose(in_small_box, e_ref, rtol=1e-6)
+    assert not np.isclose(in_default_box, e_ref, rtol=1e-3)
